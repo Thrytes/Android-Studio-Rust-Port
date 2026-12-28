@@ -89,17 +89,41 @@ pub enum TreeChange {
 /// so generated output does not look like a user edit. Unreadable
 /// directories are skipped, matching the rest of the module's tolerance.
 pub fn snapshot(root: &Path, excluded: &[&str]) -> Vec<TreeEntry> {
-    let mut entries = Vec::new();
-    walk(root, excluded, &mut entries);
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
-    entries
+    snapshot_cancellable(root, excluded, &|| false).unwrap_or_default()
 }
 
-fn walk(directory: &Path, excluded: &[&str], entries: &mut Vec<TreeEntry>) {
+/// Like [`snapshot`], but stops early and returns `None` when `cancelled`
+/// becomes true. Workers use this so a stale large-project walk releases the
+/// thread quickly when the project changes or closes.
+pub fn snapshot_cancellable(
+    root: &Path,
+    excluded: &[&str],
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<TreeEntry>> {
+    let mut entries = Vec::new();
+    if !walk(root, excluded, &mut entries, cancelled) {
+        return None;
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Some(entries)
+}
+
+fn walk(
+    directory: &Path,
+    excluded: &[&str],
+    entries: &mut Vec<TreeEntry>,
+    cancelled: &dyn Fn() -> bool,
+) -> bool {
+    if cancelled() {
+        return false;
+    }
     let Ok(read) = std::fs::read_dir(directory) else {
-        return;
+        return true;
     };
     for entry in read.flatten() {
+        if cancelled() {
+            return false;
+        }
         let path = entry.path();
         // The directory entry already knows what it is on most platforms, so
         // asking the path again would be a second metadata call per file -
@@ -116,11 +140,14 @@ fn walk(directory: &Path, excluded: &[&str], entries: &mut Vec<TreeEntry>) {
             if excluded.iter().any(|skip| *skip == name) {
                 continue;
             }
-            walk(&path, excluded, entries);
+            if !walk(&path, excluded, entries, cancelled) {
+                return false;
+            }
         } else if let Some(stamp) = FileStamp::read(&path) {
             entries.push(TreeEntry { path, stamp });
         }
     }
+    true
 }
 
 /// Compare two snapshots into project-wide changes.

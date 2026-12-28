@@ -1,0 +1,246 @@
+{
+  "metadata": [
+    [
+      "os",
+      "Windows_NT"
+    ],
+    [
+      "host",
+      "SUBXD"
+    ],
+    [
+      "logical_cpus",
+      "12"
+    ],
+    [
+      "processor",
+      "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD"
+    ],
+    [
+      "rustc",
+      "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
+    ],
+    [
+      "build_profile",
+      "bench (release)"
+    ],
+    [
+      "project_fixture",
+      "fixtures/variants-app"
+    ],
+    [
+      "project_files",
+      "10"
+    ],
+    [
+      "project_bytes",
+      "4761"
+    ],
+    [
+      "catalog_entries",
+      "200"
+    ],
+    [
+      "path_length_chars",
+      "1781"
+    ]
+  ],
+  "rows": [
+    {
+      "max": 13.5248,
+      "median": 13.5248,
+      "min": 13.5248,
+      "name": "large_file_open_10mb",
+      "note": "",
+      "p95": 13.5248,
+      "runs": 1,
+      "samples": [
+        13.5248
+      ],
+      "suite": "micro",
+      "unit": "ms"
+    },
+    {
+      "max": 327.2909,
+      "median": 327.2909,
+      "min": 327.2909,
+      "name": "large_file_full_highlight_10mb",
+      "note": "",
+      "p95": 327.2909,
+      "runs": 1,
+      "samples": [
+        327.2909
+      ],
+      "suite": "micro",
+      "unit": "ms"
+    },
+    {
+      "max": 8496.327000000001,
+      "median": 8496.327000000001,
+      "min": 8496.327000000001,
+      "name": "large_file_snapshot_100000",
+      "note": "",
+      "p95": 8496.327000000001,
+      "runs": 1,
+      "samples": [
+        8496.327000000001
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 49.9103,
+      "median": 49.9103,
+      "min": 49.9103,
+      "name": "large_tree_scan_100000",
+      "note": "",
+      "p95": 49.9103,
+      "runs": 1,
+      "samples": [
+        49.9103
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 7936.6804999999995,
+      "median": 7936.6804999999995,
+      "min": 7936.6804999999995,
+      "name": "large_studio_open_100000",
+      "note": "",
+      "p95": 7936.6804999999995,
+      "runs": 1,
+      "samples": [
+        7936.6804999999995
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 1105.3201999999999,
+      "median": 1105.3201999999999,
+      "min": 1105.3201999999999,
+      "name": "large_index_build_100000",
+      "note": "",
+      "p95": 1105.3201999999999,
+      "runs": 1,
+      "samples": [
+        1105.3201999999999
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 146.9019,
+      "median": 146.9019,
+      "min": 146.9019,
+      "name": "large_symbol_search_100000",
+      "note": "",
+      "p95": 146.9019,
+      "runs": 1,
+      "samples": [
+        146.9019
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 15.939499999999999,
+      "median": 15.939499999999999,
+      "min": 15.939499999999999,
+      "name": "large_incremental_update_100000",
+      "note": "",
+      "p95": 15.939499999999999,
+      "runs": 1,
+      "samples": [
+        15.939499999999999
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 8197.133300000001,
+      "median": 8197.133300000001,
+      "min": 8197.133300000001,
+      "name": "large_incremental_resync_unchanged_100000",
+      "note": "",
+      "p95": 8197.133300000001,
+      "runs": 1,
+      "samples": [
+        8197.133300000001
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 27520.171000000002,
+      "median": 27520.171000000002,
+      "min": 27520.171000000002,
+      "name": "large_global_search_100000",
+      "note": "",
+      "p95": 27520.171000000002,
+      "runs": 1,
+      "samples": [
+        27520.171000000002
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 376.81640625,
+      "median": 376.81640625,
+      "min": 376.81640625,
+      "name": "large_private_mb_100000",
+      "note": "process private bytes after loading fixture sources and building the index",
+      "p95": 376.81640625,
+      "runs": 1,
+      "samples": [
+        376.81640625
+      ],
+      "suite": "large",
+      "unit": "MB"
+    },
+    {
+      "max": 354.4453125,
+      "median": 354.4453125,
+      "min": 354.4453125,
+      "name": "large_working_set_mb_100000",
+      "note": "process working set after loading fixture sources and building the index",
+      "p95": 354.4453125,
+      "runs": 1,
+      "samples": [
+        354.4453125
+      ],
+      "suite": "large",
+      "unit": "MB"
+    },
+    {
+      "max": 8094.0931,
+      "median": 8094.0931,
+      "min": 8094.0931,
+      "name": "large_close_reopen_100000",
+      "note": "",
+      "p95": 8094.0931,
+      "runs": 1,
+      "samples": [
+        8094.0931
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 406.81640625,
+      "median": 406.81640625,
+      "min": 406.81640625,
+      "name": "large_private_after_close_mb_100000",
+      "note": "process private bytes after closing the project",
+      "p95": 406.81640625,
+      "runs": 1,
+      "samples": [
+        406.81640625
+      ],
+      "suite": "large",
+      "unit": "MB"
+    }
+  ]
+}

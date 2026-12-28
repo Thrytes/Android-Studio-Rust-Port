@@ -672,3 +672,480 @@ fn catalog_metadata_covers_all_entries_without_overstating_verification() {
     let entry = plugincatalog::entry("yaml-lsp").unwrap();
     assert!(!entry.manifest.is_empty());
 }
+
+// --- Background discovery regression tests -------------------------------
+
+use rstudio::plugin_discovery::{
+    DiscoveryProvider, DiscoverySnapshot, InstalledFilter, LocalDiscovery,
+};
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Condvar};
+
+#[derive(Default)]
+struct GateState {
+    entered: usize,
+    released: bool,
+}
+
+/// Deterministic worker gate: proves the visible surface returns while a
+/// discovery pass is still running and that only one pass is in flight.
+struct Gate {
+    state: Mutex<GateState>,
+    cv: Condvar,
+}
+
+impl Gate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(GateState::default()),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn wait(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.entered += 1;
+        self.cv.notify_all();
+        while !state.released {
+            let (next, timeout) = self
+                .cv
+                .wait_timeout(state, Duration::from_secs(10))
+                .unwrap();
+            state = next;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+    }
+
+    fn wait_until_entered(&self, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut state = self.state.lock().unwrap();
+        while state.entered < count {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(!remaining.is_zero(), "discovery worker never started");
+            let (next, _) = self.cv.wait_timeout(state, remaining).unwrap();
+            state = next;
+        }
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.released = true;
+        self.cv.notify_all();
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.released = true;
+            self.cv.notify_all();
+        }
+    }
+}
+
+struct FixtureProvider {
+    calls: Arc<AtomicUsize>,
+    gate: Option<Arc<Gate>>,
+    fail: Arc<AtomicBool>,
+    available: Arc<AtomicBool>,
+    installed: Vec<String>,
+    disabled: Vec<String>,
+}
+
+impl FixtureProvider {
+    fn new() -> Self {
+        Self {
+            calls: Arc::new(AtomicUsize::new(0)),
+            gate: None,
+            fail: Arc::new(AtomicBool::new(false)),
+            available: Arc::new(AtomicBool::new(false)),
+            installed: Vec::new(),
+            disabled: Vec::new(),
+        }
+    }
+}
+
+impl DiscoveryProvider for FixtureProvider {
+    fn discover(&self, generation: u64) -> Result<DiscoverySnapshot, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(gate) = &self.gate {
+            gate.wait();
+        }
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("fixture discovery failed".to_string());
+        }
+        let available = self.available.load(Ordering::SeqCst);
+        let rows: Vec<_> = plugincatalog::entries()
+            .iter()
+            .map(|entry| {
+                let installed = self.installed.iter().any(|id| id == entry.id);
+                let disabled = installed && self.disabled.iter().any(|id| id == entry.id);
+                let server_available = available && entry.id == "rust-analyzer";
+                let setup = if disabled {
+                    SetupState::Disabled
+                } else if installed && matches!(entry.id, "typescript-lsp") {
+                    SetupState::ServerPresent
+                } else if installed {
+                    SetupState::Ready
+                } else if server_available {
+                    SetupState::ServerPresent
+                } else {
+                    SetupState::NotInstalled
+                };
+                rstudio::studio::CatalogPluginRow {
+                    id: entry.id.to_string(),
+                    installed,
+                    disabled,
+                    needs_update: false,
+                    server_available,
+                    setup,
+                }
+            })
+            .collect();
+        let entry_count = rows.len();
+        let mut snapshot = DiscoverySnapshot::from_rows(generation, rows);
+        snapshot.stats.entries = entry_count;
+        snapshot
+            .marketplace_tools
+            .insert("fixture-marketplace-tool".to_string(), true);
+        Ok(snapshot)
+    }
+}
+
+fn wait_for_discovery(studio: &mut Studio) -> Option<Arc<DiscoverySnapshot>> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        studio.poll_plugin_discovery();
+        if !studio.discovery_pending() {
+            return studio.discovery_snapshot();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background discovery did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn row_in(snapshot: &DiscoverySnapshot, id: &str) -> rstudio::studio::CatalogPluginRow {
+    snapshot
+        .rows
+        .iter()
+        .find(|row| row.id == id)
+        .unwrap_or_else(|| panic!("catalog row {id} missing"))
+        .clone()
+}
+
+#[test]
+fn discovery_runs_in_background_once_and_returns_cached_snapshot() {
+    let root = scratch("discovery-async");
+    let (_guard, _restore) = lock_env();
+    let mut studio = studio_for(&root);
+    let gate = Gate::new();
+    let provider = FixtureProvider {
+        gate: Some(gate.clone()),
+        available: Arc::new(AtomicBool::new(true)),
+        ..FixtureProvider::new()
+    };
+    let calls = provider.calls.clone();
+    studio.set_discovery_provider(Some(Arc::new(provider)));
+
+    // First visible frame must paint static catalog metadata immediately even
+    // though the worker is blocked; it must not wait on PATH/executable work.
+    let started = Instant::now();
+    let placeholder = studio.catalog_ui_snapshot();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "catalog UI blocked for {:?}",
+        started.elapsed()
+    );
+    assert_eq!(placeholder.generation, 0);
+    assert!(placeholder.rows.len() >= 100);
+    assert!(studio.discovery_pending());
+    gate.wait_until_entered(1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // Repeated visible frames while one pass is in flight never spawn a
+    // second worker.
+    for _ in 0..5 {
+        let again = studio.catalog_ui_snapshot();
+        assert_eq!(again.generation, 0);
+        studio.ensure_plugin_discovery();
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    gate.release();
+    let snapshot = wait_for_discovery(&mut studio).expect("discovery succeeds");
+    assert_eq!(snapshot.generation, studio.discovery_generation());
+    assert_eq!(snapshot.rows.len(), plugincatalog::entries().len());
+    assert!(row_in(&snapshot, "rust-analyzer").server_available);
+    assert!(snapshot.stats.entries >= 100);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // Cached status: painting again does not rerun discovery or rebuild the
+    // immutable snapshot.
+    let cached = studio.catalog_ui_snapshot();
+    assert!(Arc::ptr_eq(&snapshot, &cached));
+    studio.ensure_plugin_discovery();
+    assert!(!studio.discovery_pending());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn failed_discovery_is_bounded_and_refresh_recovers() {
+    let root = scratch("discovery-failure");
+    let (_guard, _restore) = lock_env();
+    let mut studio = studio_for(&root);
+    let provider = FixtureProvider {
+        fail: Arc::new(AtomicBool::new(true)),
+        ..FixtureProvider::new()
+    };
+    let calls = provider.calls.clone();
+    let fail = provider.fail.clone();
+    studio.set_discovery_provider(Some(Arc::new(provider)));
+
+    let placeholder = studio.catalog_ui_snapshot();
+    assert_eq!(placeholder.generation, 0);
+    assert!(wait_for_discovery(&mut studio).is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(studio
+        .discovery_error
+        .as_deref()
+        .unwrap_or_default()
+        .contains("fixture discovery failed"));
+
+    // A failed generation is not retried on every repaint (no worker loop),
+    // and the UI keeps rendering the static placeholder.
+    for _ in 0..5 {
+        let snapshot = studio.catalog_ui_snapshot();
+        assert_eq!(snapshot.generation, 0);
+        studio.ensure_plugin_discovery();
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    studio.poll_plugin_discovery();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!studio.discovery_pending());
+
+    // Explicit Refresh clears the error and starts one fresh pass.
+    fail.store(false, Ordering::SeqCst);
+    studio.refresh_plugin_discovery();
+    assert!(studio.discovery_error.is_none());
+    let _ = studio.catalog_ui_snapshot();
+    let snapshot = wait_for_discovery(&mut studio).expect("retry succeeds");
+    assert!(studio.discovery_error.is_none());
+    assert_eq!(snapshot.generation, studio.discovery_generation());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let _ = fs::remove_dir_all(&root);
+}
+
+struct LocalFixtureProvider {
+    calls: Arc<AtomicUsize>,
+    plugins_dir: Option<PathBuf>,
+    bin: PathBuf,
+}
+
+impl DiscoveryProvider for LocalFixtureProvider {
+    fn discover(&self, generation: u64) -> Result<DiscoverySnapshot, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let resolver = rstudio::pluginlsp::ResolveEnv::from_dirs(
+            vec![self.bin.clone()],
+            vec![".exe".to_string(), ".cmd".to_string(), String::new()],
+        );
+        let discovery = LocalDiscovery::with_resolver(
+            self.plugins_dir.clone(),
+            resolver,
+            HashMap::new(),
+            HashMap::new(),
+            Arc::new(Vec::new()),
+        );
+        discovery.discover(generation)
+    }
+}
+
+#[test]
+fn refresh_detects_new_tools_and_install_toggle_remove_invalidate() {
+    let root = scratch("discovery-refresh");
+    let (_guard, _restore) = lock_env();
+    let mut studio = studio_for(&root);
+    let plugins_dir = root.join("appdata").join("RustStudio").join("plugins");
+    let bin = root.join("bin");
+    fs::create_dir_all(&plugins_dir).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let provider = LocalFixtureProvider {
+        calls: Arc::new(AtomicUsize::new(0)),
+        plugins_dir: Some(plugins_dir.clone()),
+        bin: bin.clone(),
+    };
+    let calls = provider.calls.clone();
+    studio.set_discovery_provider(Some(Arc::new(provider)));
+
+    let _ = studio.catalog_ui_snapshot();
+    let first = wait_for_discovery(&mut studio).expect("first pass");
+    assert!(!row_in(&first, "rust-analyzer").server_available);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // A tool installed while the IDE stays open is found by explicit Refresh
+    // because each pass snapshots PATH/dirs afresh instead of reusing a stale
+    // resolver cache.
+    fs::write(bin.join("rust-analyzer.exe"), "stub").unwrap();
+    let generation_before = studio.discovery_generation();
+    studio.refresh_plugin_discovery();
+    assert!(studio.discovery_generation() > generation_before);
+    assert!(studio.discovery_snapshot().is_none());
+    let _ = studio.catalog_ui_snapshot();
+    let refreshed = wait_for_discovery(&mut studio).expect("refresh pass");
+    assert!(row_in(&refreshed, "rust-analyzer").server_available);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // Install/reload invalidates and the fresh pass reports the plugin.
+    let entry = plugincatalog::entry("yaml-lsp").unwrap();
+    let fixture = plugins_dir.join(entry.id);
+    fs::create_dir_all(&fixture).unwrap();
+    fs::write(fixture.join("plugin.toml"), entry.manifest).unwrap();
+    let generation_before = studio.discovery_generation();
+    studio.reload_plugins().unwrap();
+    assert!(studio.discovery_generation() > generation_before);
+    assert!(studio.discovery_snapshot().is_none());
+    let _ = studio.catalog_ui_snapshot();
+    let installed = wait_for_discovery(&mut studio).expect("install pass");
+    let row = row_in(&installed, "yaml-lsp");
+    assert!(row.installed);
+    assert!(!row.disabled);
+
+    // Disable invalidates and the next pass reports the disabled state.
+    let generation_before = studio.discovery_generation();
+    studio
+        .set_catalog_plugin_enabled("yaml-lsp", false)
+        .unwrap();
+    assert!(studio.discovery_generation() > generation_before);
+    assert!(studio.discovery_snapshot().is_none());
+    let _ = studio.catalog_ui_snapshot();
+    let disabled = wait_for_discovery(&mut studio).expect("disable pass");
+    let row = row_in(&disabled, "yaml-lsp");
+    assert!(row.installed && row.disabled);
+    assert_eq!(row.setup, SetupState::Disabled);
+
+    // Enable invalidates too.
+    let generation_before = studio.discovery_generation();
+    studio.set_catalog_plugin_enabled("yaml-lsp", true).unwrap();
+    assert!(studio.discovery_generation() > generation_before);
+    let _ = studio.catalog_ui_snapshot();
+    let enabled = wait_for_discovery(&mut studio).expect("enable pass");
+    let row = row_in(&enabled, "yaml-lsp");
+    assert!(row.installed && !row.disabled);
+
+    // Remove invalidates; the removed plugin is no longer reported installed.
+    let generation_before = studio.discovery_generation();
+    studio.remove_installed_plugin("yaml-lsp").unwrap();
+    assert!(studio.discovery_generation() > generation_before);
+    assert!(studio.discovery_snapshot().is_none());
+    let _ = studio.catalog_ui_snapshot();
+    let removed = wait_for_discovery(&mut studio).expect("remove pass");
+    assert!(!row_in(&removed, "yaml-lsp").installed);
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cached_catalog_and_marketplace_filters_match_entries() {
+    let root = scratch("discovery-filters");
+    let (_guard, _restore) = lock_env();
+    let mut studio = studio_for(&root);
+    let provider = FixtureProvider {
+        installed: vec![
+            "dart-flutter".to_string(),
+            "python-lsp".to_string(),
+            "typescript-lsp".to_string(),
+        ],
+        disabled: vec!["python-lsp".to_string()],
+        ..FixtureProvider::new()
+    };
+    studio.set_discovery_provider(Some(Arc::new(provider)));
+    let _ = studio.catalog_ui_snapshot();
+    let snapshot = wait_for_discovery(&mut studio).expect("filter snapshot");
+
+    // Installed-tab filters only consider installed rows.
+    let all = studio.plugin_filtered_indices(false, "", InstalledFilter::All);
+    assert_eq!(all.len(), 3);
+    let all_again = studio.plugin_filtered_indices(false, "", InstalledFilter::All);
+    assert!(
+        Arc::ptr_eq(&all, &all_again),
+        "filter result must be cached"
+    );
+    assert!(all.iter().all(|index| snapshot.rows[*index].installed));
+    let enabled = studio.plugin_filtered_indices(false, "", InstalledFilter::Enabled);
+    assert_eq!(enabled.len(), 2);
+    assert!(enabled.iter().all(|index| !snapshot.rows[*index].disabled));
+    let disabled = studio.plugin_filtered_indices(false, "", InstalledFilter::Disabled);
+    assert_eq!(disabled.len(), 1);
+    assert_eq!(snapshot.rows[disabled[0]].id, "python-lsp");
+    let needs = studio.plugin_filtered_indices(false, "", InstalledFilter::NeedsSetup);
+    assert_eq!(needs.len(), 1);
+    assert_eq!(snapshot.rows[needs[0]].id, "typescript-lsp");
+
+    // Catalog-tab search is case-insensitive across cached lowercase fields.
+    let catalog = studio.plugin_filtered_indices(true, "  TYPESCRIPT ", InstalledFilter::All);
+    assert!(catalog
+        .iter()
+        .any(|index| snapshot.rows[*index].id == "typescript-lsp"));
+    let installed_search = studio.plugin_filtered_indices(false, "Python", InstalledFilter::All);
+    assert_eq!(installed_search.len(), 1);
+    assert_eq!(snapshot.rows[installed_search[0]].id, "python-lsp");
+    let none = studio.plugin_filtered_indices(false, "no-such-plugin", InstalledFilter::All);
+    assert!(none.is_empty());
+
+    // Marketplace search/category/toggle filters and cached counts.
+    studio.marketplace_query = "VUE".to_string();
+    let (cards, _search) = studio.marketplace_ui();
+    let (filtered, verified_count, _ready_count) =
+        studio.marketplace_filtered_view(false, false, false);
+    assert!(!filtered.is_empty());
+    assert!(filtered.iter().any(|index| cards[*index].id == "vue"));
+    assert!(filtered.iter().all(|index| {
+        let card = &cards[*index];
+        let haystack = format!(
+            "{} {} {} {} {} {}",
+            card.id,
+            card.name,
+            card.publisher,
+            card.description,
+            card.category,
+            card.tags.join(" ")
+        )
+        .to_lowercase();
+        haystack.contains("vue")
+    }));
+    let expected_verified = filtered
+        .iter()
+        .filter(|index| !cards[**index].verified.is_empty())
+        .count();
+    assert_eq!(verified_count, expected_verified);
+
+    studio.marketplace_query.clear();
+    studio.marketplace_category = "Web & Frontend".to_string();
+    let (web, _, _) = studio.marketplace_filtered_view(false, false, false);
+    assert!(!web.is_empty());
+    assert!(web
+        .iter()
+        .all(|index| cards[*index].category == "Web & Frontend"));
+    assert!(web.iter().any(|index| cards[*index].id == "vue"));
+    let (web_again, _, _) = studio.marketplace_filtered_view(false, false, false);
+    assert!(
+        Arc::ptr_eq(&web, &web_again),
+        "marketplace filter must be cached"
+    );
+
+    let (installed_only, _, _) = studio.marketplace_filtered_view(true, false, false);
+    assert!(installed_only.is_empty());
+    let (ready_only, _, _) = studio.marketplace_filtered_view(false, false, true);
+    assert!(ready_only.is_empty());
+    studio.marketplace_query = "no-such-marketplace-plugin".to_string();
+    let (none, verified, ready) = studio.marketplace_filtered_view(false, false, false);
+    assert!(none.is_empty());
+    assert_eq!((verified, ready), (0, 0));
+    let _ = fs::remove_dir_all(&root);
+}

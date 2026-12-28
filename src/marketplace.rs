@@ -292,6 +292,84 @@ pub fn categories(entries: &[MarketplaceEntry]) -> Vec<String> {
     categories
 }
 
+#[derive(Debug, Clone)]
+struct SearchFields {
+    id: String,
+    name: String,
+    publisher: String,
+    description: String,
+    category: String,
+    tags: Vec<String>,
+}
+
+/// Pre-lowercased search fields and cached categories for one listing.
+///
+/// The marketplace dialog filters on every repaint while the user types; doing
+/// `to_lowercase()` and scanning for categories over every entry each frame
+/// allocated fresh strings and vectors. Built once per listing, this cache
+/// makes filtering allocation-free per entry and reuses the category list.
+#[derive(Debug, Clone, Default)]
+pub struct MarketplaceSearchCache {
+    fields: Vec<SearchFields>,
+    categories: Vec<String>,
+}
+
+impl MarketplaceSearchCache {
+    pub fn build(entries: &[MarketplaceEntry]) -> Self {
+        let fields = entries
+            .iter()
+            .map(|entry| SearchFields {
+                id: entry.id.to_lowercase(),
+                name: entry.name.to_lowercase(),
+                publisher: entry.publisher.to_lowercase(),
+                description: entry.description.to_lowercase(),
+                category: entry.category.to_lowercase(),
+                tags: entry.tags.iter().map(|tag| tag.to_lowercase()).collect(),
+            })
+            .collect();
+        Self {
+            fields,
+            categories: categories(entries),
+        }
+    }
+
+    /// Category labels present in the listing, in listing order.
+    pub fn categories(&self) -> &[String] {
+        &self.categories
+    }
+
+    /// Indices into `entries` matching `query` and `category`, in listing
+    /// order. Same matching rules as [`filter`], without per-call allocation
+    /// of lowercase copies.
+    pub fn filter_indices(
+        &self,
+        entries: &[MarketplaceEntry],
+        query: &str,
+        category: &str,
+    ) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        let category = category.trim();
+        let all = category.is_empty() || category.eq_ignore_ascii_case("All");
+        let mut out = Vec::with_capacity(entries.len());
+        for (index, (entry, fields)) in entries.iter().zip(&self.fields).enumerate() {
+            if !all && !entry.category.eq_ignore_ascii_case(category) {
+                continue;
+            }
+            if query.is_empty()
+                || fields.id.contains(&query)
+                || fields.name.contains(&query)
+                || fields.publisher.contains(&query)
+                || fields.description.contains(&query)
+                || fields.category.contains(&query)
+                || fields.tags.iter().any(|tag| tag.contains(&query))
+            {
+                out.push(index);
+            }
+        }
+        out
+    }
+}
+
 /// The `curl.exe` command line used to fetch a remote manifest. Exposed for
 /// tests and for callers that want the exact command without running it.
 #[cfg(windows)]

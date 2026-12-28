@@ -717,6 +717,7 @@ pub mod pinfiled;
 pub mod pinnedtab;
 pub mod pkglist;
 pub mod pkgversion;
+pub mod plugin_discovery;
 pub mod plugincatalog;
 pub mod plugincatalog_data;
 pub mod plugininstall;
@@ -839,7 +840,12 @@ pub mod threaddump;
 pub mod threadmigration;
 pub mod threadpolicy;
 pub mod tilerun;
+// The tracked Gradle-toolchain parser stays at `crate::toolchain`, while the
+// Rust-native Kotlin/Java analysis stack is exposed as `crate::native_toolchain`.
+#[path = "toolchain.rs"]
 pub mod toolchain;
+#[path = "toolchain/mod.rs"]
+pub mod native_toolchain;
 pub mod tostringgen;
 pub mod tracebookmark;
 pub mod traceconfig;

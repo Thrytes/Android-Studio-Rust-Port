@@ -101,10 +101,9 @@ pub fn command_for(program: &str, args: &[String]) -> Command {
     }
 }
 
-/// Resolve `name` on PATH, trying the PATHEXT suffixes on Windows.
-pub fn resolve(name: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let extensions: Vec<String> = if cfg!(windows) {
+/// PATHEXT suffixes used on Windows, lowercased; one empty suffix elsewhere.
+fn path_extensions() -> Vec<String> {
+    if cfg!(windows) {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
             .split(';')
@@ -113,7 +112,85 @@ pub fn resolve(name: &str) -> Option<std::path::PathBuf> {
             .collect()
     } else {
         vec![String::new()]
-    };
+    }
+}
+
+/// Cached PATH / PATHEXT / managed-tool folders and executable lookups.
+///
+/// A plugin discovery pass checks every catalog server and marketplace tool,
+/// often the same executable more than once. Reading PATH once and memoising
+/// each program name turns hundreds of repeated filesystem probes into one
+/// probe per distinct executable and keeps the GUI thread out of the search.
+#[derive(Debug, Clone)]
+pub struct ResolveEnv {
+    dirs: Vec<std::path::PathBuf>,
+    extensions: Vec<String>,
+    cache: std::collections::HashMap<String, Option<std::path::PathBuf>>,
+    unique_lookups: usize,
+    cache_hits: usize,
+}
+
+impl ResolveEnv {
+    /// Snapshot the process PATH, PATHEXT and managed tool folders.
+    pub fn from_process() -> Self {
+        let Some(path) = std::env::var_os("PATH") else {
+            return Self::from_dirs(Vec::new(), path_extensions());
+        };
+        let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+        // Managed installs do not change the user's PATH. Search the Rust
+        // Studio tools folder too, after PATH, so an existing user install
+        // still wins.
+        dirs.extend(managed_tool_dirs());
+        Self::from_dirs(dirs, path_extensions())
+    }
+
+    /// Build a resolver over explicit folders and suffixes (test fixtures and
+    /// deterministic benchmarks).
+    pub fn from_dirs(dirs: Vec<std::path::PathBuf>, extensions: Vec<String>) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        let dirs = dirs
+            .into_iter()
+            .filter(|dir| seen.insert(dir.clone()))
+            .collect();
+        Self {
+            dirs,
+            extensions,
+            cache: std::collections::HashMap::new(),
+            unique_lookups: 0,
+            cache_hits: 0,
+        }
+    }
+
+    /// Resolve `name` once; repeated names return the cached result.
+    pub fn resolve(&mut self, name: &str) -> Option<std::path::PathBuf> {
+        if let Some(cached) = self.cache.get(name) {
+            self.cache_hits += 1;
+            return cached.clone();
+        }
+        self.unique_lookups += 1;
+        let found = self
+            .dirs
+            .iter()
+            .find_map(|dir| find_in_dir(dir, name, &self.extensions));
+        self.cache.insert(name.to_string(), found.clone());
+        found
+    }
+
+    /// Distinct executable names searched on disk.
+    pub fn unique_lookups(&self) -> usize {
+        self.unique_lookups
+    }
+
+    /// Repeated lookups answered from the cache.
+    pub fn cache_hits(&self) -> usize {
+        self.cache_hits
+    }
+}
+
+/// Resolve `name` on PATH, trying the PATHEXT suffixes on Windows.
+pub fn resolve(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let extensions = path_extensions();
     for dir in std::env::split_paths(&path) {
         if let Some(found) = find_in_dir(&dir, name, &extensions) {
             return Some(found);

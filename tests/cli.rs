@@ -617,6 +617,7 @@ fn find_symbol_agrees_between_the_cli_and_the_gui_index() {
     studio.restore_session = false;
     studio.load_project(&project);
     studio.refresh_search_index();
+    assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
     let gui: Vec<String> = studio
         .search_symbols()
         .into_iter()

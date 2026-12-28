@@ -1,0 +1,300 @@
+{
+  "metadata": [
+    [
+      "os",
+      "Windows_NT"
+    ],
+    [
+      "host",
+      "SUBXD"
+    ],
+    [
+      "logical_cpus",
+      "12"
+    ],
+    [
+      "processor",
+      "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD"
+    ],
+    [
+      "rustc",
+      "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
+    ],
+    [
+      "build_profile",
+      "bench (release)"
+    ],
+    [
+      "project_fixture",
+      "fixtures/variants-app"
+    ],
+    [
+      "project_files",
+      "10"
+    ],
+    [
+      "project_bytes",
+      "4761"
+    ],
+    [
+      "catalog_entries",
+      "200"
+    ],
+    [
+      "path_length_chars",
+      "1781"
+    ]
+  ],
+  "rows": [
+    {
+      "max": 1.2107999999999999,
+      "median": 1.0051999999999999,
+      "min": 0.8463,
+      "name": "diff_large",
+      "note": "",
+      "p95": 1.2107999999999999,
+      "runs": 3,
+      "samples": [
+        1.0051999999999999,
+        1.2107999999999999,
+        0.8463
+      ],
+      "suite": "micro",
+      "unit": "ms"
+    },
+    {
+      "max": 17.8873,
+      "median": 15.918899999999999,
+      "min": 12.6717,
+      "name": "json_format_large",
+      "note": "",
+      "p95": 17.8873,
+      "runs": 3,
+      "samples": [
+        17.8873,
+        12.6717,
+        15.918899999999999
+      ],
+      "suite": "micro",
+      "unit": "ms"
+    },
+    {
+      "max": 64.6751,
+      "median": 55.8544,
+      "min": 45.3294,
+      "name": "large_file_open_10mb",
+      "note": "",
+      "p95": 64.6751,
+      "runs": 3,
+      "samples": [
+        45.3294,
+        55.8544,
+        64.6751
+      ],
+      "suite": "micro",
+      "unit": "ms"
+    },
+    {
+      "max": 996.8564,
+      "median": 909.0889,
+      "min": 877.5521,
+      "name": "large_file_full_highlight_10mb",
+      "note": "",
+      "p95": 996.8564,
+      "runs": 3,
+      "samples": [
+        996.8564,
+        877.5521,
+        909.0889
+      ],
+      "suite": "micro",
+      "unit": "ms"
+    },
+    {
+      "max": 1447.7004,
+      "median": 1315.0279999999998,
+      "min": 1275.6601999999998,
+      "name": "large_file_snapshot_10000",
+      "note": "",
+      "p95": 1447.7004,
+      "runs": 3,
+      "samples": [
+        1447.7004,
+        1315.0279999999998,
+        1275.6601999999998
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 105.3326,
+      "median": 100.0019,
+      "min": 96.6925,
+      "name": "large_tree_scan_10000",
+      "note": "",
+      "p95": 105.3326,
+      "runs": 3,
+      "samples": [
+        96.6925,
+        100.0019,
+        105.3326
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 1702.456,
+      "median": 1547.1040999999998,
+      "min": 1361.1373,
+      "name": "large_studio_open_10000",
+      "note": "",
+      "p95": 1702.456,
+      "runs": 3,
+      "samples": [
+        1361.1373,
+        1547.1040999999998,
+        1702.456
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 103.92179999999999,
+      "median": 99.2196,
+      "min": 96.8524,
+      "name": "large_index_build_10000",
+      "note": "",
+      "p95": 103.92179999999999,
+      "runs": 3,
+      "samples": [
+        103.92179999999999,
+        99.2196,
+        96.8524
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 13.7135,
+      "median": 13.530999999999999,
+      "min": 13.411,
+      "name": "large_symbol_search_10000",
+      "note": "",
+      "p95": 13.7135,
+      "runs": 3,
+      "samples": [
+        13.7135,
+        13.530999999999999,
+        13.411
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 0.29569999999999996,
+      "median": 0.2023,
+      "min": 0.1881,
+      "name": "large_incremental_update_10000",
+      "note": "",
+      "p95": 0.29569999999999996,
+      "runs": 3,
+      "samples": [
+        0.29569999999999996,
+        0.1881,
+        0.2023
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 1108.1429,
+      "median": 1064.5171,
+      "min": 1001.5543,
+      "name": "large_incremental_resync_unchanged_10000",
+      "note": "",
+      "p95": 1108.1429,
+      "runs": 3,
+      "samples": [
+        1001.5543,
+        1064.5171,
+        1108.1429
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 4356.7896,
+      "median": 3876.6296,
+      "min": 3650.302,
+      "name": "large_global_search_10000",
+      "note": "",
+      "p95": 4356.7896,
+      "runs": 3,
+      "samples": [
+        3650.302,
+        3876.6296,
+        4356.7896
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 59.60546875,
+      "median": 59.60546875,
+      "min": 59.60546875,
+      "name": "large_private_mb_10000",
+      "note": "process private bytes after loading fixture sources and building the index",
+      "p95": 59.60546875,
+      "runs": 1,
+      "samples": [
+        59.60546875
+      ],
+      "suite": "large",
+      "unit": "MB"
+    },
+    {
+      "max": 44.421875,
+      "median": 44.421875,
+      "min": 44.421875,
+      "name": "large_working_set_mb_10000",
+      "note": "process working set after loading fixture sources and building the index",
+      "p95": 44.421875,
+      "runs": 1,
+      "samples": [
+        44.421875
+      ],
+      "suite": "large",
+      "unit": "MB"
+    },
+    {
+      "max": 1329.9742999999999,
+      "median": 1321.3972,
+      "min": 1249.8022,
+      "name": "large_close_reopen_10000",
+      "note": "",
+      "p95": 1329.9742999999999,
+      "runs": 3,
+      "samples": [
+        1249.8022,
+        1329.9742999999999,
+        1321.3972
+      ],
+      "suite": "large",
+      "unit": "ms"
+    },
+    {
+      "max": 63.01953125,
+      "median": 63.01953125,
+      "min": 63.01953125,
+      "name": "large_private_after_close_mb_10000",
+      "note": "process private bytes after closing the project",
+      "p95": 63.01953125,
+      "runs": 1,
+      "samples": [
+        63.01953125
+      ],
+      "suite": "large",
+      "unit": "MB"
+    }
+  ]
+}

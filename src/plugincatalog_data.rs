@@ -638,6 +638,28 @@ pub fn setup_state(
     disabled: bool,
     verified_on_this_machine: bool,
 ) -> SetupState {
+    let server_available = crate::plugincatalog::server_available(entry);
+    setup_state_with(
+        entry,
+        installed,
+        disabled,
+        verified_on_this_machine,
+        server_available,
+        |program| crate::pluginlsp::resolve(program).is_some(),
+    )
+}
+
+/// Like [`setup_state`], but with pre-resolved availability so a background
+/// discovery pass can reuse its deduped resolver instead of probing PATH again
+/// for every installed plugin.
+pub fn setup_state_with(
+    entry: &CatalogEntry,
+    installed: bool,
+    disabled: bool,
+    verified_on_this_machine: bool,
+    server_available: bool,
+    mut toolchain_available: impl FnMut(&str) -> bool,
+) -> SetupState {
     if !installed {
         return SetupState::NotInstalled;
     }
@@ -645,12 +667,12 @@ pub fn setup_state(
         return SetupState::Disabled;
     }
     let meta = metadata(entry.id);
-    if !crate::plugincatalog::server_available(entry) {
+    if !server_available {
         if let Some(program) = meta
             .map(|meta| meta.install)
             .and_then(InstallMethod::toolchain_program)
         {
-            if crate::pluginlsp::resolve(program).is_none() {
+            if !toolchain_available(program) {
                 return SetupState::ToolchainMissing(program);
             }
         }

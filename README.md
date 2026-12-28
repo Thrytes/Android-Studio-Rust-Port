@@ -8,6 +8,25 @@ Windows-first. The Gradle and ADB bridges drive `gradlew.bat` and `adb.exe`; the
 
 ![Rust Studio editing a project](docs/re/02-rust-studio-editing.png)
 
+## Resource Usage vs Android Studio
+
+Measured on the same machine (Ryzen 5 5500GT, 16 GB RAM, Windows 11), same project (`fixtures/variants-app`, warm cache), and same Gradle/JDK setup (Android Studio 2026.2.2 vs Rust Studio release binary). Full methodology, runs, and limitations: [`docs/performance-comparison-2026-12-28.md`](docs/performance-comparison-2026-12-28.md) and [`BENCHMARKS.md`](BENCHMARKS.md).
+
+| Metric (warm median) | Rust Studio | Android Studio (with Gradle daemon) | Difference |
+|---|---:|---:|---|
+| Main window visible | **0.70 s** | 5.70 s | **~8.1× faster** |
+| Settle to quiet CPU (incl. 8 s floor) | **11.1 s** | 41.8 s | **~3.8× faster** |
+| Idle private memory | **89.3 MB** | 2,085.5 MB | **~23.4× lower** |
+| Idle working set | **96.4 MB** | 2,410.0 MB | **~25.0× lower** |
+| Peak working set | **103.8 MB** | 2,482.6 MB | **~23.9× lower** |
+| Active editing memory (single run, `MainActivity.java`) | **92.4 MB private** / 108.9 MB WS | 1,616.9 MB private / 1,983.8 MB WS (`studio64.exe` only) | **~17.5× lower private** |
+| Startup CPU consumed | **0.56 s** | 123.8 s | **~220× less** |
+| Idle CPU (30 s avg, 12 logical CPUs) | **0.000%** | ~0.51% (3–5% spikes) | Near-zero idle |
+| Processes | **1** | 4 | Single native binary |
+| Warm build (`:mobile:assembleFreeDebug --offline`) | 1.90 s wall (0.65 s daemon) | 0.90–2.94 s IDE-reported | Comparable (same Gradle) |
+
+*Note: Android Studio's idle tree includes its Gradle daemon (~540 MB private). Without the daemon, `studio64.exe` alone uses ~1,502 MB idle private (~17× Rust Studio). Rust Studio runs no background indexing on startup; see the full report for scope and limitations.*
+
 ## Features
 
 The list below describes capabilities. Current per-area status lives in

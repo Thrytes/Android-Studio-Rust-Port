@@ -30,7 +30,14 @@ pub struct Verification {
 /// text. Returns `None` when the server no longer resolves or cannot be read.
 pub fn server_fingerprint(entry: &CatalogEntry) -> Option<String> {
     let path = crate::pluginlsp::resolve(entry.server)?;
-    let metadata = std::fs::metadata(&path).ok()?;
+    server_fingerprint_at(entry, &path)
+}
+
+/// Fingerprint using an executable path that has already been resolved, so a
+/// discovery pass with its own cached resolver never probes PATH a second
+/// time just to check persisted verification.
+pub fn server_fingerprint_at(entry: &CatalogEntry, path: &std::path::Path) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
     let modified = metadata
         .modified()
         .ok()

@@ -1,18 +1,58 @@
-//! Reproducible micro-benchmarks for Rust Studio's hot paths.
+//! Reproducible micro-benchmarks and GUI/process measurements for Rust Studio.
 //!
-//! Runs as `cargo bench --bench ide -- [--runs N] [--json]`. Every case is a
-//! pure library call (plus headless `Studio` startup cases), so numbers are
-//! comparable across revisions on the same machine. GUI startup, memory and
-//! input latency are not measured here and stay `unmeasured` in BENCHMARKS.md
-//! until a harness for them exists.
+//! Runs as `cargo bench --bench ide -- [--runs N] [--json] [--gui]`. The
+//! default suite measures library hot paths and synthetic plugin-discovery
+//! tiers (200/500/1000 entries). `--gui` adds headless `StudioApp` frame cases
+//! (Welcome Plugins / Marketplace first open, search, filter, editor input)
+//! and real-process cases (cold/warm startup, idle CPU after settling, private
+//! memory, working set, peak memory; IDE-only and process-tree reported
+//! separately). `--export-json`/`--export-markdown` write a report that records
+//! hardware, OS, Rust, profile, project size and sample counts.
 
-use std::time::Instant;
+mod largefixtures;
+mod procmetrics;
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rstudio::gui::{apply_theme, StudioApp};
+use rstudio::plugin_discovery::{DiscoveryProvider, DiscoverySnapshot, InstalledFilter};
+use rstudio::plugincatalog::{CatalogEntry, SetupState};
+use rstudio::studio::{CatalogPluginRow, WelcomePage};
 use rstudio::{
     bracketmatch, diff, findinfiles, fuzzy, highlight, jsonformat, lineindex, livetemplates,
-    pluginlsp, pluginmanifest, pluginregistry::Registry, pluginrun, project_index, studio,
-    workspacesession,
+    plugin_discovery, pluginlsp, pluginmanifest, pluginregistry::Registry, pluginrun,
+    project_index, studio, workspacesession,
 };
+
+/// Headless Studio positioned on a welcome page or dialog for GUI benches.
+fn gui_studio(
+    cli: &Path,
+    welcome: WelcomePage,
+    marketplace: bool,
+    project: Option<&Path>,
+) -> studio::Studio {
+    let mut studio = studio::Studio::new(cli.to_path_buf());
+    studio.restore_session = false;
+    studio.welcome_page = welcome;
+    studio.marketplace_open = marketplace;
+    if let Some(project) = project {
+        studio.load_project(project);
+    }
+    studio
+}
+
+fn gui_harness(studio: studio::Studio) -> egui_kittest::Harness<'static, StudioApp> {
+    egui_kittest::Harness::builder()
+        .with_size(egui::Vec2::new(1366.0, 816.0))
+        .build_eframe(move |cc| {
+            apply_theme(&cc.egui_ctx);
+            StudioApp::new(studio)
+        })
+}
 
 /// Name filters from the command line (`cargo bench --bench ide -- plugins`).
 /// Empty means every case runs. Kept in a global so [`measure`] can skip a
@@ -26,13 +66,33 @@ fn selected(name: &str) -> bool {
     })
 }
 
-/// One measured case: sample count and the raw millisecond samples.
+/// One measured case: sample count, unit and the raw numeric samples.
+#[derive(Clone)]
 struct Row {
-    name: &'static str,
+    name: String,
+    suite: &'static str,
+    unit: &'static str,
+    note: String,
     samples: Vec<f64>,
 }
 
 impl Row {
+    fn new(
+        name: impl Into<String>,
+        suite: &'static str,
+        unit: &'static str,
+        note: impl Into<String>,
+        samples: Vec<f64>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            suite,
+            unit,
+            note: note.into(),
+            samples,
+        }
+    }
+
     fn sorted(&self) -> Vec<f64> {
         let mut sorted = self.samples.clone();
         sorted.sort_by(|a, b| a.total_cmp(b));
@@ -66,13 +126,16 @@ impl Row {
     }
 }
 
-fn measure(name: &'static str, runs: usize, mut f: impl FnMut()) -> Row {
-    if !selected(name) {
+fn measure_in(
+    suite: &'static str,
+    name: impl Into<String>,
+    runs: usize,
+    mut f: impl FnMut(),
+) -> Row {
+    let name = name.into();
+    if !selected(&name) {
         // Filtered out: skip the work. The empty row is never printed.
-        return Row {
-            name,
-            samples: Vec::new(),
-        };
+        return Row::new(name, suite, "ms", "", Vec::new());
     }
     f(); // warm up caches and allocator
     let mut samples = Vec::with_capacity(runs);
@@ -81,10 +144,32 @@ fn measure(name: &'static str, runs: usize, mut f: impl FnMut()) -> Row {
         f();
         samples.push(start.elapsed().as_secs_f64() * 1000.0);
     }
-    Row { name, samples }
+    Row::new(name, suite, "ms", "", samples)
 }
 
-/// Like [`measure`], but a fresh value is prepared outside the timed region
+/// One-shot measurement for heavy large-project cases: no warm-up when
+/// `runs == 1`, so a 100k-file scan is not paid twice.
+fn measure_case(suite: &'static str, name: String, runs: usize, mut f: impl FnMut()) -> Row {
+    if !selected(&name) {
+        return Row::new(name, suite, "ms", "", Vec::new());
+    }
+    let mut samples = Vec::with_capacity(runs);
+    if runs > 1 {
+        f();
+    }
+    for _ in 0..runs {
+        let start = Instant::now();
+        f();
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    Row::new(name, suite, "ms", "", samples)
+}
+
+fn measure(name: &'static str, runs: usize, f: impl FnMut()) -> Row {
+    measure_in("micro", name, runs, f)
+}
+
+/// Like [`measure_in`], but a fresh value is prepared outside the timed region
 /// for every sample, so setup cost never lands in the sample.
 fn measure_with_setup<T>(
     name: &'static str,
@@ -92,12 +177,19 @@ fn measure_with_setup<T>(
     mut setup: impl FnMut() -> T,
     mut f: impl FnMut(&mut T),
 ) -> Row {
-    if !selected(name) {
+    measure_setup_named("micro", name.to_string(), runs, &mut setup, &mut f)
+}
+
+fn measure_setup_named<T>(
+    suite: &'static str,
+    name: String,
+    runs: usize,
+    mut setup: impl FnMut() -> T,
+    mut f: impl FnMut(&mut T),
+) -> Row {
+    if !selected(&name) {
         // Filtered out: neither setup nor the timed work runs.
-        return Row {
-            name,
-            samples: Vec::new(),
-        };
+        return Row::new(name, suite, "ms", "", Vec::new());
     }
     let mut state = setup();
     f(&mut state); // warm up caches and allocator
@@ -108,7 +200,113 @@ fn measure_with_setup<T>(
         f(&mut state);
         samples.push(start.elapsed().as_secs_f64() * 1000.0);
     }
-    Row { name, samples }
+    Row::new(name, suite, "ms", "", samples)
+}
+
+/// Empty PATH-like resolver used by the synthetic discovery tiers, so the
+/// measured pass does no real disk probing.
+fn empty_resolver() -> rstudio::pluginlsp::ResolveEnv {
+    rstudio::pluginlsp::ResolveEnv::from_dirs(Vec::new(), vec![".exe".to_string()])
+}
+
+/// Deterministic in-memory discovery provider for GUI benchmarks: returns a
+/// full catalog snapshot without probing PATH.
+struct FixtureSnapshotProvider;
+
+impl DiscoveryProvider for FixtureSnapshotProvider {
+    fn discover(&self, generation: u64) -> Result<DiscoverySnapshot, String> {
+        let rows: Vec<CatalogPluginRow> = rstudio::plugincatalog::entries()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| CatalogPluginRow {
+                id: entry.id.to_string(),
+                installed: index < 8,
+                disabled: index == 3,
+                needs_update: false,
+                server_available: index % 4 == 0,
+                setup: if index == 0 {
+                    SetupState::Ready
+                } else if index == 3 {
+                    SetupState::Disabled
+                } else if index < 8 {
+                    SetupState::ServerPresent
+                } else {
+                    SetupState::NotInstalled
+                },
+            })
+            .collect();
+        let mut snapshot = DiscoverySnapshot::from_rows(generation, rows);
+        for entry in rstudio::plugincatalog::entries() {
+            snapshot.marketplace_tools.insert(
+                entry.server.to_string(),
+                snapshot
+                    .rows
+                    .iter()
+                    .any(|row| row.id == entry.id && row.server_available),
+            );
+        }
+        snapshot.stats.entries = snapshot.rows.len();
+        Ok(snapshot)
+    }
+}
+
+/// Hardware/OS/toolchain metadata recorded with every exported report.
+fn metadata(fixture: &Path) -> Vec<(String, String)> {
+    let os = std::env::var("OS").unwrap_or_else(|_| std::env::consts::OS.to_string());
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".to_string());
+    let cpus = std::env::var("NUMBER_OF_PROCESSORS").unwrap_or_else(|_| "?".to_string());
+    let processor = std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
+    let rustc = Command::new("rustc")
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let files = source_files(fixture);
+    let bytes: usize = files.iter().map(|(_, text)| text.len()).sum();
+    vec![
+        ("os".to_string(), os),
+        ("host".to_string(), host),
+        ("logical_cpus".to_string(), cpus),
+        ("processor".to_string(), processor),
+        ("rustc".to_string(), rustc),
+        ("build_profile".to_string(), "bench (release)".to_string()),
+        ("project_fixture".to_string(), fixture.display().to_string()),
+        ("project_files".to_string(), files.len().to_string()),
+        ("project_bytes".to_string(), bytes.to_string()),
+        (
+            "catalog_entries".to_string(),
+            rstudio::plugincatalog::entries().len().to_string(),
+        ),
+        (
+            "path_length_chars".to_string(),
+            std::env::var("PATH")
+                .map(|p| p.len())
+                .unwrap_or(0)
+                .to_string(),
+        ),
+    ]
+}
+
+/// Like [`measure_setup_named`], but builds a fresh state for every sample, so
+/// one-time costs (first frame, first open) are measured each time.
+fn measure_fresh<T>(
+    suite: &'static str,
+    name: &str,
+    runs: usize,
+    note: impl Into<String>,
+    mut setup: impl FnMut() -> T,
+    mut f: impl FnMut(&mut T) -> f64,
+) -> Row {
+    if !selected(name) {
+        return Row::new(name.to_string(), suite, "ms", "", Vec::new());
+    }
+    let mut samples = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let mut state = setup();
+        samples.push(f(&mut state));
+    }
+    Row::new(name.to_string(), suite, "ms", note, samples)
 }
 
 /// A Kotlin-shaped source file of `lines` lines.
@@ -234,12 +432,42 @@ fn write_plugin_fixtures() -> std::path::PathBuf {
 fn main() {
     let mut runs = 5usize;
     let mut json = false;
+    let mut gui = false;
+    let mut idle_seconds = 60u64;
+    let mut export_json: Option<PathBuf> = None;
+    let mut export_markdown: Option<PathBuf> = None;
     let mut filters: Vec<String> = Vec::new();
+    let mut large = false;
+    let mut generate_only = false;
+    let mut large_sizes: Vec<usize> = Vec::new();
+    let mut fixture_root = PathBuf::from("target/bench-fixtures");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--runs" => runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(5).max(1),
             "--json" => json = true,
+            "--gui" => gui = true,
+            "--idle-seconds" => {
+                idle_seconds = args.next().and_then(|n| n.parse().ok()).unwrap_or(60)
+            }
+            "--export-json" => export_json = args.next().map(PathBuf::from),
+            "--export-markdown" => export_markdown = args.next().map(PathBuf::from),
+            "--large" => large = true,
+            "--generate-fixtures" => generate_only = true,
+            "--fixture-root" => {
+                fixture_root = args.next().map(PathBuf::from).unwrap_or(fixture_root)
+            }
+            "--large-sizes" => {
+                large_sizes = args
+                    .next()
+                    .map(|value| {
+                        value
+                            .split(',')
+                            .filter_map(|part| part.trim().parse::<usize>().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            }
             // Cargo passes the harness mode through; this executable is the
             // harness, so the flag carries no extra meaning.
             "--bench" | "--test" => {}
@@ -253,6 +481,24 @@ fn main() {
         }
     }
     let _ = FILTERS.set(filters);
+
+    if generate_only {
+        let sizes: Vec<usize> = if large_sizes.is_empty() {
+            vec![1000, 10_000, 50_000, 100_000]
+        } else {
+            large_sizes.clone()
+        };
+        for size in sizes {
+            match largefixtures::ensure_fixture(&fixture_root, size) {
+                Ok(root) => println!("fixture {size}: {}", root.display()),
+                Err(error) => {
+                    eprintln!("fixture {size} failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return;
+    }
 
     let source = big_source(1000); // 2000 lines, ~110 KB
     let line_count = source.split('\n').count();
@@ -599,8 +845,587 @@ fn main() {
         ));
     }
 
+    // --- large Android-like project tiers ----------------------------------
+
+    if large {
+        let sizes: Vec<usize> = if large_sizes.is_empty() {
+            vec![1000, 10_000, 50_000, 100_000]
+        } else {
+            large_sizes.clone()
+        };
+        for size in sizes {
+            let root = match largefixtures::ensure_fixture(&fixture_root, size) {
+                Ok(root) => root,
+                Err(error) => {
+                    eprintln!("fixture {size} skipped: {error}");
+                    continue;
+                }
+            };
+            let tier_runs = if size >= 50_000 { 1 } else { runs };
+            let excluded = largefixtures::GENERATED_DIRS;
+            eprintln!("large tier {size}: {}", root.display());
+
+            rows.push(measure_case(
+                "large",
+                format!("large_file_snapshot_{size}"),
+                tier_runs,
+                || {
+                    std::hint::black_box(rstudio::filewatch::snapshot(&root, excluded));
+                },
+            ));
+            rows.push(measure_case(
+                "large",
+                format!("large_tree_scan_{size}"),
+                tier_runs,
+                || {
+                    std::hint::black_box(studio::scan_tree(&root));
+                },
+            ));
+            rows.push(measure_case(
+                "large",
+                format!("large_studio_open_{size}"),
+                tier_runs,
+                || {
+                    let mut studio = studio::Studio::new(cli.clone());
+                    studio.restore_session = false;
+                    studio.load_project(&root);
+                    std::hint::black_box((studio.tree.len(), studio.tabs.len()));
+                },
+            ));
+            rows.push(measure_case(
+                "large",
+                format!("large_studio_open_to_indexed_{size}"),
+                tier_runs,
+                || {
+                    let mut studio = studio::Studio::new(cli.clone());
+                    studio.restore_session = false;
+                    studio.load_project(&root);
+                    let ready = studio.wait_for_search_index(Duration::from_secs(600));
+                    std::hint::black_box((ready, studio.search_symbol_count()));
+                },
+            ));
+
+            let files = largefixtures::read_source_files(&root);
+            let inputs: Vec<(String, &str)> = files
+                .iter()
+                .map(|(path, text)| (path.clone(), text.as_str()))
+                .collect();
+            rows.push(measure_case(
+                "large",
+                format!("large_index_build_{size}"),
+                tier_runs,
+                || {
+                    std::hint::black_box(project_index::ProjectIndex::build(&inputs));
+                },
+            ));
+            let index = project_index::ProjectIndex::build(&inputs);
+            rows.push(measure_case(
+                "large",
+                format!("large_symbol_search_{size}"),
+                tier_runs,
+                || {
+                    std::hint::black_box(index.query("Screen1").len());
+                },
+            ));
+            if let Some((target_path, original_text)) = files.first() {
+                let alternate = format!(
+                    "{original_text}\n// bench edit\nclass BenchEdited{size} {{ fun edited() = 1 }}\n"
+                );
+                let mut updated_index = index.clone();
+                let mut use_alternate = false;
+                rows.push(measure_case(
+                    "large",
+                    format!("large_incremental_update_{size}"),
+                    tier_runs,
+                    || {
+                        use_alternate = !use_alternate;
+                        updated_index.update(
+                            target_path,
+                            if use_alternate {
+                                &alternate
+                            } else {
+                                original_text
+                            },
+                        );
+                        std::hint::black_box(updated_index.len());
+                    },
+                ));
+            }
+
+            let mut cached = match project_index::IncrementalIndex::from_disk(
+                &root,
+                excluded,
+                4 * 1024 * 1024,
+            ) {
+                Ok(cached) => cached,
+                Err(error) => {
+                    eprintln!("incremental index {size} failed: {error}");
+                    continue;
+                }
+            };
+            rows.push(measure_case(
+                "large",
+                format!("large_incremental_resync_unchanged_{size}"),
+                tier_runs,
+                || {
+                    let report = cached
+                        .sync_from_disk(&root, excluded, 4 * 1024 * 1024, || false)
+                        .expect("incremental resync");
+                    std::hint::black_box((report.unchanged, report.changed(), report.removed));
+                },
+            ));
+            rows.push(measure_case(
+                "large",
+                format!("large_global_search_{size}"),
+                tier_runs,
+                || {
+                    let (hits, truncated) = findinfiles::search_project(
+                        &root,
+                        &[],
+                        "NoSuchSymbolAnywhere_987654",
+                        false,
+                    );
+                    std::hint::black_box((hits.len(), truncated));
+                },
+            ));
+
+            let snapshot = procmetrics::snapshot(std::process::id());
+            let mb = 1024.0 * 1024.0;
+            rows.push(Row::new(
+                format!("large_private_mb_{size}"),
+                "large",
+                "MB",
+                "process private bytes after loading fixture sources and building the index",
+                vec![snapshot.root.private_bytes as f64 / mb],
+            ));
+            rows.push(Row::new(
+                format!("large_working_set_mb_{size}"),
+                "large",
+                "MB",
+                "process working set after loading fixture sources and building the index",
+                vec![snapshot.root.working_set_bytes as f64 / mb],
+            ));
+
+            let mut reopen_studio = studio::Studio::new(cli.clone());
+            reopen_studio.restore_session = false;
+            reopen_studio.load_project(&root);
+            rows.push(measure_case(
+                "large",
+                format!("large_close_reopen_{size}"),
+                tier_runs,
+                || {
+                    reopen_studio.close_project();
+                    reopen_studio.load_project(&root);
+                    std::hint::black_box(reopen_studio.tree.len());
+                },
+            ));
+            drop(reopen_studio);
+            drop(cached);
+            drop(index);
+            drop(inputs);
+            drop(files);
+
+            // IDE-only memory: harness copies above are dropped first, so
+            // these rows reflect Studio's own index and cleanup only.
+            let mut mem_studio = studio::Studio::new(cli.clone());
+            mem_studio.restore_session = false;
+            mem_studio.load_project(&root);
+            let ready = mem_studio.wait_for_search_index(Duration::from_secs(600));
+            let loaded = procmetrics::snapshot(std::process::id());
+            rows.push(Row::new(
+                format!("large_studio_index_private_mb_{size}"),
+                "large",
+                "MB",
+                "IDE-only private bytes with project open and search index ready",
+                vec![loaded.root.private_bytes as f64 / mb],
+            ));
+            rows.push(Row::new(
+                format!("large_studio_index_working_mb_{size}"),
+                "large",
+                "MB",
+                "IDE-only working set with project open and search index ready",
+                vec![loaded.root.working_set_bytes as f64 / mb],
+            ));
+            let _ = ready;
+            mem_studio.close_project();
+            let closed = procmetrics::snapshot(std::process::id());
+            rows.push(Row::new(
+                format!("large_studio_after_close_private_mb_{size}"),
+                "large",
+                "MB",
+                "IDE-only private bytes after closing the project",
+                vec![closed.root.private_bytes as f64 / mb],
+            ));
+            rows.push(Row::new(
+                format!("large_studio_after_close_working_mb_{size}"),
+                "large",
+                "MB",
+                "IDE-only working set after closing the project",
+                vec![closed.root.working_set_bytes as f64 / mb],
+            ));
+            drop(mem_studio);
+        }
+    }
+
+    // --- synchronous legacy path (pre-background comparison) ----------------
+
+    // The old Welcome -> Plugins path called this on the GUI thread every
+    // time: PATH resolve for every catalog server plus a verification
+    // fingerprint. Kept as its own row to quantify the removed work.
+    let legacy_studio = gui_studio(&cli, WelcomePage::Projects, false, None);
+    rows.push(measure("legacy_sync_catalog_plugin_rows_200", runs, || {
+        std::hint::black_box(legacy_studio.catalog_plugin_rows().len());
+    }));
+
+    // --- synthetic plugin discovery / filter tiers (200, 500, 1000) --------
+
+    let base_entries = rstudio::plugincatalog::entries();
+    for size in [200usize, 500, 1000] {
+        let mut entries: Vec<CatalogEntry> = base_entries.iter().cloned().collect();
+        let mut index = 0usize;
+        while entries.len() < size {
+            let mut clone = base_entries[index % base_entries.len()].clone();
+            clone.id = Box::leak(format!("{}-{index}", clone.id).into_boxed_str());
+            entries.push(clone);
+            index += 1;
+        }
+        let entries = entries;
+        rows.push(measure_setup_named(
+            "synthetic",
+            format!("discovery_scan_{size}_entries"),
+            runs,
+            || (entries.clone(), empty_resolver()),
+            |(entries, resolver)| {
+                let result = plugin_discovery::scan_catalog(
+                    entries,
+                    None,
+                    resolver,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                )
+                .expect("scan succeeds");
+                std::hint::black_box(result.0.len());
+            },
+        ));
+        let mut resolver = empty_resolver();
+        let (scan_rows, _, _, _) = plugin_discovery::scan_catalog(
+            &entries,
+            None,
+            &mut resolver,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("scan succeeds");
+        let snapshot = DiscoverySnapshot::from_rows(1, scan_rows);
+        rows.push(measure_setup_named(
+            "synthetic",
+            format!("filter_catalog_{size}_entries"),
+            runs,
+            || snapshot.clone(),
+            |snapshot| {
+                let hits = plugin_discovery::filter_catalog_indices(
+                    snapshot,
+                    "typescript",
+                    InstalledFilter::All,
+                    true,
+                );
+                std::hint::black_box(hits.len());
+            },
+        ));
+    }
+
+    // --- GUI frame cases (headless egui_kittest) ----------------------------
+
+    if gui {
+        let fixture_gui = fixture.to_path_buf();
+        let welcome_setup = {
+            let cli = cli.clone();
+            let fixture_gui = fixture_gui.clone();
+            move || {
+                gui_harness(gui_studio(
+                    &cli,
+                    WelcomePage::Plugins,
+                    false,
+                    Some(&fixture_gui),
+                ))
+            }
+        };
+        rows.push(measure_fresh(
+            "gui",
+            "welcome_plugins_first_frame",
+            runs,
+            "first frame after switching to Welcome -> Plugins; discovery runs in background",
+            welcome_setup,
+            |h| {
+                let start = Instant::now();
+                h.step();
+                start.elapsed().as_secs_f64() * 1000.0
+            },
+        ));
+        rows.push(measure_fresh(
+            "gui",
+            "welcome_plugins_warm_frame",
+            runs,
+            "second frame of the same page (cached snapshot/filter)",
+            {
+                let cli = cli.clone();
+                let fixture_gui = fixture_gui.clone();
+                move || {
+                    let mut h = gui_harness(gui_studio(
+                        &cli,
+                        WelcomePage::Plugins,
+                        false,
+                        Some(&fixture_gui),
+                    ));
+                    h.step();
+                    h
+                }
+            },
+            |h| {
+                let start = Instant::now();
+                h.step();
+                start.elapsed().as_secs_f64() * 1000.0
+            },
+        ));
+        let marketplace_setup = {
+            let cli = cli.clone();
+            let fixture_gui = fixture_gui.clone();
+            move || {
+                gui_harness(gui_studio(
+                    &cli,
+                    WelcomePage::Projects,
+                    true,
+                    Some(&fixture_gui),
+                ))
+            }
+        };
+        rows.push(measure_fresh(
+            "gui",
+            "marketplace_first_frame",
+            runs,
+            "first Marketplace frame; listing parsed once, discovery in background",
+            marketplace_setup,
+            |h| {
+                let start = Instant::now();
+                h.step();
+                start.elapsed().as_secs_f64() * 1000.0
+            },
+        ));
+        // Search latency through the cached filter path (200-entry catalog).
+        let cli_search = cli.clone();
+        rows.push(measure_setup_named(
+            "gui",
+            "plugin_search_200_entries".to_string(),
+            runs,
+            || {
+                let mut studio = studio::Studio::new(cli_search.clone());
+                studio.restore_session = false;
+                studio.set_discovery_provider(Some(Arc::new(FixtureSnapshotProvider)));
+                let _ = studio.catalog_ui_snapshot();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while studio.discovery_pending() && Instant::now() < deadline {
+                    studio.poll_plugin_discovery();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                studio
+            },
+            |studio| {
+                let start = Instant::now();
+                for query in ["type", "python", "java", "rust", "git", "docker", "lint"] {
+                    std::hint::black_box(studio.plugin_filtered_indices(
+                        true,
+                        query,
+                        InstalledFilter::All,
+                    ));
+                }
+                std::hint::black_box(start.elapsed().as_secs_f64() * 1000.0 / 7.0);
+            },
+        ));
+        let mut market_studio = gui_studio(&cli, WelcomePage::Projects, true, Some(&fixture_gui));
+        let _ = market_studio.marketplace_ui();
+        let mut query_index = 0usize;
+        rows.push(measure("marketplace_search_filter", runs, || {
+            let queries = ["lang", "flutter", "kotlin", "server", "format"];
+            market_studio.marketplace_query = queries[query_index % queries.len()].to_string();
+            query_index += 1;
+            std::hint::black_box(market_studio.marketplace_filtered_view(false, false, false));
+        }));
+        // Editor input: one typed character + highlight refresh.
+        let mut editor_studio = gui_studio(&cli, WelcomePage::Projects, false, Some(&fixture_gui));
+        if let Some(path) = fixture_files.first().map(|(path, _)| PathBuf::from(path)) {
+            editor_studio.request_file(&path);
+            rows.push(measure("editor_input_char", runs, || {
+                if let Some(doc) = editor_studio.doc_mut() {
+                    doc.text.push('x');
+                    let end = doc.text.chars().count();
+                    doc.set_caret(end, end);
+                }
+                editor_studio.refresh_highlight();
+                std::hint::black_box(editor_studio.doc().map(|doc| doc.text.len()));
+            }));
+        }
+    }
+
+    // --- real process measurements (release executable) ---------------------
+
+    let mut process_rows: Vec<Row> = Vec::new();
+    if gui {
+        let exe = PathBuf::from("target/release/rust-studio.exe");
+        if exe.is_file() {
+            let mut cold_ms = Vec::new();
+            let mut warm_ms = Vec::new();
+            let mut private_mb = Vec::new();
+            let mut working_mb = Vec::new();
+            let mut peak_mb = Vec::new();
+            let mut idle_cpu = Vec::new();
+            for sample in 0..runs {
+                let start = Instant::now();
+                let child = Command::new(&exe)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .expect("release rust-studio spawns");
+                let pid = child.id();
+                let visible = procmetrics::wait_for_visible_window(pid, 30_000);
+                let startup_ms = start.elapsed().as_secs_f64() * 1000.0;
+                if visible {
+                    procmetrics::wait_for_input_idle(pid, 5_000);
+                    if sample == 0 {
+                        cold_ms.push(startup_ms);
+                    } else {
+                        warm_ms.push(startup_ms);
+                    }
+                    // Let startup work settle, then measure idle CPU without input.
+                    let settle = Duration::from_secs(3);
+                    let idle_start = Instant::now();
+                    while idle_start.elapsed() < settle {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let first = procmetrics::snapshot(pid);
+                    let t0 = Instant::now();
+                    std::thread::sleep(Duration::from_secs(idle_seconds));
+                    let second = procmetrics::snapshot(pid);
+                    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let cpu_pct = if elapsed_ms > 0.0 {
+                        (second.tree.cpu_ms - first.tree.cpu_ms) / elapsed_ms * 100.0
+                            / procmetrics::logical_cpus() as f64
+                    } else {
+                        0.0
+                    };
+                    idle_cpu.push(cpu_pct);
+                    let mb = 1024.0 * 1024.0;
+                    private_mb.push(second.root.private_bytes as f64 / mb);
+                    working_mb.push(second.root.working_set_bytes as f64 / mb);
+                    peak_mb.push(second.root.peak_working_set_bytes as f64 / mb);
+                }
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if !cold_ms.is_empty() {
+                process_rows.push(Row::new(
+                    "startup_cold_to_window",
+                    "process",
+                    "ms",
+                    "first launch: spawn to visible window tidied with WaitForInputIdle",
+                    cold_ms,
+                ));
+            }
+            if !warm_ms.is_empty() {
+                process_rows.push(Row::new(
+                    "startup_warm_to_window",
+                    "process",
+                    "ms",
+                    "later launches under the same session",
+                    warm_ms,
+                ));
+            }
+            if !idle_cpu.is_empty() {
+                process_rows.push(Row::new(
+                    "idle_cpu_percent_total_capacity",
+                    "process",
+                    "%",
+                    format!("IDE-only tree CPU over {idle_seconds}s idle after settle, % of all logical CPUs"),
+                    idle_cpu,
+                ));
+                process_rows.push(Row::new(
+                    "idle_private_mb",
+                    "process",
+                    "MB",
+                    "IDE-only private bytes after settle",
+                    private_mb,
+                ));
+                process_rows.push(Row::new(
+                    "idle_working_set_mb",
+                    "process",
+                    "MB",
+                    "IDE-only working set after settle",
+                    working_mb,
+                ));
+                process_rows.push(Row::new(
+                    "peak_working_set_mb",
+                    "process",
+                    "MB",
+                    "IDE-only peak working set",
+                    peak_mb,
+                ));
+            }
+        } else {
+            eprintln!("process measurements skipped: target/release/rust-studio.exe not built");
+        }
+    }
+    rows.extend(process_rows);
+
     // Filtered cases leave empty rows behind; print only what was measured.
     let measured: Vec<&Row> = rows.iter().filter(|row| !row.samples.is_empty()).collect();
+
+    if let Some(path) = &export_json {
+        let json_rows: Vec<serde_json::Value> = measured
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "name": row.name,
+                    "suite": row.suite,
+                    "unit": row.unit,
+                    "note": row.note,
+                    "runs": row.samples.len(),
+                    "samples": row.samples,
+                    "min": row.min(),
+                    "median": row.median(),
+                    "p95": row.p95(),
+                    "max": row.max(),
+                })
+            })
+            .collect();
+        let report = serde_json::json!({
+            "metadata": metadata(&fixture),
+            "rows": json_rows,
+        });
+        std::fs::write(path, serde_json::to_string_pretty(&report).unwrap())
+            .expect("write json report");
+    }
+    if let Some(path) = &export_markdown {
+        let mut text = String::from("# Rust Studio benchmark report\n\n");
+        let meta = metadata(&fixture);
+        for (key, value) in &meta {
+            text.push_str(&format!("- {key}: {value}\n"));
+        }
+        text.push_str("\n| Bench | Suite | Unit | Runs | Median | p95 | Max | Note |\n|---|---|---|---|---|---|---|---|\n");
+        for row in &measured {
+            text.push_str(&format!(
+                "| {} | {} | {} | {} | {:.3} | {:.3} | {:.3} | {} |\n",
+                row.name,
+                row.suite,
+                row.unit,
+                row.samples.len(),
+                row.median(),
+                row.p95(),
+                row.max(),
+                row.note
+            ));
+        }
+        std::fs::write(path, text).expect("write markdown report");
+    }
 
     if json {
         for row in &measured {

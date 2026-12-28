@@ -13,6 +13,7 @@ use egui::{Color32, CornerRadius, FontId, Margin, RichText, Stroke};
 use crate::device_tools_panel::device_tools_dialog;
 use crate::history::Caret;
 use crate::newproject::{Field, WizardStep, MIN_SDKS, TEMPLATE_NAME};
+use crate::plugin_discovery::{CatalogCardView, InstalledFilter, MarketplaceCardView};
 use crate::studio::{
     line_col_at, offset_of, Banner, BuildTab, PendingSwitch, ProjectView, RunPhase, Studio,
     SwitchChoice, WelcomePage,
@@ -320,8 +321,8 @@ fn modal_backdrop(ctx: &egui::Context, id: &'static str, allow_dismiss: bool) ->
             allow_dismiss && response.clicked()
         })
         .inner;
-    let escape = allow_dismiss
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let escape =
+        allow_dismiss && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     clicked || escape
 }
 
@@ -8326,7 +8327,7 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                 let provider_status = studio.lsp_status();
                 let chips = [
                     sync_readiness(&studio.sync),
-                    index_readiness(studio.symbol_index_scanned, studio.search_symbols().len()),
+                    index_readiness(studio.symbol_index_scanned, studio.search_symbol_count()),
                     provider_readiness(studio.lsp.is_some(), provider_status.as_deref()),
                     device_readiness(
                         studio.devices_loaded,
@@ -9273,17 +9274,22 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
 /// Welcome -> Plugins: a polished installed-plugins page with counts, search,
 /// filters and card rows. Raw commands and manifest paths stay in Details.
 fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
-    if studio.plugins_catalog_cache.is_none() {
-        studio.plugins_catalog_cache = Some(studio.catalog_plugin_rows());
+    let snapshot = studio.catalog_ui_snapshot();
+    let mut installed_count = 0usize;
+    let mut enabled_count = 0usize;
+    let mut needs_setup = 0usize;
+    for row in &snapshot.rows {
+        if !row.installed {
+            continue;
+        }
+        installed_count += 1;
+        if !row.disabled {
+            enabled_count += 1;
+            if !row.setup.is_ready() {
+                needs_setup += 1;
+            }
+        }
     }
-    let rows = studio.plugins_catalog_cache.clone().unwrap_or_default();
-    let installed_rows: Vec<crate::studio::CatalogPluginRow> =
-        rows.into_iter().filter(|row| row.installed).collect();
-    let enabled_count = installed_rows.iter().filter(|row| !row.disabled).count();
-    let needs_setup = installed_rows
-        .iter()
-        .filter(|row| !row.disabled && !row.setup.is_ready())
-        .count();
     let mut action = PluginUiAction::default();
     let search_id = egui::Id::unique("welcome-plugins-search");
     let filter_id = egui::Id::unique("welcome-plugins-filter");
@@ -9324,11 +9330,18 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             });
         });
         welcome_page_banner(ui, studio);
+        if let Some(error) = &studio.discovery_error {
+            ui.label(
+                RichText::new(format!("Plugin discovery failed: {error}"))
+                    .size(FONT_CAPTION)
+                    .color(ERROR),
+            );
+        }
         ui.add_space(SPACE_MD);
         ui.horizontal_wrapped(|ui| {
             status_pill(
                 ui,
-                &format!("{} installed", installed_rows.len()),
+                &format!("{installed_count} installed"),
                 SUCCESS_TEXT,
                 SUCCESS_BADGE,
             );
@@ -9339,6 +9352,13 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     &format!("{needs_setup} needs setup"),
                     WARNING,
                     Color32::from_rgb(0x3D, 0x33, 0x1C),
+                );
+            }
+            if studio.discovery_pending() {
+                ui.label(
+                    RichText::new("Checking installed tools…")
+                        .size(FONT_BADGE)
+                        .color(MUTED),
                 );
             }
             ui.label(
@@ -9366,25 +9386,8 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         });
         ui.add_space(SPACE_MD);
-        let query = search.trim().to_lowercase();
-        let visible: Vec<crate::studio::CatalogPluginRow> = installed_rows
-            .iter()
-            .filter(|row| filter.matches(row))
-            .filter(|row| {
-                if query.is_empty() {
-                    return true;
-                }
-                let entry = crate::plugincatalog::entry(&row.id);
-                row.id.to_lowercase().contains(&query)
-                    || entry.is_some_and(|entry| {
-                        entry.name.to_lowercase().contains(&query)
-                            || entry.language.to_lowercase().contains(&query)
-                            || entry.server.to_lowercase().contains(&query)
-                    })
-            })
-            .cloned()
-            .collect();
-        if installed_rows.is_empty() {
+        let visible = studio.plugin_filtered_indices(false, &search, filter);
+        if installed_count == 0 {
             egui::Frame::NONE
                 .fill(CARD)
                 .stroke(Stroke::new(1.0, BORDER))
@@ -9419,21 +9422,35 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             );
         }
         let job = studio.catalog_setup.as_ref();
-        if let Some(job) =
-            job.filter(|job| !installed_rows.iter().any(|row| row.id == job.plugin_id))
-        {
+        if let Some(job) = job.filter(|job| {
+            !snapshot
+                .rows
+                .iter()
+                .any(|row| row.installed && row.id == job.plugin_id)
+        }) {
             setup_progress_card(ui, studio, job, &mut action, "welcome-plugins");
             ui.add_space(SPACE_SM);
         }
-        for row in &visible {
-            installed_plugin_card(ui, studio, row, job, &mut action, "welcome-plugins");
+        for &index in visible.iter() {
+            let Some(row) = snapshot.rows.get(index) else {
+                continue;
+            };
+            let Some(view) = snapshot.views.get(index) else {
+                continue;
+            };
+            installed_plugin_card(ui, studio, row, view, job, &mut action, "welcome-plugins");
         }
         // Loaded plugins that do not come from the catalog.
         let extra_plugins: Vec<String> = studio
             .plugin_registry
             .plugins()
             .iter()
-            .filter(|id| !installed_rows.iter().any(|row| &row.id == *id))
+            .filter(|id| {
+                !snapshot
+                    .rows
+                    .iter()
+                    .any(|row| row.installed && &row.id == *id)
+            })
             .cloned()
             .collect();
         if !extra_plugins.is_empty() {
@@ -9474,12 +9491,17 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             .plugins()
             .iter()
             .filter_map(|id| {
-                if studio.catalog_plugin_needs_update(id).unwrap_or(false) {
-                    crate::plugincatalog::entry(id)
-                        .map(|entry| (entry.name.to_string(), id.clone()))
-                } else {
-                    None
+                let row = snapshot.rows.iter().find(|row| &row.id == id)?;
+                if !row.installed || !row.needs_update {
+                    return None;
                 }
+                let name = snapshot
+                    .views
+                    .iter()
+                    .find(|view| &view.id == id)
+                    .map(|view| view.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some((name, id.clone()))
             })
             .collect();
         if !stale.is_empty() {
@@ -16687,17 +16709,14 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.plugins_open {
         return;
     }
-    if studio.plugins_catalog_cache.is_none() {
-        studio.plugins_catalog_cache = Some(studio.catalog_plugin_rows());
-    }
-    let catalog_rows = studio.plugins_catalog_cache.clone().unwrap_or_default();
-    let installed_rows: Vec<crate::studio::CatalogPluginRow> = catalog_rows
-        .iter()
-        .filter(|row| row.installed)
-        .cloned()
-        .collect();
+    let snapshot = studio.catalog_ui_snapshot();
     let plugin_ids: Vec<String> = studio.plugin_registry.plugins().to_vec();
-    let enabled_count = installed_rows.iter().filter(|row| !row.disabled).count();
+    let installed_count = snapshot.rows.iter().filter(|row| row.installed).count();
+    let enabled_count = snapshot
+        .rows
+        .iter()
+        .filter(|row| row.installed && !row.disabled)
+        .count();
     let mut action = PluginUiAction::default();
     let mut close = false;
 
@@ -16763,13 +16782,16 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     if secondary_button(ui, "Reload").clicked() {
                         action.reload = true;
                     }
+                    if secondary_button(ui, "Refresh").clicked() {
+                        action.refresh = true;
+                    }
                 });
             });
             ui.add_space(SPACE_SM);
             ui.horizontal_wrapped(|ui| {
                 status_pill(
                     ui,
-                    &format!("{} installed", installed_rows.len()),
+                    &format!("{installed_count} installed"),
                     SUCCESS_TEXT,
                     SUCCESS_BADGE,
                 );
@@ -16779,12 +16801,26 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ACCENT,
                     INFO_BADGE,
                 );
+                if studio.discovery_pending() {
+                    ui.label(
+                        RichText::new("Checking installed tools…")
+                            .size(FONT_BADGE)
+                            .color(MUTED),
+                    );
+                }
                 ui.label(
                     RichText::new(studio.plugin_registry.summary())
                         .size(FONT_BADGE)
                         .color(MUTED),
                 );
             });
+            if let Some(error) = &studio.discovery_error {
+                ui.label(
+                    RichText::new(format!("Plugin discovery failed: {error}"))
+                        .size(FONT_CAPTION)
+                        .color(ERROR),
+                );
+            }
             ui.add_space(SPACE_SM);
             ui.horizontal(|ui| {
                 if filter_chip(ui, "Installed", tab == 0).clicked() {
@@ -16864,25 +16900,8 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .max_height(400.0)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let query = search.trim().to_lowercase();
-                        let visible: Vec<crate::studio::CatalogPluginRow> = installed_rows
-                            .iter()
-                            .filter(|row| filter.matches(row))
-                            .filter(|row| {
-                                if query.is_empty() {
-                                    return true;
-                                }
-                                let entry = crate::plugincatalog::entry(&row.id);
-                                row.id.to_lowercase().contains(&query)
-                                    || entry.is_some_and(|entry| {
-                                        entry.name.to_lowercase().contains(&query)
-                                            || entry.language.to_lowercase().contains(&query)
-                                            || entry.server.to_lowercase().contains(&query)
-                                    })
-                            })
-                            .cloned()
-                            .collect();
-                        if installed_rows.is_empty() {
+                        let visible = studio.plugin_filtered_indices(false, &search, filter);
+                        if installed_count == 0 {
                             ui.label(
                                 RichText::new("No catalog plugins installed yet. Open the Catalog tab or the Marketplace to install one.")
                                     .size(FONT_CAPTION)
@@ -16896,11 +16915,18 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             );
                         }
                         let job = studio.catalog_setup.as_ref();
-                        for row in &visible {
+                        for &index in visible.iter() {
+                            let Some(row) = snapshot.rows.get(index) else {
+                                continue;
+                            };
+                            let Some(view) = snapshot.views.get(index) else {
+                                continue;
+                            };
                             installed_plugin_card(
                                 ui,
                                 studio,
                                 row,
+                                view,
                                 job,
                                 &mut action,
                                 "plugins-dialog",
@@ -17081,144 +17107,45 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     });
             } else {
-                let query = catalog_search.trim().to_lowercase();
-                egui::ScrollArea::vertical()
-                    .id_salt("plugins-dialog-catalog-scroll")
-                    .max_height(440.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let mut shown = 0usize;
-                        for row in &catalog_rows {
-                            let Some(entry) = crate::plugincatalog::entry(&row.id) else {
-                                continue;
+                let visible =
+                    studio.plugin_filtered_indices(true, &catalog_search, InstalledFilter::All);
+                if visible.is_empty() {
+                    ui.label(
+                        RichText::new("No catalog entries match this search.")
+                            .size(FONT_CAPTION)
+                            .color(MUTED),
+                    );
+                } else {
+                    let key = mix_list_key(
+                        "plugins-catalog",
+                        &[
+                            snapshot.generation,
+                            studio.discovery_generation(),
+                            hash_list_str(&catalog_search),
+                        ],
+                    );
+                    virtual_card_list(
+                        ui,
+                        "plugins-dialog-catalog-scroll",
+                        key,
+                        visible.len(),
+                        96.0,
+                        SPACE_XS,
+                        440.0,
+                        |ui, position| {
+                            let Some(&index) = visible.get(position) else {
+                                return;
                             };
-                            if !query.is_empty() {
-                                let haystack = format!(
-                                    "{} {} {} {}",
-                                    entry.id, entry.name, entry.language, entry.server
-                                )
-                                .to_lowercase();
-                                if !haystack.contains(&query) {
-                                    continue;
-                                }
-                            }
-                            shown += 1;
-                            card_frame().show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.horizontal(|ui| {
-                                    plugin_badge(
-                                        ui,
-                                        entry.id,
-                                        &plugin_badge_text(entry.name),
-                                        plugin_accent(entry.id),
-                                    );
-                                    ui.add_space(4.0);
-                                    ui.vertical(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(entry.name)
-                                                    .font(bold(FONT_CARD_TITLE + 0.5))
-                                                    .color(BRIGHT),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "v{}",
-                                                    catalog_version(Some(entry), entry.id)
-                                                ))
-                                                .size(FONT_BADGE)
-                                                .color(MUTED),
-                                            );
-                                        });
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} · {} · {}",
-                                                catalog_category(entry),
-                                                catalog_kind(entry),
-                                                catalog_description(entry)
-                                            ))
-                                            .size(FONT_BADGE)
-                                            .color(MUTED),
-                                        );
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if row.installed {
-                                                let (label, fg, bg) = if row.disabled {
-                                                    ("Disabled".to_string(), TEXT, CHIP)
-                                                } else if row.setup.is_ready() {
-                                                    ("Ready".to_string(), SUCCESS_TEXT, SUCCESS_BADGE)
-                                                } else {
-                                                    (
-                                                        "Setup required".to_string(),
-                                                        WARNING,
-                                                        Color32::from_rgb(0x3D, 0x33, 0x1C),
-                                                    )
-                                                };
-                                                status_pill(ui, &label, fg, bg);
-                                                if secondary_button(ui, "Remove").clicked() {
-                                                    action.remove = Some(entry.id.to_string());
-                                                }
-                                                if row.disabled {
-                                                    if secondary_button(ui, "Enable").clicked() {
-                                                        action.toggle =
-                                                            Some((entry.id.to_string(), true));
-                                                    }
-                                                } else if secondary_button(ui, "Disable")
-                                                    .clicked()
-                                                {
-                                                    action.toggle =
-                                                        Some((entry.id.to_string(), false));
-                                                }
-                                                if !row.disabled
-                                                    && !row.setup.is_ready()
-                                                    && secondary_button(
-                                                        ui,
-                                                        if row.server_available {
-                                                            "Verify"
-                                                        } else {
-                                                            "Set up"
-                                                        },
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    action.setup = Some(entry.id.to_string());
-                                                }
-                                            } else if primary_button(
-                                                ui,
-                                                &format!("Install {}", entry.name),
-                                            )
-                                            .clicked()
-                                            {
-                                                action.setup = Some(entry.id.to_string());
-                                            }
-                                        },
-                                    );
-                                });
-                                if !row.installed {
-                                    let meta = crate::plugincatalog::metadata(entry.id);
-                                    let guided =
-                                        meta.is_some_and(|meta| meta.install.command_in(&std::env::temp_dir()).is_some());
-                                    let note = if guided {
-                                        "Install sets up the server and verifies it automatically."
-                                    } else {
-                                        "Install adds the manifest. Setup guidance opens if a manual step is needed."
-                                    };
-                                    ui.label(
-                                        RichText::new(note).size(FONT_BADGE).color(MUTED),
-                                    );
-                                }
-                            });
-                            ui.add_space(SPACE_XS);
-                        }
-                        if shown == 0 {
-                            ui.label(
-                                RichText::new("No catalog entries match this search.")
-                                    .size(FONT_CAPTION)
-                                    .color(MUTED),
-                            );
-                        }
-                    });
+                            let Some(row) = snapshot.rows.get(index) else {
+                                return;
+                            };
+                            let Some(view) = snapshot.views.get(index) else {
+                                return;
+                            };
+                            catalog_card(ui, row, view, &mut action);
+                        },
+                    );
+                }
             }
             ui.add_space(SPACE_SM);
             ui.label(
@@ -17237,7 +17164,6 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     });
     if close {
         studio.plugins_open = false;
-        studio.plugins_catalog_cache = None;
     }
     apply_plugin_ui_action(studio, action);
 }
@@ -17251,32 +17177,6 @@ struct MarketplaceActions {
     cancel: bool,
     toggle: Option<(String, bool)>,
     remove: Option<String>,
-}
-
-/// One marketplace card's data, cloned without the manifest text.
-struct MarketplaceCardView {
-    id: String,
-    name: String,
-    publisher: String,
-    version: String,
-    description: String,
-    tags: Vec<String>,
-    category: String,
-    required_tool: String,
-    verified: String,
-    verified_capabilities: Vec<String>,
-    vscode_ids: Vec<String>,
-    setup: String,
-    installed: bool,
-    disabled: bool,
-    installed_version: Option<String>,
-    tool_available: bool,
-    guided: bool,
-    server_available: bool,
-    ready: bool,
-    catalog_entry: bool,
-    hint: String,
-    kind: &'static str,
 }
 
 /// Owned snapshot of the current setup job, so the marketplace dialog can
@@ -17302,94 +17202,11 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if !studio.marketplace_open {
         return;
     }
-    if studio.marketplace_cache.is_none() {
-        studio.marketplace_cache = Some(studio.marketplace_entries());
-        ui.ctx()
-            .data_mut(|data| data.remove::<std::collections::HashMap<String, (bool, String)>>(egui::Id::unique("marketplace-installed-map")));
-    }
-    if studio.marketplace_tools.is_none() {
-        let entries = studio.marketplace_cache.as_deref().unwrap_or(&[]);
-        let mut tools = std::collections::HashMap::new();
-        for entry in entries {
-            if !entry.required_tool.is_empty() {
-                tools
-                    .entry(entry.required_tool.clone())
-                    .or_insert_with(|| crate::pluginlsp::resolve(&entry.required_tool).is_some());
-            }
-            if let Some(catalog) = crate::plugincatalog::entry(&entry.id) {
-                tools
-                    .entry(catalog.server.to_string())
-                    .or_insert_with(|| crate::plugincatalog::server_available(catalog));
-            }
-        }
-        studio.marketplace_tools = Some(tools);
-    }
-    let installed_map_id = egui::Id::unique("marketplace-installed-map");
-    let installed_map: std::collections::HashMap<String, (bool, String)> = ui
-        .ctx()
-        .data(|data| data.get_temp(installed_map_id))
-        .unwrap_or_else(|| {
-            let map: std::collections::HashMap<String, (bool, String)> = plugin_root_dir()
-                .as_deref()
-                .map(crate::plugininstall::list)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|item| (item.id, (item.enabled, item.version)))
-                .collect();
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(installed_map_id, map.clone()));
-            map
-        });
-    let entries = studio.marketplace_cache.as_deref().unwrap_or(&[]);
-    let categories = crate::marketplace::categories(entries);
-    let tools = studio.marketplace_tools.as_ref();
-    let view: Vec<MarketplaceCardView> = crate::marketplace::filter(
-        entries,
-        &studio.marketplace_query,
-        &studio.marketplace_category,
-    )
-    .into_iter()
-    .map(|entry| {
-        let installed = installed_map.get(&entry.id);
-        let meta = crate::plugincatalog::metadata(&entry.id);
-        let catalog_entry = crate::plugincatalog::entry(&entry.id);
-        let server_available = match catalog_entry {
-            Some(catalog) => tools
-                .and_then(|map| map.get(catalog.server).copied())
-                .unwrap_or_else(|| crate::plugincatalog::server_available(catalog)),
-            None => true,
-        };
-        MarketplaceCardView {
-            id: entry.id.clone(),
-            name: entry.name.clone(),
-            publisher: entry.publisher.clone(),
-            version: entry.version.clone(),
-            description: entry.description.clone(),
-            tags: entry.tags.clone(),
-            category: entry.category.clone(),
-            required_tool: entry.required_tool.clone(),
-            verified: entry.verified.clone(),
-            verified_capabilities: entry.verified_capabilities.clone(),
-            vscode_ids: entry.vscode_ids.clone(),
-            setup: entry.setup.clone(),
-            installed: installed.is_some(),
-            disabled: installed.is_some_and(|(enabled, _)| !enabled),
-            installed_version: installed.map(|(_, version)| version.clone()),
-            tool_available: tools
-                .and_then(|map| map.get(&entry.required_tool).copied())
-                .unwrap_or(true),
-            guided: meta.is_some_and(|meta| meta.install.command().is_some()),
-            server_available,
-            ready: studio.catalog_verified_on_machine(&entry.id),
-            catalog_entry: catalog_entry.is_some(),
-            hint: catalog_entry
-                .map(|entry| entry.hint.to_string())
-                .unwrap_or_default(),
-            kind: catalog_entry.map(catalog_kind).unwrap_or("Plugin"),
-        }
-    })
-    .collect();
-
+    studio.ensure_marketplace_loaded();
+    // Starting the pass happens through catalog_ui_snapshot; the marketplace
+    // renders static cards immediately and updates availability when the
+    // background snapshot arrives.
+    let _snapshot = studio.catalog_ui_snapshot();
     let technical_id = egui::Id::unique("marketplace-technical-details");
     let installed_only_id = egui::Id::unique("marketplace-installed-only");
     let verified_only_id = egui::Id::unique("marketplace-verified-only");
@@ -17410,6 +17227,10 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .ctx()
         .data(|data| data.get_temp(ready_only_id))
         .unwrap_or(false);
+    let (cards, search) = studio.marketplace_ui();
+    let categories = search.categories();
+    let (visible, verified_count, ready_count) =
+        studio.marketplace_filtered_view(installed_only, verified_only, ready_only);
     let mut actions = MarketplaceActions::default();
     let mut close = false;
     let job_view: Option<MarketplaceJobView> =
@@ -17420,19 +17241,6 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             error: job.error.clone(),
             output: job.output.clone(),
         });
-    let verified_count = view
-        .iter()
-        .filter(|entry| !entry.verified.is_empty())
-        .count();
-    let ready_count = view.iter().filter(|entry| entry.ready).count();
-    let visible: Vec<&MarketplaceCardView> = view
-        .iter()
-        .filter(|entry| {
-            (!installed_only || entry.installed)
-                && (!verified_only || !entry.verified.is_empty())
-                && (!ready_only || entry.ready)
-        })
-        .collect();
     let results_count = visible.len();
     if modal_backdrop(ui.ctx(), "marketplace-backdrop", true) {
         close = true;
@@ -17468,6 +17276,10 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     if secondary_button(ui, "Close").clicked() {
                         close = true;
                     }
+                    if secondary_button(ui, "Refresh").clicked() {
+                        studio.refresh_plugin_discovery();
+                        ui.ctx().request_repaint();
+                    }
                 });
             });
             ui.add_space(SPACE_SM);
@@ -17491,7 +17303,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         if ui.selectable_label(all_selected, "All categories").clicked() {
                             studio.marketplace_category.clear();
                         }
-                        for category in &categories {
+                        for category in categories {
                             if ui
                                 .selectable_label(
                                     studio.marketplace_category == *category,
@@ -17571,13 +17383,43 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         });
                     });
             } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("marketplace-results")
-                    .max_height(470.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let job = job_view.as_ref();
-                        for entry in &visible {
+                let job = job_view.as_ref();
+                let all_catalog = visible
+                    .iter()
+                    .all(|index| cards.get(*index).is_some_and(|card| card.catalog_entry));
+                // Large standard-catalog result lists paint only the visible
+                // window. Small filtered lists and short custom listings stay
+                // fully laid out so every entry keeps its place in the
+                // accessibility tree.
+                if all_catalog && visible.len() > 40 {
+                    let key = mix_list_key(
+                        "marketplace-results",
+                        &[
+                            studio.discovery_generation(),
+                            visible.len() as u64,
+                            hash_list_str(&studio.marketplace_query),
+                            hash_list_str(&studio.marketplace_category),
+                            u64::from(technical),
+                            u64::from(installed_only),
+                            u64::from(verified_only),
+                            u64::from(ready_only),
+                        ],
+                    );
+                    virtual_card_list(
+                        ui,
+                        "marketplace-results",
+                        key,
+                        visible.len(),
+                        188.0,
+                        SPACE_SM,
+                        470.0,
+                        |ui, position| {
+                            let Some(&index) = visible.get(position) else {
+                                return;
+                            };
+                            let Some(entry) = cards.get(index) else {
+                                return;
+                            };
                             let entry_job = job.filter(|job| job.plugin_id == entry.id);
                             marketplace_entry_card(
                                 ui,
@@ -17586,9 +17428,30 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 &mut actions,
                                 technical,
                             );
-                            ui.add_space(SPACE_SM);
-                        }
-                    });
+                        },
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("marketplace-results")
+                        .max_height(470.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for &index in visible.iter() {
+                                let Some(entry) = cards.get(index) else {
+                                    continue;
+                                };
+                                let entry_job = job.filter(|job| job.plugin_id == entry.id);
+                                marketplace_entry_card(
+                                    ui,
+                                    entry,
+                                    entry_job,
+                                    &mut actions,
+                                    technical,
+                                );
+                                ui.add_space(SPACE_SM);
+                            }
+                        });
+                }
             }
         });
     ui.ctx().data_mut(|data| {
@@ -17606,54 +17469,35 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
     }
     if let Some(id) = actions.setup.clone() {
         if let Err(message) = studio.start_catalog_install(&id) {
             studio.banner = Some(Banner::Error(message));
         }
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
     }
     if actions.cancel {
         studio.cancel_catalog_install();
         studio.banner = Some(Banner::Info("Setup cancelled.".to_string()));
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
     }
     if let Some((id, enabled)) = actions.toggle.clone() {
         match studio.set_catalog_plugin_enabled(&id, enabled) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
     }
     if let Some(id) = actions.remove.clone() {
         match studio.remove_installed_plugin(&id) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
     }
     if acted {
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
-        ui.ctx().data_mut(|data| {
-            data.remove::<std::collections::HashMap<String, (bool, String)>>(installed_map_id)
-        });
+        // Studio's install/remove/toggle/cancel paths already perform targeted
+        // discovery invalidation; only nudge the visible dialog to repaint.
         ui.ctx().request_repaint();
     }
     if close {
         studio.marketplace_open = false;
-        studio.marketplace_cache = None;
-        studio.marketplace_tools = None;
-        ui.ctx().data_mut(|data| {
-            data.remove::<std::collections::HashMap<String, (bool, String)>>(installed_map_id)
-        });
     }
 }
 
@@ -32930,6 +32774,7 @@ struct PluginUiAction {
     remove: Option<String>,
     update: Option<String>,
     reload: bool,
+    refresh: bool,
     open_vscode: bool,
     open_marketplace: bool,
     changes: Vec<(String, String, String)>,
@@ -32941,45 +32786,36 @@ fn apply_plugin_ui_action(studio: &mut Studio, action: PluginUiAction) {
             Ok(()) => studio.banner = Some(Banner::Info("Plugins reloaded.".to_string())),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
+    }
+    if action.refresh {
+        studio.refresh_plugin_discovery();
     }
     if let Some(id) = action.setup {
         if let Err(message) = studio.start_catalog_install(&id) {
             studio.banner = Some(Banner::Error(message));
         }
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
     }
     if action.cancel {
         studio.cancel_catalog_install();
         studio.banner = Some(Banner::Info("Setup cancelled.".to_string()));
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
     }
     if let Some((id, enabled)) = action.toggle {
         match studio.set_catalog_plugin_enabled(&id, enabled) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
     }
     if let Some(id) = action.remove {
         match studio.remove_installed_plugin(&id) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
     }
     if let Some(id) = action.update {
         match studio.update_catalog_plugin(&id) {
             Ok(message) => studio.banner = Some(Banner::Info(message)),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
-        studio.plugins_catalog_cache = None;
-        studio.marketplace_cache = None;
     }
     if action.open_vscode {
         studio.open_vscode_import();
@@ -32995,54 +32831,6 @@ fn apply_plugin_ui_action(studio: &mut Studio, action: PluginUiAction) {
 /// Folder that holds installed plugin manifests.
 fn plugin_root_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("RustStudio").join("plugins"))
-}
-
-/// Version declared in a catalog manifest, or the installed manifest.
-fn catalog_version(entry: Option<&crate::plugincatalog::CatalogEntry>, id: &str) -> String {
-    let manifest_text = plugin_root_dir()
-        .and_then(|dir| std::fs::read_to_string(dir.join(id).join("plugin.toml")).ok());
-    let source = manifest_text.or_else(|| entry.map(|entry| entry.manifest.to_string()));
-    let Some(source) = source else {
-        return "0.1.0".to_string();
-    };
-    for line in source.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("version") {
-            let rest = rest.trim_start();
-            if let Some(rest) = rest.strip_prefix('=') {
-                return rest.trim().trim_matches('"').trim_matches('\'').to_string();
-            }
-        }
-    }
-    "0.1.0".to_string()
-}
-
-/// One-line user-facing description for a catalog entry.
-fn catalog_description(entry: &crate::plugincatalog::CatalogEntry) -> String {
-    if entry.manifest.contains("[contributes.lsp") {
-        format!("{} language intelligence and editor tools.", entry.name)
-    } else {
-        format!(
-            "{} tool integration, ready to run in a tool window.",
-            entry.name
-        )
-    }
-}
-
-/// Kind label for a catalog entry: language server or tool window.
-fn catalog_kind(entry: &crate::plugincatalog::CatalogEntry) -> &'static str {
-    if entry.manifest.contains("[contributes.lsp") {
-        "Language Server"
-    } else {
-        "Tool Window"
-    }
-}
-
-/// Category label for a catalog entry, when metadata exists.
-fn catalog_category(entry: &crate::plugincatalog::CatalogEntry) -> String {
-    crate::plugincatalog::metadata(entry.id)
-        .map(|meta| meta.category.label().to_string())
-        .unwrap_or_else(|| "Other".to_string())
 }
 
 /// Selected details cards, stored per screen salt in egui memory.
@@ -33335,16 +33123,12 @@ fn filter_chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response
 /// Compact progress card for a running or finished setup job.
 fn setup_progress_card(
     ui: &mut egui::Ui,
-    studio: &Studio,
+    _studio: &Studio,
     job: &crate::studio::CatalogSetupJob,
     action: &mut PluginUiAction,
     output_key: &str,
 ) {
-    let label = studio
-        .plugins_catalog_cache
-        .as_ref()
-        .and_then(|rows| rows.iter().find(|row| row.id == job.plugin_id))
-        .and_then(|row| crate::plugincatalog::entry(&row.id))
+    let label = crate::plugincatalog::entry(&job.plugin_id)
         .map(|entry| entry.name)
         .unwrap_or(job.plugin_id.as_str())
         .to_string();
@@ -33416,6 +33200,211 @@ fn setup_progress_card(
     });
 }
 
+/// Cached measured row heights for one virtualized plugin card list.
+#[derive(Clone, Default)]
+struct VirtualListState {
+    key: u64,
+    heights: Vec<f32>,
+}
+
+fn mix_list_key(salt: &str, values: &[u64]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in salt.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    for value in values {
+        hash ^= *value;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn hash_list_str(text: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Paint only the rows intersecting the scroll viewport (plus a small
+/// overscan), using measured heights cached per list key. Cards above and
+/// below the viewport are skipped entirely instead of laying out hundreds of
+/// widgets and accessibility nodes every repaint.
+fn virtual_card_list(
+    ui: &mut egui::Ui,
+    salt: &'static str,
+    key: u64,
+    total: usize,
+    estimate: f32,
+    spacing: f32,
+    max_height: f32,
+    mut add_row: impl FnMut(&mut egui::Ui, usize),
+) {
+    if total == 0 {
+        return;
+    }
+    let state_id = egui::Id::unique(("virtual-card-list-state", salt));
+    let mut state: VirtualListState = ui
+        .ctx()
+        .data(|data| data.get_temp(state_id))
+        .unwrap_or_default();
+    if state.key != key || state.heights.len() != total {
+        state.key = key;
+        state.heights = vec![estimate; total];
+    }
+    let heights = state.heights.clone();
+    let mut offsets = Vec::with_capacity(total + 1);
+    let mut cursor_y = 0.0f32;
+    for height in &heights {
+        offsets.push(cursor_y);
+        cursor_y += height.max(1.0) + spacing;
+    }
+    offsets.push(cursor_y);
+    let total_height = (cursor_y - spacing).max(0.0);
+    let overscan = 2usize;
+    let mut updates: Vec<(usize, f32)> = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(max_height)
+        .auto_shrink([false, false])
+        .show_viewport(ui, |ui, viewport| {
+            ui.set_height(total_height);
+            let start = offsets
+                .partition_point(|offset| *offset <= viewport.min.y)
+                .saturating_sub(1)
+                .saturating_sub(overscan);
+            let end = (offsets.partition_point(|offset| *offset < viewport.max.y) + overscan)
+                .min(total)
+                .max(start + 1)
+                .min(total);
+            let base_top = ui.max_rect().top();
+            let rect = egui::Rect::from_x_y_ranges(
+                ui.max_rect().x_range(),
+                base_top + offsets[start]..=base_top + offsets[end],
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |list_ui| {
+                list_ui.spacing_mut().item_spacing.y = 0.0;
+                list_ui.skip_ahead_auto_ids(start);
+                for index in start..end {
+                    let row_top = list_ui.cursor().top();
+                    add_row(list_ui, index);
+                    let row_bottom = list_ui.cursor().top();
+                    let measured = (row_bottom - row_top).max(1.0);
+                    if (measured - heights[index]).abs() > 0.5 {
+                        updates.push((index, measured));
+                    }
+                    if spacing > 0.0 {
+                        list_ui.add_space(spacing);
+                    }
+                }
+            });
+        });
+    if !updates.is_empty() {
+        ui.ctx().data_mut(|data| {
+            let mut state: VirtualListState = data.get_temp(state_id).unwrap_or_default();
+            if state.key == key && state.heights.len() == total {
+                for (index, height) in updates {
+                    state.heights[index] = height;
+                }
+                data.insert_temp(state_id, state);
+            }
+        });
+    }
+}
+
+/// One catalog row card on the Plugins dialog Catalog tab. Renders entirely
+/// from the immutable snapshot view; no metadata lookup, manifest read or
+/// per-frame string formatting beyond the visible rows.
+fn catalog_card(
+    ui: &mut egui::Ui,
+    row: &crate::studio::CatalogPluginRow,
+    view: &CatalogCardView,
+    action: &mut PluginUiAction,
+) {
+    card_frame().show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.horizontal(|ui| {
+            plugin_badge(ui, &view.id, &view.badge_text, plugin_accent(&view.id));
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&view.name)
+                            .font(bold(FONT_CARD_TITLE + 0.5))
+                            .color(BRIGHT),
+                    );
+                    ui.label(
+                        RichText::new(format!("v{}", view.version))
+                            .size(FONT_BADGE)
+                            .color(MUTED),
+                    );
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} · {}",
+                        view.category, view.kind, view.description
+                    ))
+                    .size(FONT_BADGE)
+                    .color(MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if row.installed {
+                    let (label, fg, bg) = if row.disabled {
+                        ("Disabled", TEXT, CHIP)
+                    } else if row.setup.is_ready() {
+                        ("Ready", SUCCESS_TEXT, SUCCESS_BADGE)
+                    } else {
+                        (
+                            "Setup required",
+                            WARNING,
+                            Color32::from_rgb(0x3D, 0x33, 0x1C),
+                        )
+                    };
+                    status_pill(ui, label, fg, bg);
+                    if secondary_button(ui, "Remove").clicked() {
+                        action.remove = Some(view.id.clone());
+                    }
+                    if row.disabled {
+                        if secondary_button(ui, "Enable").clicked() {
+                            action.toggle = Some((view.id.clone(), true));
+                        }
+                    } else if secondary_button(ui, "Disable").clicked() {
+                        action.toggle = Some((view.id.clone(), false));
+                    }
+                    if !row.disabled
+                        && !row.setup.is_ready()
+                        && secondary_button(
+                            ui,
+                            if row.server_available {
+                                "Verify"
+                            } else {
+                                "Set up"
+                            },
+                        )
+                        .clicked()
+                    {
+                        action.setup = Some(view.id.clone());
+                    }
+                } else if primary_button(ui, &format!("Install {}", view.name)).clicked() {
+                    action.setup = Some(view.id.clone());
+                }
+            });
+        });
+        if !row.installed {
+            let note = if view.guided {
+                "Install sets up the server and verifies it automatically."
+            } else {
+                "Install adds the manifest. Setup guidance opens if a manual step is needed."
+            };
+            ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+        }
+    });
+}
+
 /// One installed catalog plugin as a polished row card. Raw commands,
 /// capabilities and the manifest path live in Details; the default view shows
 /// icon, name, version, description, status and the relevant actions.
@@ -33423,19 +33412,14 @@ fn installed_plugin_card(
     ui: &mut egui::Ui,
     studio: &Studio,
     row: &crate::studio::CatalogPluginRow,
+    view: &CatalogCardView,
     job: Option<&crate::studio::CatalogSetupJob>,
     action: &mut PluginUiAction,
     details_salt: &str,
 ) {
-    let entry = crate::plugincatalog::entry(&row.id);
-    let name = entry
-        .map(|entry| entry.name)
-        .unwrap_or(row.id.as_str())
-        .to_string();
-    let description = entry
-        .map(catalog_description)
-        .unwrap_or_else(|| "Installed from your plugin folder.".to_string());
-    let version = catalog_version(entry, &row.id);
+    let name = view.name.as_str();
+    let description = view.description.as_str();
+    let version = view.version.as_str();
     let open = details_set(ui, details_salt).contains(&row.id);
     let this_job = job.filter(|job| job.plugin_id == row.id);
     let running = this_job.is_some_and(|job| job.is_running());
@@ -33445,21 +33429,16 @@ fn installed_plugin_card(
             crate::studio::CatalogSetupPhase::Failed | crate::studio::CatalogSetupPhase::Cancelled
         )
     });
-    let needs_setup = !row.disabled && !row.setup.is_ready() && entry.is_some();
+    let needs_setup = !row.disabled && !row.setup.is_ready();
     card_frame().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal(|ui| {
-            plugin_badge(
-                ui,
-                &row.id,
-                &plugin_badge_text(&name),
-                plugin_accent(&row.id),
-            );
+            plugin_badge(ui, &row.id, &view.badge_text, plugin_accent(&row.id));
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(&name)
+                        RichText::new(name)
                             .font(bold(FONT_CARD_TITLE + 0.5))
                             .color(BRIGHT),
                     );
@@ -33469,7 +33448,7 @@ fn installed_plugin_card(
                             .color(MUTED),
                     );
                 });
-                ui.label(RichText::new(&description).size(FONT_CAPTION).color(TEXT));
+                ui.label(RichText::new(description).size(FONT_CAPTION).color(TEXT));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if running {
@@ -33508,7 +33487,9 @@ fn installed_plugin_card(
             } else if failed {
                 status_pill(ui, "Failed", ERROR, ERROR_BADGE);
                 if let Some(error) = this_job.and_then(|job| job.error.as_deref()) {
-                    ui.add(egui::Label::new(RichText::new(error).size(FONT_BADGE).color(ERROR)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(error).size(FONT_BADGE).color(ERROR)).wrap(),
+                    );
                 }
             } else if row.disabled {
                 status_pill(ui, "Disabled", TEXT, CHIP);
@@ -33552,11 +33533,9 @@ fn installed_plugin_card(
                 if let Some(program) = row.setup.toolchain_missing() {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(format!(
-                                "Install {program} on PATH, then click Set up."
-                            ))
-                            .size(FONT_BADGE)
-                            .color(MUTED),
+                            RichText::new(format!("Install {program} on PATH, then click Set up."))
+                                .size(FONT_BADGE)
+                                .color(MUTED),
                         )
                         .wrap(),
                     );
@@ -33573,7 +33552,7 @@ fn installed_plugin_card(
             ui.add_space(4.0);
             ui.separator();
             ui.add_space(4.0);
-            if let Some(entry) = entry {
+            if let Some(entry) = crate::plugincatalog::entry(&row.id) {
                 let server_line = if entry.manifest.contains("[contributes.lsp") {
                     format!("Language server: {} for {}", entry.server, entry.language)
                 } else {
@@ -33583,9 +33562,7 @@ fn installed_plugin_card(
                 ui.label(
                     RichText::new(format!(
                         "Category: {} · {} · {}",
-                        catalog_category(entry),
-                        catalog_kind(entry),
-                        catalog_version(Some(entry), &row.id)
+                        view.category, view.kind, view.version
                     ))
                     .size(FONT_BADGE)
                     .color(MUTED),
@@ -33637,33 +33614,4 @@ fn installed_plugin_card(
         }
     });
     ui.add_space(SPACE_SM);
-}
-
-/// Installed-rows filters shared by the Welcome page and the dialog.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum InstalledFilter {
-    All,
-    Enabled,
-    Disabled,
-    NeedsSetup,
-}
-
-impl InstalledFilter {
-    fn matches(self, row: &crate::studio::CatalogPluginRow) -> bool {
-        match self {
-            InstalledFilter::All => true,
-            InstalledFilter::Enabled => !row.disabled,
-            InstalledFilter::Disabled => row.disabled,
-            InstalledFilter::NeedsSetup => !row.disabled && !row.setup.is_ready(),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            InstalledFilter::All => "All",
-            InstalledFilter::Enabled => "Enabled",
-            InstalledFilter::Disabled => "Disabled",
-            InstalledFilter::NeedsSetup => "Needs setup",
-        }
-    }
 }

@@ -1,0 +1,14 @@
+{"bench":"large_file_open_10mb","maxMs":24.9423,"medianMs":24.9423,"minMs":24.9423,"p95Ms":24.9423,"runs":1}
+{"bench":"large_file_full_highlight_10mb","maxMs":498.7011,"medianMs":498.7011,"minMs":498.7011,"p95Ms":498.7011,"runs":1}
+{"bench":"large_file_snapshot_50000","maxMs":4659.8319,"medianMs":4659.8319,"minMs":4659.8319,"p95Ms":4659.8319,"runs":1}
+{"bench":"large_tree_scan_50000","maxMs":58.38,"medianMs":58.38,"minMs":58.38,"p95Ms":58.38,"runs":1}
+{"bench":"large_studio_open_50000","maxMs":3948.8341,"medianMs":3948.8341,"minMs":3948.8341,"p95Ms":3948.8341,"runs":1}
+{"bench":"large_index_build_50000","maxMs":338.583,"medianMs":338.583,"minMs":338.583,"p95Ms":338.583,"runs":1}
+{"bench":"large_symbol_search_50000","maxMs":48.5344,"medianMs":48.5344,"minMs":48.5344,"p95Ms":48.5344,"runs":1}
+{"bench":"large_incremental_update_50000","maxMs":4.2316,"medianMs":4.2316,"minMs":4.2316,"p95Ms":4.2316,"runs":1}
+{"bench":"large_incremental_resync_unchanged_50000","maxMs":4365.5945,"medianMs":4365.5945,"minMs":4365.5945,"p95Ms":4365.5945,"runs":1}
+{"bench":"large_global_search_50000","maxMs":13874.090900000001,"medianMs":13874.090900000001,"minMs":13874.090900000001,"p95Ms":13874.090900000001,"runs":1}
+{"bench":"large_private_mb_50000","maxMs":202.71484375,"medianMs":202.71484375,"minMs":202.71484375,"p95Ms":202.71484375,"runs":1}
+{"bench":"large_working_set_mb_50000","maxMs":195.84375,"medianMs":195.84375,"minMs":195.84375,"p95Ms":195.84375,"runs":1}
+{"bench":"large_close_reopen_50000","maxMs":4332.2476,"medianMs":4332.2476,"minMs":4332.2476,"p95Ms":4332.2476,"runs":1}
+{"bench":"large_private_after_close_mb_50000","maxMs":207.30078125,"medianMs":207.30078125,"minMs":207.30078125,"p95Ms":207.30078125,"runs":1}

@@ -8,7 +8,9 @@ use std::fs;
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::thread;
 
 use crate::history::{Caret, EditHistory, EditKind};
@@ -26,6 +28,39 @@ struct EmulatorProbeResult {
     devices_error: Option<String>,
     /// `getprop sys.boot_completed` output for the serials that were asked.
     boot: Vec<(String, Result<String, String>)>,
+}
+
+/// Result sent by the background project snapshot worker.
+struct ProjectWatchMessage {
+    generation: u64,
+    root: PathBuf,
+    after: Vec<crate::filewatch::TreeEntry>,
+    changes: Vec<crate::filewatch::TreeChange>,
+    baseline: bool,
+}
+
+/// Result sent by the background incremental search-index worker.
+struct SearchIndexMessage {
+    generation: u64,
+    root: PathBuf,
+    result: Result<SearchIndexDone, String>,
+}
+
+struct SearchIndexDone {
+    index: crate::project_index::IncrementalIndex,
+    report: crate::project_index::SyncReport,
+    from_cache: bool,
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        // Stop workers owned by this Studio as soon as it goes away.
+        self.project_watch_cancel
+            .store(true, AtomicOrdering::Relaxed);
+        self.search_index_cancel
+            .store(true, AtomicOrdering::Relaxed);
+        self.find_in_files_generation = self.find_in_files_generation.wrapping_add(1);
+    }
 }
 
 /// Run one bounded ADB probe off the UI thread.
@@ -167,6 +202,32 @@ pub fn scan_tree(root: &Path) -> Vec<FileNode> {
     let mut out = Vec::new();
     walk(root, 0, &mut out);
     out
+}
+
+/// Full uncapped discovery of indexable project files (search, symbols and
+/// project scans). It skips the same generated/hidden directories as the
+/// visible tree but never stops at `MAX_TREE_ENTRIES`.
+fn walk_indexable_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_dir = match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => path.is_dir(),
+            Ok(kind) => kind.is_dir(),
+            Err(_) => path.is_dir(),
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_dir {
+            if SKIP_DIRS.contains(&name.as_str()) || name.starts_with('.') {
+                continue;
+            }
+            walk_indexable_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
 }
 
 /// Follow `dev -> rstudio -> fixture` style chains and return the compacted
@@ -3050,6 +3111,36 @@ pub struct CatalogSetupJob {
     verification_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
+/// One background plugin discovery pass. Only one job may be in flight at a
+/// time; its generation lets stale results be dropped after invalidation.
+pub struct DiscoveryJob {
+    pub generation: u64,
+    receiver: Receiver<Result<crate::plugin_discovery::DiscoverySnapshot, String>>,
+    pub started: std::time::Instant,
+}
+
+/// Cache key for the filtered catalog/installed index list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CatalogFilterKey {
+    snapshot_generation: u64,
+    discovery_generation: u64,
+    catalog_tab: bool,
+    query: String,
+    filter: u8,
+}
+
+/// Cache key for marketplace search + toggle filters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MarketplaceFilterKey {
+    snapshot_generation: u64,
+    installed_revision: u64,
+    query: String,
+    category: String,
+    installed_only: bool,
+    verified_only: bool,
+    ready_only: bool,
+}
+
 impl CatalogSetupJob {
     pub fn is_running(&self) -> bool {
         self.phase == CatalogSetupPhase::Running
@@ -3206,14 +3297,29 @@ pub struct Studio {
     pub marketplace_query: String,
     /// Marketplace category filter; empty means all categories.
     pub marketplace_category: String,
-    /// Parsed marketplace listing, cached while the dialog is open so the
-    /// external JSON file is not re-read every frame.
-    pub marketplace_cache: Option<Vec<crate::marketplace::MarketplaceEntry>>,
-    /// Required-tool availability, cached with the marketplace listing.
-    pub marketplace_tools: Option<std::collections::HashMap<String, bool>>,
-    /// Catalog rows, cached while the Plugins dialog is open so the on-disk
-    /// manifests are not re-read every frame.
-    pub plugins_catalog_cache: Option<Vec<CatalogPluginRow>>,
+    /// Parsed marketplace listing, cached until an explicit refresh or install
+    /// action invalidates it.
+    pub marketplace_cache: Option<Arc<Vec<crate::marketplace::MarketplaceEntry>>>,
+    /// Precomputed marketplace search fields/categories for the cached listing.
+    marketplace_search: Option<Arc<crate::marketplace::MarketplaceSearchCache>>,
+    /// Immutable marketplace cards rebuilt only when the listing, installed
+    /// map or discovery snapshot changes.
+    marketplace_views: Option<Arc<Vec<crate::plugin_discovery::MarketplaceCardView>>>,
+    marketplace_views_snapshot: u64,
+    marketplace_views_installed: u64,
+    marketplace_installed_revision: u64,
+    marketplace_installed_map: Option<HashMap<String, (bool, String)>>,
+    marketplace_filter_cache: Option<(MarketplaceFilterKey, Arc<Vec<usize>>, usize, usize)>,
+    /// Latest background discovery result for catalog rows, marketplace tool
+    /// availability and readiness.
+    pub discovery_snapshot: Option<Arc<crate::plugin_discovery::DiscoverySnapshot>>,
+    discovery_placeholder: Option<Arc<crate::plugin_discovery::DiscoverySnapshot>>,
+    discovery_job: Option<DiscoveryJob>,
+    discovery_generation: u64,
+    discovery_failed_generation: u64,
+    pub discovery_error: Option<String>,
+    discovery_override: Option<Arc<dyn crate::plugin_discovery::DiscoveryProvider>>,
+    plugin_filter_cache: Option<(CatalogFilterKey, Arc<Vec<usize>>)>,
     /// Guided catalog setup job (server/tool install), if one was started.
     pub catalog_setup: Option<CatalogSetupJob>,
     /// Plugin ids that passed current-machine verification, with evidence.
@@ -3539,8 +3645,12 @@ pub struct Studio {
     pub command_palette_open: bool,
     pub command_palette_query: String,
     pub command_palette_focus: bool,
-    /// Merged symbol index for Search Everywhere.
-    search_index: Option<crate::project_index::ProjectIndex>,
+    /// Persistent incremental symbol index for Search Everywhere.
+    search_index: Option<crate::project_index::IncrementalIndex>,
+    search_index_generation: u64,
+    search_index_rx: Option<Receiver<SearchIndexMessage>>,
+    search_index_cancel: Arc<AtomicBool>,
+    search_index_progress: Option<(Arc<AtomicUsize>, Arc<AtomicUsize>)>,
     /// Go to Implementation results awaiting a choice (Ctrl+Alt+B).
     impl_sites: Vec<crate::implementations::ImplSite>,
     pub impl_open: bool,
@@ -4530,9 +4640,14 @@ pub struct Studio {
     /// On-disk stamps of open tabs, to notice outside edits.
     disk_stamps: HashMap<PathBuf, crate::filewatch::FileStamp>,
     /// Last project-wide file snapshot, for external create/remove/rename.
-    project_stamps: Vec<crate::filewatch::TreeEntry>,
+    /// Shared with the worker so the GUI thread never clones the full snapshot.
+    project_stamps: Arc<Vec<crate::filewatch::TreeEntry>>,
     /// When the project tree was last polled; throttles the metadata walk.
     project_poll_at: Option<std::time::Instant>,
+    /// Background project snapshot state (one scan in flight, stale results dropped).
+    project_watch_generation: u64,
+    project_watch_rx: Option<Receiver<ProjectWatchMessage>>,
+    project_watch_cancel: Arc<AtomicBool>,
     /// Last project-wide file snapshot, for external create/remove/rename.
     /// When the project tree was last polled; throttles the metadata walk.
     /// Markdown preview window.
@@ -5118,8 +5233,21 @@ impl Studio {
             marketplace_query: String::new(),
             marketplace_category: String::new(),
             marketplace_cache: None,
-            marketplace_tools: None,
-            plugins_catalog_cache: None,
+            marketplace_search: None,
+            marketplace_views: None,
+            marketplace_views_snapshot: 0,
+            marketplace_views_installed: 0,
+            marketplace_installed_revision: 0,
+            marketplace_installed_map: None,
+            marketplace_filter_cache: None,
+            discovery_snapshot: None,
+            discovery_placeholder: None,
+            discovery_job: None,
+            discovery_generation: 1,
+            discovery_failed_generation: 0,
+            discovery_error: None,
+            discovery_override: None,
+            plugin_filter_cache: None,
             catalog_setup: None,
             catalog_verified,
             catalog_verification_fingerprints,
@@ -5331,6 +5459,10 @@ impl Studio {
             command_palette_query: String::new(),
             command_palette_focus: false,
             search_index: None,
+            search_index_generation: 0,
+            search_index_rx: None,
+            search_index_cancel: Arc::new(AtomicBool::new(false)),
+            search_index_progress: None,
             impl_sites: Vec::new(),
             impl_open: false,
             supernav_sites: Vec::new(),
@@ -6001,8 +6133,11 @@ impl Studio {
             dap_output: Vec::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
-            project_stamps: Vec::new(),
+            project_stamps: Arc::new(Vec::new()),
             project_poll_at: None,
+            project_watch_generation: 0,
+            project_watch_rx: None,
+            project_watch_cancel: Arc::new(AtomicBool::new(false)),
             markdown_preview_open: false,
             editor_settings: load_editor_settings(),
             motion: load_motion(),
@@ -8951,7 +9086,14 @@ impl Studio {
             self.file_nesting_rules = String::new();
         }
         self.tree = scan_tree(dir);
-        self.project_stamps = crate::filewatch::snapshot(dir, SKIP_DIRS);
+        // Start the baseline snapshot off-thread; a large project must not
+        // freeze project opening. Any previous watch worker is cancelled.
+        self.project_watch_generation = self.project_watch_generation.wrapping_add(1);
+        self.project_watch_cancel
+            .store(true, AtomicOrdering::Relaxed);
+        self.project_watch_cancel = Arc::new(AtomicBool::new(false));
+        self.project_watch_rx = None;
+        self.project_stamps = Arc::new(Vec::new());
         self.project_poll_at = None;
         // CODEOWNERS drives the owners shown next to changed files.
         self.codeowners = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
@@ -9027,6 +9169,10 @@ impl Studio {
         self.symbol_index.clear();
         self.symbol_index_scanned = false;
         self.symbol_index_invalidated = false;
+        // Drop the previous project's search index and cancel its worker; a
+        // late result must never land in the new project.
+        self.search_index = None;
+        self.cancel_search_index_worker();
         self.class_search_open = false;
         self.disk_stamps.clear();
         self.markdown_preview_open = false;
@@ -9111,6 +9257,8 @@ impl Studio {
         } else {
             self.start_session_bridge(&session_dir);
         }
+        self.start_project_watch(true);
+        self.refresh_search_index();
     }
 
     /// Move the caret to the bracket matching the one under it.
@@ -9543,6 +9691,11 @@ impl Studio {
             Ok(()) => {
                 self.invalidate_android_view();
                 self.refresh_disk_stamp(&path);
+                // Update only this file in the incremental search index.
+                let saved_text = &self.tabs[index].text;
+                if let Some(search_index) = self.search_index.as_mut() {
+                    search_index.update_file(&path, saved_text);
+                }
                 // The saved buffer no longer needs a crash-recovery snapshot.
                 if let Some(dir) = self.recovery_dir() {
                     crate::recovery::discard(&dir, &path);
@@ -10230,6 +10383,175 @@ impl Studio {
             .map_err(|error| format!("Could not open the browser: {error}"))
     }
 
+    /// Stop the current search-index worker and drop its progress handles.
+    fn cancel_search_index_worker(&mut self) {
+        self.search_index_generation = self.search_index_generation.wrapping_add(1);
+        self.search_index_cancel
+            .store(true, AtomicOrdering::Relaxed);
+        self.search_index_cancel = Arc::new(AtomicBool::new(false));
+        self.search_index_rx = None;
+        self.search_index_progress = None;
+    }
+
+    /// Start one background project snapshot. Only one is allowed at a time; a
+    /// stale result is discarded through the generation counter.
+    fn start_project_watch(&mut self, baseline: bool) {
+        if self.project_watch_rx.is_some() {
+            return;
+        }
+        let Some(root) = self.project.clone() else {
+            return;
+        };
+        let generation = self.project_watch_generation;
+        let before = self.project_stamps.clone();
+        let cancel = self.project_watch_cancel.clone();
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let after = crate::filewatch::snapshot_cancellable(&root, SKIP_DIRS, &|| {
+                cancel.load(AtomicOrdering::Relaxed)
+            })?;
+            if cancel.load(AtomicOrdering::Relaxed) {
+                return None;
+            }
+            let changes = crate::filewatch::compare_tree(&before, &after);
+            let _ = tx.send(ProjectWatchMessage {
+                generation,
+                root,
+                after,
+                changes,
+                baseline,
+            });
+            Some(())
+        });
+        self.project_watch_rx = Some(rx);
+    }
+
+    /// Collect a finished background snapshot and schedule the next one.
+    /// The GUI thread only receives the precomputed result.
+    fn poll_project_watch(&mut self) {
+        let received = self
+            .project_watch_rx
+            .as_ref()
+            .map(|rx| rx.try_recv());
+        match received {
+            Some(Ok(message)) => {
+                self.project_watch_rx = None;
+                let current = message.generation == self.project_watch_generation
+                    && self.project.as_deref() == Some(message.root.as_path());
+                if current {
+                    self.project_poll_at = Some(std::time::Instant::now());
+                    self.project_stamps = Arc::new(message.after);
+                    if message.baseline {
+                        // Files created between the synchronous tree scan and
+                        // the baseline snapshot still belong in the tree.
+                        self.tree = scan_tree(&message.root);
+                    }
+                    if !message.baseline && !message.changes.is_empty() {
+                        self.tree = scan_tree(&message.root);
+                        self.invalidate_symbol_index();
+                        self.apply_search_index_changes(&message.changes);
+                        self.banner = Some(Banner::Info(format!(
+                            "{} project file(s) changed on disk; tree refreshed.",
+                            message.changes.len()
+                        )));
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.project_watch_rx = None;
+            }
+        }
+        if self.project_watch_rx.is_none() && self.project.is_some() {
+            let due = self
+                .project_poll_at
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
+            if due {
+                self.start_project_watch(false);
+            }
+        }
+    }
+
+    /// Apply external file changes to the in-memory incremental index.
+    fn apply_search_index_changes(&mut self, changes: &[crate::filewatch::TreeChange]) {
+        if self.search_index.is_none() {
+            return;
+        }
+        for change in changes {
+            match change {
+                crate::filewatch::TreeChange::Removed(path) => {
+                    if let Some(index) = self.search_index.as_mut() {
+                        index.remove_file(path);
+                    }
+                }
+                crate::filewatch::TreeChange::Created(path)
+                | crate::filewatch::TreeChange::Modified(path) => {
+                    self.update_search_index_path(path);
+                }
+                crate::filewatch::TreeChange::Renamed { from, to } => {
+                    if let Some(index) = self.search_index.as_mut() {
+                        index.remove_file(from);
+                    }
+                    self.update_search_index_path(to);
+                }
+            }
+        }
+    }
+
+    fn update_search_index_path(&mut self, path: &Path) {
+        if self.search_index.is_none() {
+            return;
+        }
+        let text = if self.is_search_excluded(path) {
+            None
+        } else {
+            match fs::metadata(path) {
+                Ok(metadata) if metadata.len() <= 4 * 1024 * 1024 => {
+                    fs::read_to_string(path).ok()
+                }
+                _ => None,
+            }
+        };
+        if let Some(index) = self.search_index.as_mut() {
+            match text {
+                Some(text) => index.update_file(path, &text),
+                None => index.remove_file(path),
+            }
+        }
+    }
+
+    /// Current `(done, total)` of the background search-index pass, if any.
+    pub fn search_index_progress(&self) -> Option<(usize, usize)> {
+        self.search_index_progress
+            .as_ref()
+            .map(|(done, total)| {
+                (
+                    done.load(AtomicOrdering::Relaxed),
+                    total.load(AtomicOrdering::Relaxed),
+                )
+            })
+    }
+
+    /// Number of indexed declarations, without copying them.
+    pub fn search_symbol_count(&self) -> usize {
+        self.search_index
+            .as_ref()
+            .map(|index| index.index().len())
+            .unwrap_or(0)
+    }
+
+    /// Wait for an in-flight background search-index pass (tests and CLI).
+    pub fn wait_for_search_index(&mut self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        while self.search_index_rx.is_some() && std::time::Instant::now() < deadline {
+            self.poll_search_index();
+            if self.search_index_rx.is_some() {
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        self.search_index_rx.is_none()
+    }
+
     pub fn poll(&mut self) {
         // Autosave unsaved buffers so a crash can offer them back on restart.
         self.snapshot_recovery_if_due();
@@ -10243,7 +10565,10 @@ impl Studio {
         self.poll_dap_events();
         self.poll_template_job();
         self.poll_catalog_setup();
+        self.poll_plugin_discovery();
         self.poll_find_in_files();
+        self.poll_project_watch();
+        self.poll_search_index();
         // Publish unsaved buffers for the MCP session bridge (cheap when idle).
         self.write_session_snapshot();
         if let Some(terminal) = self.terminal.as_mut() {
@@ -10587,28 +10912,8 @@ impl Studio {
                 self.mirror_generation += 1;
             }
         }
-        // Project-wide outside changes: a throttled metadata snapshot catches
-        // files created, removed or renamed while the project is open.
-        let project_poll_due = self
-            .project_poll_at
-            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
-        if project_poll_due {
-            if let Some(project) = self.project.clone() {
-                self.project_poll_at = Some(std::time::Instant::now());
-                let after = crate::filewatch::snapshot(&project, SKIP_DIRS);
-                let changes = crate::filewatch::compare_tree(&self.project_stamps, &after);
-                if !changes.is_empty() {
-                    self.project_stamps = after;
-                    self.tree = scan_tree(&project);
-                    // The symbol index no longer matches the tree; rescan lazily.
-                    self.invalidate_symbol_index();
-                    self.banner = Some(Banner::Info(format!(
-                        "{} project file(s) changed on disk; tree refreshed.",
-                        changes.len()
-                    )));
-                }
-            }
-        }
+        // Project-wide outside changes are handled by poll_project_watch() on
+        // a background worker; this frame loop never walks the whole project.
         // Outside edits: reload clean tabs, warn about dirty ones.
         let mut outside_changes: Vec<(PathBuf, bool)> = Vec::new();
         for doc in &self.tabs {
@@ -11262,6 +11567,17 @@ impl Studio {
         if self.sync.is_running() || self.logcat.is_some() {
             return Some(std::time::Duration::from_millis(120));
         }
+        if self.discovery_job.is_some()
+            || self
+                .catalog_setup
+                .as_ref()
+                .is_some_and(|job| job.is_running())
+        {
+            // Keep polling the background plugin discovery/setup worker until
+            // its result arrives; once it finishes this interval drops to None
+            // so an idle window stops repainting.
+            return Some(std::time::Duration::from_millis(80));
+        }
         if self.is_running() {
             if self.run_is_attached() {
                 return Some(std::time::Duration::from_millis(250));
@@ -11346,12 +11662,22 @@ impl Studio {
         self.stop_debug_session();
         // Save the layout of the project being left before clearing it.
         self.remember_layout();
+        // Cancel project-watch work and release its snapshot.
+        self.project_watch_generation = self.project_watch_generation.wrapping_add(1);
+        self.project_watch_cancel
+            .store(true, AtomicOrdering::Relaxed);
+        self.project_watch_cancel = Arc::new(AtomicBool::new(false));
+        self.project_watch_rx = None;
+        self.project_stamps = Arc::new(Vec::new());
+        self.project_poll_at = None;
         self.project = None;
         self.tree.clear();
-        self.project_stamps.clear();
-        self.project_poll_at = None;
-        self.project_stamps.clear();
-        self.project_poll_at = None;
+        // Release all owned indexes and cancel stale indexing work.
+        self.search_index = None;
+        self.cancel_search_index_worker();
+        self.symbol_index.clear();
+        self.symbol_index_scanned = false;
+        self.symbol_index_invalidated = false;
         self.tabs.clear();
         self.active_tab = 0;
         self.run = None;
@@ -11947,6 +12273,7 @@ impl Studio {
         self.plugin_registry.load_dir(dir);
         self.refresh_plugin_configs();
         self.sync_plugged_grammars();
+        self.invalidate_plugin_discovery();
     }
 
     /// Push the registry's plugin-declared grammar tables into the built-in
@@ -11961,6 +12288,377 @@ impl Studio {
             )
         });
         crate::highlight::set_plugged_grammars(grammars);
+    }
+
+    /// Install an injectable discovery provider for deterministic tests.
+    /// Pass `None` to restore the production PATH/filesystem provider.
+    pub fn set_discovery_provider(
+        &mut self,
+        provider: Option<Arc<dyn crate::plugin_discovery::DiscoveryProvider>>,
+    ) {
+        self.discovery_override = provider;
+        self.invalidate_plugin_discovery();
+    }
+
+    /// Whether a background discovery job is currently in flight.
+    pub fn discovery_pending(&self) -> bool {
+        self.discovery_job.is_some()
+    }
+
+    /// Current discovery generation (incremented on every invalidation).
+    pub fn discovery_generation(&self) -> u64 {
+        self.discovery_generation
+    }
+
+    /// Latest discovery snapshot, if a pass for the current generation finished.
+    pub fn discovery_snapshot(&self) -> Option<Arc<crate::plugin_discovery::DiscoverySnapshot>> {
+        self.discovery_snapshot.clone()
+    }
+
+    /// Drop cached discovery results and bump the generation so any in-flight
+    /// worker result is discarded. Targeted invalidation: install, remove,
+    /// enable/disable, verification, reload and explicit Refresh call this;
+    /// harmless repaints do not.
+    pub fn invalidate_plugin_discovery(&mut self) {
+        self.discovery_generation = self.discovery_generation.wrapping_add(1).max(1);
+        self.discovery_snapshot = None;
+        self.discovery_error = None;
+        self.discovery_failed_generation = 0;
+        self.plugin_filter_cache = None;
+        self.marketplace_filter_cache = None;
+        self.marketplace_views = None;
+        self.marketplace_views_snapshot = 0;
+        self.marketplace_installed_revision = self.marketplace_installed_revision.wrapping_add(1);
+        self.marketplace_installed_map = None;
+    }
+
+    /// Explicit Refresh: discard discovery and the external marketplace
+    /// listing, then let the visible page start one fresh background pass.
+    pub fn refresh_plugin_discovery(&mut self) {
+        self.marketplace_cache = None;
+        self.marketplace_search = None;
+        self.invalidate_plugin_discovery();
+    }
+
+    /// Start at most one background discovery pass when a plugin surface is
+    /// visible. Returns immediately; results arrive through [`Self::poll`].
+    pub fn ensure_plugin_discovery(&mut self) {
+        if self.discovery_job.is_some() {
+            return;
+        }
+        if self
+            .discovery_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.generation == self.discovery_generation)
+        {
+            return;
+        }
+        if self.discovery_failed_generation == self.discovery_generation {
+            return;
+        }
+        self.spawn_discovery_job();
+    }
+
+    fn spawn_discovery_job(&mut self) {
+        let generation = self.discovery_generation;
+        let override_provider = self.discovery_override.clone();
+        let plugins_dir = plugins_dir();
+        let verified = self.catalog_verified.clone();
+        let fingerprints = self.catalog_verification_fingerprints.clone();
+        // If the Marketplace listing has not been parsed yet, let the worker
+        // parse the default listing too. That keeps PATH/tool discovery in one
+        // background pass and avoids invalidating an in-flight catalog-only
+        // pass when Welcome -> Plugins is followed by Open marketplace.
+        let marketplace = self.marketplace_cache.clone();
+        let (sender, receiver) = channel();
+        let spawned = thread::Builder::new()
+            .name("plugin-discovery".to_string())
+            .spawn(move || {
+                // Build the production resolver inside the worker so reading
+                // PATH/PATHEXT and managed-tool folders never runs on the GUI
+                // thread. An injected provider is used as-is by tests.
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                        || match override_provider {
+                            Some(provider) => provider.discover(generation),
+                            None => {
+                                let marketplace = marketplace.unwrap_or_else(|| {
+                                    Arc::new(crate::marketplace::load_default())
+                                });
+                                crate::plugin_discovery::DiscoveryProvider::discover(
+                                    &crate::plugin_discovery::LocalDiscovery::from_environment(
+                                        plugins_dir,
+                                        verified,
+                                        fingerprints,
+                                        marketplace,
+                                    ),
+                                    generation,
+                                )
+                            }
+                        },
+                    ))
+                    .unwrap_or_else(|_| Err("plugin discovery worker panicked.".to_string()));
+                let _ = sender.send(outcome);
+            });
+        match spawned {
+            Ok(_) => {
+                self.discovery_job = Some(DiscoveryJob {
+                    generation,
+                    receiver,
+                    started: std::time::Instant::now(),
+                });
+                self.discovery_error = None;
+            }
+            Err(error) => {
+                self.discovery_error = Some(format!("Could not start plugin discovery: {error}"));
+                self.discovery_failed_generation = generation;
+            }
+        }
+    }
+
+    /// Poll the background discovery worker; stale results are discarded.
+    pub fn poll_plugin_discovery(&mut self) {
+        let outcome = self
+            .discovery_job
+            .as_ref()
+            .and_then(|job| match job.receiver.try_recv() {
+                Ok(result) => Some((job.generation, result)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some((
+                    job.generation,
+                    Err("plugin discovery worker stopped.".to_string()),
+                )),
+            });
+        let Some((generation, result)) = outcome else {
+            return;
+        };
+        self.discovery_job = None;
+        if generation != self.discovery_generation {
+            // A newer generation was requested while this pass ran; the
+            // visible page starts the replacement on its next frame.
+            return;
+        }
+        match result {
+            Ok(snapshot) => {
+                let generation = snapshot.generation;
+                self.discovery_snapshot = Some(Arc::new(snapshot));
+                self.discovery_error = None;
+                self.discovery_failed_generation = 0;
+                self.discovery_generation = generation.max(self.discovery_generation);
+                self.plugin_filter_cache = None;
+                self.marketplace_filter_cache = None;
+                self.marketplace_views = None;
+                self.marketplace_views_snapshot = 0;
+            }
+            Err(error) => {
+                self.discovery_snapshot = None;
+                self.discovery_error = Some(error);
+                self.discovery_failed_generation = generation;
+                self.plugin_filter_cache = None;
+                self.marketplace_views = None;
+            }
+        }
+    }
+
+    /// Snapshot to paint from: the latest completed pass, or a static catalog
+    /// placeholder while the first background pass is still running.
+    pub fn catalog_ui_snapshot(&mut self) -> Arc<crate::plugin_discovery::DiscoverySnapshot> {
+        self.ensure_plugin_discovery();
+        if let Some(snapshot) = &self.discovery_snapshot {
+            return snapshot.clone();
+        }
+        if let Some(placeholder) = &self.discovery_placeholder {
+            return placeholder.clone();
+        }
+        let placeholder = Arc::new(crate::plugin_discovery::DiscoverySnapshot::placeholder());
+        self.discovery_placeholder = Some(placeholder.clone());
+        placeholder
+    }
+
+    /// Cached filtered row indices for the Welcome Plugins page or Plugins
+    /// Catalog tab. Cheap `Arc` clone per frame; recomputed only when the
+    /// snapshot, query, filter or tab changes.
+    pub fn plugin_filtered_indices(
+        &mut self,
+        catalog_tab: bool,
+        query: &str,
+        filter: crate::plugin_discovery::InstalledFilter,
+    ) -> Arc<Vec<usize>> {
+        let snapshot = self.catalog_ui_snapshot();
+        let key = CatalogFilterKey {
+            snapshot_generation: snapshot.generation,
+            discovery_generation: self.discovery_generation,
+            catalog_tab,
+            query: query.trim().to_lowercase(),
+            filter: filter.key(),
+        };
+        if let Some((cached_key, indices)) = &self.plugin_filter_cache {
+            if *cached_key == key {
+                return indices.clone();
+            }
+        }
+        let indices = Arc::new(crate::plugin_discovery::filter_catalog_indices(
+            &snapshot,
+            &key.query,
+            filter,
+            catalog_tab,
+        ));
+        self.plugin_filter_cache = Some((key, indices.clone()));
+        indices
+    }
+
+    /// Load the marketplace listing once and keep its precomputed search
+    /// index/categories until explicitly refreshed.
+    pub fn ensure_marketplace_loaded(&mut self) {
+        if self.marketplace_search.is_some() {
+            return;
+        }
+        let entries = Arc::new(self.marketplace_entries());
+        let search = Arc::new(crate::marketplace::MarketplaceSearchCache::build(&entries));
+        self.marketplace_cache = Some(entries.clone());
+        self.marketplace_search = Some(search);
+        self.marketplace_views = None;
+        self.marketplace_filter_cache = None;
+        // A completed pass from before the listing was available has no
+        // marketplace tool map. Invalidate it once, after the listing is
+        // parsed, so the visible Marketplace gets a fresh background snapshot.
+        // A pass already in flight may have loaded the listing in its worker;
+        // keep it and let its result land instead of waiting for a stale job.
+        if !entries.is_empty()
+            && self
+                .discovery_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.marketplace_tools.is_empty())
+        {
+            self.invalidate_plugin_discovery();
+        }
+    }
+
+    /// Cached immutable marketplace cards and search index. Rebuilt only when
+    /// the installed map, listing or discovery snapshot changes.
+    pub fn marketplace_ui(
+        &mut self,
+    ) -> (
+        Arc<Vec<crate::plugin_discovery::MarketplaceCardView>>,
+        Arc<crate::marketplace::MarketplaceSearchCache>,
+    ) {
+        self.ensure_marketplace_loaded();
+        self.ensure_plugin_discovery();
+        let snapshot = self.discovery_snapshot.clone();
+        let effective_generation = snapshot.as_ref().map(|s| s.generation).unwrap_or(0);
+        let needs_rebuild = self.marketplace_views.is_none()
+            || self.marketplace_views_snapshot != effective_generation
+            || self.marketplace_views_installed != self.marketplace_installed_revision;
+        if needs_rebuild {
+            if self.marketplace_installed_map.is_none()
+                || self.marketplace_views_installed != self.marketplace_installed_revision
+            {
+                let installed = plugins_dir()
+                    .map(|dir| {
+                        crate::plugininstall::list(&dir)
+                            .into_iter()
+                            .map(|item| (item.id, (item.enabled, item.version)))
+                            .collect::<HashMap<_, _>>()
+                    })
+                    .unwrap_or_default();
+                self.marketplace_installed_map = Some(installed);
+                self.marketplace_views_installed = self.marketplace_installed_revision;
+            }
+            if let (Some(entries), Some(installed)) = (
+                self.marketplace_cache.as_ref(),
+                self.marketplace_installed_map.as_ref(),
+            ) {
+                let cards = crate::plugin_discovery::build_marketplace_cards(
+                    entries,
+                    installed,
+                    snapshot
+                        .as_ref()
+                        .map(|snapshot| &snapshot.marketplace_tools),
+                    snapshot.as_ref().map(|snapshot| &snapshot.ready_ids),
+                );
+                self.marketplace_views = Some(Arc::new(cards));
+            }
+            self.marketplace_views_snapshot = effective_generation;
+            self.marketplace_filter_cache = None;
+        }
+        let cards = self
+            .marketplace_views
+            .clone()
+            .unwrap_or_else(|| Arc::new(Vec::new()));
+        let search = self
+            .marketplace_search
+            .clone()
+            .unwrap_or_else(|| Arc::new(crate::marketplace::MarketplaceSearchCache::default()));
+        (cards, search)
+    }
+
+    /// Cached indices into the marketplace cards after search, category and
+    /// toggle filters, plus the verified/ready counts for the search result
+    /// (toggles do not change those counts, matching the old badges).
+    pub fn marketplace_filtered_view(
+        &mut self,
+        installed_only: bool,
+        verified_only: bool,
+        ready_only: bool,
+    ) -> (Arc<Vec<usize>>, usize, usize) {
+        let (cards, search) = self.marketplace_ui();
+        let snapshot_generation = self
+            .discovery_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.generation)
+            .unwrap_or(0);
+        let key = MarketplaceFilterKey {
+            snapshot_generation,
+            installed_revision: self.marketplace_installed_revision,
+            query: self.marketplace_query.trim().to_lowercase(),
+            category: self.marketplace_category.trim().to_lowercase(),
+            installed_only,
+            verified_only,
+            ready_only,
+        };
+        if let Some((cached_key, indices, verified, ready)) = &self.marketplace_filter_cache {
+            if *cached_key == key {
+                return (indices.clone(), *verified, *ready);
+            }
+        }
+        let entries = self.marketplace_cache.clone().unwrap_or_default();
+        let base = search.filter_indices(&entries, &key.query, &key.category);
+        let verified_count = base
+            .iter()
+            .filter(|index| {
+                cards
+                    .get(**index)
+                    .is_some_and(|card| !card.verified.is_empty())
+            })
+            .count();
+        let ready_count = base
+            .iter()
+            .filter(|index| cards.get(**index).is_some_and(|card| card.ready))
+            .count();
+        let indices: Vec<usize> = base
+            .into_iter()
+            .filter(|index| {
+                let Some(entry) = cards.get(*index) else {
+                    return false;
+                };
+                (!installed_only || entry.installed)
+                    && (!verified_only || !entry.verified.is_empty())
+                    && (!ready_only || entry.ready)
+            })
+            .collect();
+        let indices = Arc::new(indices);
+        self.marketplace_filter_cache = Some((key, indices.clone(), verified_count, ready_count));
+        (indices, verified_count, ready_count)
+    }
+
+    pub fn marketplace_filtered_indices(
+        &mut self,
+        installed_only: bool,
+        verified_only: bool,
+        ready_only: bool,
+    ) -> Arc<Vec<usize>> {
+        self.marketplace_filtered_view(installed_only, verified_only, ready_only)
+            .0
     }
 
     /// Reload plugin folders from the per-user plugin folder.
@@ -11979,7 +12677,7 @@ impl Studio {
 
     /// Reload the registry from `dir` and refresh the run configurations.
     fn reload_plugins_from(&mut self, dir: &Path) -> Result<(), String> {
-        self.plugins_catalog_cache = None;
+        self.invalidate_plugin_discovery();
         self.plugin_registry.reload_from_dir(dir)?;
         self.refresh_plugin_configs();
         self.sync_plugged_grammars();
@@ -12130,8 +12828,7 @@ impl Studio {
             .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
         fs::write(&manifest_path, entry.manifest)
             .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
-        self.plugins_catalog_cache = None;
-        self.marketplace_cache = None;
+        self.invalidate_plugin_discovery();
         Ok(())
     }
 
@@ -12242,8 +12939,6 @@ impl Studio {
             .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
         crate::plugininstall::set_enabled(&dir, id, enabled)?;
         self.reload_plugins_from(&dir)?;
-        self.plugins_catalog_cache = None;
-        self.marketplace_cache = None;
         let name = crate::plugincatalog::entry(id)
             .map(|entry| entry.name.to_string())
             .unwrap_or_else(|| id.to_string());
@@ -12265,8 +12960,6 @@ impl Studio {
         fs::remove_dir_all(&installed.dir)
             .map_err(|error| format!("Could not remove {}: {error}", installed.dir.display()))?;
         self.reload_plugins_from(&dir)?;
-        self.plugins_catalog_cache = None;
-        self.marketplace_cache = None;
         if self
             .catalog_setup
             .as_ref()
@@ -12377,8 +13070,7 @@ impl Studio {
                     verification_cancel: None,
                 });
                 self.banner = Some(Banner::Info(message));
-                self.plugins_catalog_cache = None;
-                self.marketplace_cache = None;
+                self.invalidate_plugin_discovery();
                 Ok(())
             }
             Err(error) => {
@@ -12423,32 +13115,39 @@ impl Studio {
             "Verifying {} with a temporary workspace...",
             entry.name
         )));
-        self.plugins_catalog_cache = None;
-        self.marketplace_cache = None;
+        self.invalidate_plugin_discovery();
         Ok(())
     }
 
     /// Cancel a running guided install; the output seen so far is kept.
     pub fn cancel_catalog_install(&mut self) {
-        let Some(job) = self.catalog_setup.as_mut() else {
-            return;
-        };
-        if let Some(run) = job.run.as_mut() {
-            if run.is_running() {
-                run.cancel();
+        let changed = {
+            let Some(job) = self.catalog_setup.as_mut() else {
+                return;
+            };
+            if let Some(run) = job.run.as_mut() {
+                if run.is_running() {
+                    run.cancel();
+                }
+                job.output = run.log.text();
+                job.exit_code = run.exit_code;
             }
-            job.output = run.log.text();
-            job.exit_code = run.exit_code;
-        }
-        if let Some(cancel) = job.verification_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        if job.phase == CatalogSetupPhase::Running {
-            job.phase = CatalogSetupPhase::Cancelled;
-            job.stage = CatalogSetupStage::Cancelled;
-            job.error = None;
-            job.verification = None;
-            job.verification_cancel = None;
+            if let Some(cancel) = job.verification_cancel.take() {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            if job.phase == CatalogSetupPhase::Running {
+                job.phase = CatalogSetupPhase::Cancelled;
+                job.stage = CatalogSetupStage::Cancelled;
+                job.error = None;
+                job.verification = None;
+                job.verification_cancel = None;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.invalidate_plugin_discovery();
         }
     }
 
@@ -12503,8 +13202,6 @@ impl Studio {
                     }
                 }
             }
-            self.plugins_catalog_cache = None;
-            self.marketplace_cache = None;
             if let (Some(evidence), Some(fingerprint)) = (evidence, fingerprint) {
                 self.catalog_verified
                     .insert(plugin_id.clone(), evidence.clone());
@@ -12532,6 +13229,7 @@ impl Studio {
                     "Verification failed for {plugin_id}: {error}"
                 )));
             }
+            self.invalidate_plugin_discovery();
             return;
         }
         let Some(job) = self.catalog_setup.as_mut() else {
@@ -12591,8 +13289,7 @@ impl Studio {
             } else {
                 Banner::Error(format!("Setup failed for {plugin_id}: {error}"))
             });
-            self.plugins_catalog_cache = None;
-            self.marketplace_cache = None;
+            self.invalidate_plugin_discovery();
             return;
         }
         // Install succeeded: verify the server. The registry reload happens
@@ -12619,8 +13316,7 @@ impl Studio {
                 )));
             }
         }
-        self.plugins_catalog_cache = None;
-        self.marketplace_cache = None;
+        self.invalidate_plugin_discovery();
     }
 
     /// Install a catalog plugin into `dir` and reload the registry from it.
@@ -13360,29 +14056,113 @@ impl Studio {
         crate::motiongesture::replay(swipe, drag)
     }
 
-    /// Rebuild the symbol index used by Search Everywhere.
+    /// Start a background refresh of the incremental search index.
     ///
-    /// The scan reports what it could not read, so a symbol that is missing
-    /// because of an unreadable or oversized file is disclosed instead of
-    /// looking like a deletion.
+    /// Loads the saved index from `.idea/rstudio-cache/search-index.json` when
+    /// present, validates it against per-file fingerprints, reads only changed
+    /// files, and saves the result. Cancels any earlier pass; stale results are
+    /// discarded by generation. The scan reports unreadable/oversized files so
+    /// missing symbols are disclosed instead of looking like deletions.
     pub fn refresh_search_index(&mut self) {
-        if self.project.is_none() {
+        let Some(root) = self.project.clone() else {
             return;
-        }
-        let scan = self.project_scan_files();
-        let borrowed: Vec<(String, &str)> = scan
-            .readable
-            .iter()
-            .map(|(path, text)| (path.clone(), text.as_str()))
-            .collect();
-        self.search_index = Some(crate::project_index::ProjectIndex::build(&borrowed));
-        let skipped = scan.unreadable.len() + scan.oversized.len();
-        if skipped > 0 {
-            self.banner = Some(Banner::Info(format!(
-                "Search index: {skipped} file(s) excluded ({} unreadable, {} over the size limit).",
-                scan.unreadable.len(),
-                scan.oversized.len()
-            )));
+        };
+        self.search_index_generation = self.search_index_generation.wrapping_add(1);
+        let generation = self.search_index_generation;
+        self.search_index_cancel
+            .store(true, AtomicOrdering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.search_index_cancel = cancel.clone();
+        let done = Arc::new(AtomicUsize::new(0));
+        let total = Arc::new(AtomicUsize::new(0));
+        self.search_index_progress = Some((done.clone(), total.clone()));
+        let previous = self.search_index.take();
+        let cache_path = root
+            .join(".idea")
+            .join("rstudio-cache")
+            .join("search-index.json");
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let (mut index, from_cache) = match previous {
+                Some(index) => (index, false),
+                None => match crate::project_index::IncrementalIndex::load(&cache_path) {
+                    Ok(index) => (index, true),
+                    Err(_) => (crate::project_index::IncrementalIndex::new(), false),
+                },
+            };
+            let result = index.sync_from_disk_with_progress(
+                &root,
+                SKIP_DIRS,
+                4 * 1024 * 1024,
+                || cancel.load(AtomicOrdering::Relaxed),
+                |done_now, total_now| {
+                    done.store(done_now, AtomicOrdering::Relaxed);
+                    total.store(total_now, AtomicOrdering::Relaxed);
+                },
+            );
+            let result = match result {
+                Ok(report) if !report.cancelled && !cancel.load(AtomicOrdering::Relaxed) => {
+                    if root.is_dir() {
+                        let _ = index.save(&cache_path);
+                    }
+                    Ok(SearchIndexDone {
+                        index,
+                        report,
+                        from_cache,
+                    })
+                }
+                Ok(_) => Err(String::new()),
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = tx.send(SearchIndexMessage {
+                generation,
+                root,
+                result,
+            });
+        });
+        self.search_index_rx = Some(rx);
+    }
+
+    /// Install a finished search-index pass when it still belongs to this
+    /// project and generation, then report progress.
+    pub fn poll_search_index(&mut self) {
+        let Some(rx) = self.search_index_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(message) => {
+                self.search_index_rx = None;
+                self.search_index_progress = None;
+                if message.generation != self.search_index_generation
+                    || self.project.as_deref() != Some(message.root.as_path())
+                {
+                    return;
+                }
+                match message.result {
+                    Ok(done) => {
+                        let skipped = done.report.unreadable;
+                        let _ = done.from_cache;
+                        self.search_index = Some(done.index);
+                        if skipped > 0 {
+                            self.banner = Some(Banner::Info(format!(
+                                "Search index: {skipped} file(s) excluded (unreadable or over the size limit)."
+                            )));
+                        }
+                    }
+                    Err(error) => {
+                        self.search_index = None;
+                        if !error.is_empty() {
+                            self.banner =
+                                Some(Banner::Error(format!("Search index failed: {error}")));
+                        }
+                    }
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.search_index_rx = None;
+                self.search_index_progress = None;
+            }
         }
     }
 
@@ -13390,10 +14170,12 @@ impl Studio {
     pub fn search_symbols(&self) -> Vec<(String, String)> {
         self.search_index
             .as_ref()
-            .map(|index| {
-                index
+            .map(|incremental| {
+                incremental
+                    .index()
                     .query("")
                     .into_iter()
+                    .filter(|entry| !self.is_search_excluded(Path::new(&entry.path)))
                     .map(|entry| (entry.name.clone(), format!("{}:{}", entry.path, entry.line)))
                     .collect()
             })
@@ -13412,25 +14194,30 @@ impl Studio {
     /// instead of silently treating an incomplete scan as complete.
     fn project_scan_files(&self) -> ProjectScanFiles {
         let mut files = ProjectScanFiles::default();
-        for node in self.tree.iter().filter(|node| !node.is_dir).take(200_000) {
-            let path = node.path.display().to_string();
-            if self.is_search_excluded(&node.path) {
+        let Some(project) = self.project.as_ref() else {
+            return files;
+        };
+        // Uncapped discovery: the visible tree may stop at MAX_TREE_ENTRIES,
+        // but project scans and indexing must see every eligible file.
+        let mut paths = Vec::new();
+        walk_indexable_files(project, &mut paths);
+        paths.sort();
+        for path in paths {
+            if self.is_search_excluded(&path) {
                 continue;
             }
-            if self.is_search_excluded(&node.path) {
-                continue;
-            }
-            let Ok(metadata) = fs::metadata(&node.path) else {
-                files.unreadable.push(path);
+            let display = path.display().to_string();
+            let Ok(metadata) = fs::metadata(&path) else {
+                files.unreadable.push(display);
                 continue;
             };
             if metadata.len() > 4 * 1024 * 1024 {
-                files.oversized.push((path, metadata.len() as usize));
+                files.oversized.push((display, metadata.len() as usize));
                 continue;
             }
-            match fs::read_to_string(&node.path) {
-                Ok(text) => files.readable.push((path, text)),
-                Err(_) => files.unreadable.push(path),
+            match fs::read_to_string(&path) {
+                Ok(text) => files.readable.push((display, text)),
+                Err(_) => files.unreadable.push(display),
             }
         }
         for build in self.composite_builds() {
@@ -13446,11 +14233,6 @@ impl Studio {
                 continue;
             }
             walk_android_files(&root, &mut |file| {
-                // Included builds are indexed like the main tree: no small
-                // fixed cap that would silently hide the last classes.
-                if files.readable.len() >= MAX_TREE_ENTRIES {
-                    return;
-                }
                 let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
                 if extension != "kt" && extension != "java" {
                     return;
@@ -24272,28 +25054,30 @@ impl Studio {
         self.class_search_focus = true;
     }
 
-    /// Index declarations from the project tree, capped like the TODO scan.
+    /// Index declarations from every eligible project file (uncapped).
     fn scan_symbols(&mut self) {
         self.symbol_index.clear();
         let Some(project) = self.project.clone() else {
             return;
         };
-        let tree = scan_tree(&project);
-        for node in tree.iter().filter(|node| !node.is_dir).take(200_000) {
-            if self.symbol_index.len() >= 5000 {
-                break;
+        let mut paths = Vec::new();
+        walk_indexable_files(&project, &mut paths);
+        paths.sort();
+        for path in paths {
+            if self.is_search_excluded(&path) {
+                continue;
             }
-            let Ok(metadata) = fs::metadata(&node.path) else {
+            let Ok(metadata) = fs::metadata(&path) else {
                 continue;
             };
             if metadata.len() > 4 * 1024 * 1024 {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&node.path) else {
+            let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
             self.symbol_index
-                .extend(crate::symbolindex::declarations_in(&node.path, &text));
+                .extend(crate::symbolindex::declarations_in(&path, &text));
         }
     }
 
@@ -25398,8 +26182,7 @@ impl Studio {
             Banner::Error(summary)
         });
         self.vscode_import_report = Some(report.clone());
-        self.plugins_catalog_cache = None;
-        self.marketplace_cache = None;
+        self.invalidate_plugin_discovery();
         Ok(report)
     }
 
@@ -31898,6 +32681,33 @@ mod tests {
         studio
     }
 
+    /// Run one fresh background project-watch poll to completion and apply it.
+    fn wait_for_watch_poll(studio: &mut Studio) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        // Drain any in-flight snapshot (for example the baseline after open).
+        while studio.project_watch_rx.is_some() && std::time::Instant::now() < deadline {
+            studio.poll();
+            if studio.project_watch_rx.is_some() {
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        // Now force a fresh snapshot that includes the change.
+        studio.project_poll_at = None;
+        studio.poll();
+        while studio.project_watch_rx.is_some() && std::time::Instant::now() < deadline {
+            studio.poll();
+            if studio.project_watch_rx.is_some() {
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert!(
+            studio.project_watch_rx.is_none(),
+            "background project watch did not finish"
+        );
+        // Apply a result that arrived after the last poll started.
+        studio.poll();
+    }
+
     /// Character span of `needle`, matching the editor's offset model.
     fn char_span(text: &str, needle: &str) -> (usize, usize) {
         let byte = text.find(needle).expect("needle in text");
@@ -37978,6 +38788,7 @@ val url = \"https://example.com/XXX\"
         fs::write(root.join("Binary.kt"), [0xFFu8, 0xFE, 0x00]).unwrap();
         let mut studio = studio_for(&root);
         studio.refresh_search_index();
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
         assert!(studio.search_symbols().iter().any(|(name, _)| name == "Ok"));
         match studio.banner.as_ref() {
             Some(Banner::Info(message)) => {
@@ -37985,6 +38796,182 @@ val url = \"https://example.com/XXX\"
             }
             other => panic!("exclusions were not disclosed: {other:?}"),
         }
+    }
+
+    #[test]
+    fn opening_and_switching_projects_ignores_stale_watch_and_index_results() {
+        let root_a = scratch("perf-stale-a");
+        let root_b = scratch("perf-stale-b");
+        fs::write(root_a.join("A.kt"), "class AlphaWatch {}\n").unwrap();
+        fs::write(root_b.join("B.kt"), "class BetaWatch {}\n").unwrap();
+        let mut studio = studio_for(&root_a);
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
+
+        // Change A, start its background watch, then switch to B immediately.
+        fs::write(root_a.join("Late.kt"), "class LateWatch {}\n").unwrap();
+        studio.project_poll_at = None;
+        studio.poll();
+        studio.load_project(&root_b);
+        assert_eq!(studio.project.as_deref(), Some(root_b.as_path()));
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.project_watch_rx.is_some() && std::time::Instant::now() < deadline {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(studio.tree.iter().any(|node| node.name == "B.kt"));
+        assert!(!studio.tree.iter().any(|node| node.name == "Late.kt"));
+        let names: Vec<String> = studio
+            .search_symbols()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert!(names.iter().any(|name| name == "BetaWatch"), "{names:?}");
+        assert!(!names.iter().any(|name| name == "LateWatch"), "{names:?}");
+        assert!(!names.iter().any(|name| name == "AlphaWatch"), "{names:?}");
+        studio.close_project();
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+    }
+
+    #[test]
+    fn closing_project_releases_indexes_cancels_work_and_reopens_from_cache() {
+        let root = scratch("perf-close-cache");
+        fs::write(
+            root.join("Alpha.kt"),
+            "class AlphaCache { fun cached() {} }\n",
+        )
+        .unwrap();
+        let mut studio = studio_for(&root);
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
+        studio.open_class_search();
+        assert!(!studio.symbol_index.is_empty());
+        assert!(studio.search_index.is_some());
+        let cache = root
+            .join(".idea")
+            .join("rstudio-cache")
+            .join("search-index.json");
+        assert!(cache.is_file(), "search index cache was not saved");
+
+        studio.close_project();
+        assert!(studio.search_index.is_none(), "search index survived close");
+        assert!(studio.symbol_index.is_empty(), "symbol index survived close");
+        assert!(!studio.symbol_index_scanned);
+        assert_eq!(studio.search_symbol_count(), 0);
+        assert!(studio.search_symbols().is_empty());
+        // Late worker output cannot resurrect state after close.
+        for _ in 0..5 {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(studio.project.is_none());
+        assert!(studio.search_index.is_none());
+        assert!(studio.search_symbols().is_empty());
+
+        // Reopen uses the persisted cache and still returns the symbols.
+        studio.load_project(&root);
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
+        assert!(studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "AlphaCache"));
+        studio.close_project();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn incremental_index_tracks_save_external_create_delete_and_rename() {
+        let root = scratch("perf-index-incremental");
+        let file = root.join("Main.kt");
+        fs::write(&file, "class MainIncremental { fun initial() {} }\n").unwrap();
+        let mut studio = studio_for(&root);
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
+        assert!(studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "initial"));
+
+        // Save path applies a single-file incremental update.
+        studio.request_file(&file);
+        studio.doc_mut().unwrap().text = "class MainIncremental { fun savedNew() {} }\n".into();
+        studio.save_active().unwrap();
+        let symbols = studio.search_symbols();
+        assert!(symbols.iter().any(|(name, _)| name == "savedNew"));
+        assert!(!symbols.iter().any(|(name, _)| name == "initial"));
+
+        // External create is picked up by the background watch.
+        fs::write(root.join("Extra.kt"), "class ExtraExternal {}\n").unwrap();
+        wait_for_watch_poll(&mut studio);
+        assert!(studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "ExtraExternal"));
+
+        // External delete removes its entries.
+        fs::remove_file(root.join("Extra.kt")).unwrap();
+        wait_for_watch_poll(&mut studio);
+        assert!(!studio
+            .search_symbols()
+            .iter()
+            .any(|(name, _)| name == "ExtraExternal"));
+
+        // External rename removes the old path and indexes the new path.
+        let moved = root.join("Renamed.kt");
+        fs::rename(&file, &moved).unwrap();
+        wait_for_watch_poll(&mut studio);
+        let symbols = studio.search_symbols();
+        assert!(!symbols.iter().any(|(_, detail)| detail.contains("Main.kt")));
+        assert!(symbols
+            .iter()
+            .any(|(name, detail)| name == "savedNew" && detail.contains("Renamed.kt")));
+
+        // The incremental result equals a fresh full index of the same tree.
+        let fresh = crate::project_index::IncrementalIndex::from_disk(
+            &root,
+            SKIP_DIRS,
+            4 * 1024 * 1024,
+        )
+        .unwrap();
+        let mut incremental: Vec<String> = studio
+            .search_symbols()
+            .into_iter()
+            .map(|(name, detail)| format!("{name} {detail}"))
+            .collect();
+        let mut full: Vec<String> = fresh
+            .index()
+            .query("")
+            .into_iter()
+            .filter(|entry| !studio.is_search_excluded(Path::new(&entry.path)))
+            .map(|entry| format!("{} {}:{}", entry.name, entry.path, entry.line))
+            .collect();
+        incremental.sort();
+        full.sort();
+        assert_eq!(incremental, full, "incremental index differs from a full build");
+        studio.close_project();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_index_covers_eligible_files_beyond_the_tree_cap() {
+        let root = scratch("perf-beyond-tree-cap");
+        for index in 0..20_050usize {
+            let dir = root.join(format!("pkg{:03}", index % 101));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("C{index}.kt")), format!("class C{index}\n")).unwrap();
+        }
+        let mut studio = studio_for(&root);
+        // The visible tree keeps its 20,000-node cap; indexing must not.
+        assert!(studio.tree.len() <= 20_000);
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(120)));
+        let symbols = studio.search_symbols();
+        assert!(
+            symbols.len() >= 20_050,
+            "search index stopped at {} symbols",
+            symbols.len()
+        );
+        assert!(symbols.iter().any(|(name, _)| name == "C20049"));
+        studio.close_project();
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -39290,8 +40277,7 @@ val url = \"https://example.com/XXX\"
 
         fs::write(root.join("b.kt"), "val b = 2\n").unwrap();
         studio.symbol_index_scanned = true;
-        studio.project_poll_at = None; // the poll throttle has elapsed
-        studio.poll();
+        wait_for_watch_poll(&mut studio);
         assert!(
             studio.tree.iter().any(|node| node.name == "b.kt"),
             "created file missing from the tree"
@@ -39300,10 +40286,10 @@ val url = \"https://example.com/XXX\"
         assert!(matches!(studio.banner.as_ref(), Some(Banner::Info(_))));
 
         fs::remove_file(root.join("a.kt")).unwrap();
-        studio.project_poll_at = None;
-        studio.poll();
+        wait_for_watch_poll(&mut studio);
         assert!(!studio.tree.iter().any(|node| node.name == "a.kt"));
 
+        studio.close_project();
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -45220,6 +46206,7 @@ annotation class MyPreviews {
             library_modules: Vec::new(),
         });
         studio.refresh_search_index();
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
         assert_eq!(studio.module_loaded("lib"), Some(true));
         assert!(studio
             .search_symbols()
@@ -45227,6 +46214,7 @@ annotation class MyPreviews {
             .any(|(name, _)| name == "Lib"));
 
         studio.unload_module("lib");
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
 
         assert_eq!(studio.module_loaded("lib"), Some(false));
         assert!(!studio
@@ -45251,6 +46239,7 @@ annotation class MyPreviews {
         assert_eq!(studio.module_loaded("lib"), Some(false));
 
         studio.reload_module("lib");
+        assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
 
         assert_eq!(studio.module_loaded("lib"), Some(true));
         assert!(studio
@@ -45258,6 +46247,7 @@ annotation class MyPreviews {
             .iter()
             .any(|(name, _)| name == "Lib"));
 
+        studio.close_project();
         let _ = fs::remove_dir_all(&root);
     }
 

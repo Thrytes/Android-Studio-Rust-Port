@@ -1,0 +1,16 @@
+{"bench":"diff_large","maxMs":1.2107999999999999,"medianMs":1.0051999999999999,"minMs":0.8463,"p95Ms":1.2107999999999999,"runs":3}
+{"bench":"json_format_large","maxMs":17.8873,"medianMs":15.918899999999999,"minMs":12.6717,"p95Ms":17.8873,"runs":3}
+{"bench":"large_file_open_10mb","maxMs":64.6751,"medianMs":55.8544,"minMs":45.3294,"p95Ms":64.6751,"runs":3}
+{"bench":"large_file_full_highlight_10mb","maxMs":996.8564,"medianMs":909.0889,"minMs":877.5521,"p95Ms":996.8564,"runs":3}
+{"bench":"large_file_snapshot_10000","maxMs":1447.7004,"medianMs":1315.0279999999998,"minMs":1275.6601999999998,"p95Ms":1447.7004,"runs":3}
+{"bench":"large_tree_scan_10000","maxMs":105.3326,"medianMs":100.0019,"minMs":96.6925,"p95Ms":105.3326,"runs":3}
+{"bench":"large_studio_open_10000","maxMs":1702.456,"medianMs":1547.1040999999998,"minMs":1361.1373,"p95Ms":1702.456,"runs":3}
+{"bench":"large_index_build_10000","maxMs":103.92179999999999,"medianMs":99.2196,"minMs":96.8524,"p95Ms":103.92179999999999,"runs":3}
+{"bench":"large_symbol_search_10000","maxMs":13.7135,"medianMs":13.530999999999999,"minMs":13.411,"p95Ms":13.7135,"runs":3}
+{"bench":"large_incremental_update_10000","maxMs":0.29569999999999996,"medianMs":0.2023,"minMs":0.1881,"p95Ms":0.29569999999999996,"runs":3}
+{"bench":"large_incremental_resync_unchanged_10000","maxMs":1108.1429,"medianMs":1064.5171,"minMs":1001.5543,"p95Ms":1108.1429,"runs":3}
+{"bench":"large_global_search_10000","maxMs":4356.7896,"medianMs":3876.6296,"minMs":3650.302,"p95Ms":4356.7896,"runs":3}
+{"bench":"large_private_mb_10000","maxMs":59.60546875,"medianMs":59.60546875,"minMs":59.60546875,"p95Ms":59.60546875,"runs":1}
+{"bench":"large_working_set_mb_10000","maxMs":44.421875,"medianMs":44.421875,"minMs":44.421875,"p95Ms":44.421875,"runs":1}
+{"bench":"large_close_reopen_10000","maxMs":1329.9742999999999,"medianMs":1321.3972,"minMs":1249.8022,"p95Ms":1329.9742999999999,"runs":3}
+{"bench":"large_private_after_close_mb_10000","maxMs":63.01953125,"medianMs":63.01953125,"minMs":63.01953125,"p95Ms":63.01953125,"runs":1}
