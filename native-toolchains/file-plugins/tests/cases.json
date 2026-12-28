@@ -1,0 +1,228 @@
+{
+  "app.json": [
+    "{\"x\":",
+    [
+      "app",
+      "雪"
+    ],
+    "true"
+  ],
+  "app.yaml": [
+    "a: [",
+    [
+      "defaults",
+      "base",
+      "host.name",
+      "copy"
+    ],
+    "true"
+  ],
+  "app.toml": [
+    "[bad",
+    [
+      "package",
+      "app.name",
+      "owner.id"
+    ],
+    "true"
+  ],
+  "app.ini": [
+    "[server",
+    [
+      "server",
+      "port"
+    ],
+    "yes"
+  ],
+  "app.xml": [
+    "<a>",
+    [
+      "resources",
+      "a:string"
+    ],
+    "android"
+  ],
+  "app.properties": [
+    "key=abc\\",
+    [
+      "app\\:name",
+      "sdk.path"
+    ],
+    "android"
+  ],
+  ".editorconfig": [
+    "[*.kt",
+    [
+      "root",
+      "*.{kt,java}",
+      "indent_size"
+    ],
+    "indent_size"
+  ],
+  "app.csv": [
+    "a,\"x",
+    [
+      "name",
+      "city",
+      "note"
+    ],
+    "name"
+  ],
+  "app.tsv": [
+    "a\t\"x",
+    [
+      "name",
+      "city",
+      "note"
+    ],
+    "name"
+  ],
+  "guide.md": [
+    "```js\n",
+    [
+      "Guide",
+      "Install"
+    ],
+    "NOTE"
+  ],
+  "index.html": [
+    "<main",
+    [
+      "main",
+      "root",
+      "span"
+    ],
+    "div"
+  ],
+  "theme.css": [
+    ".card {",
+    [
+      ".card",
+      "--accent"
+    ],
+    "color"
+  ],
+  "flow.mmd": [
+    "flowchart TD\nA -->",
+    [
+      "Group",
+      "Start",
+      "Finish"
+    ],
+    "subgraph"
+  ],
+  "net.dot": [
+    "digraph X {",
+    [
+      "Network",
+      "node one",
+      "B"
+    ],
+    "graph"
+  ],
+  "Dockerfile.dev": [
+    "FROM",
+    [
+      "builder",
+      "VERSION",
+      "APP"
+    ],
+    "FROM"
+  ],
+  "GNUmakefile": [
+    "include",
+    [
+      "DEST",
+      "install"
+    ],
+    "include"
+  ],
+  ".bashrc": [
+    "function",
+    [
+      "PROJECT",
+      "build"
+    ],
+    "function"
+  ],
+  "CMakeLists.txt": [
+    "project(",
+    [
+      "Studio",
+      "view",
+      "configure"
+    ],
+    "project"
+  ],
+  "BUILD.bazel": [
+    "def broken(",
+    [
+      "bundle",
+      "assemble",
+      "widget"
+    ],
+    "def"
+  ],
+  "schema.sql": [
+    "CREATE TABLE x (",
+    [
+      "users",
+      "visible"
+    ],
+    "SELECT"
+  ],
+  "app.graphql": [
+    "type User {",
+    [
+      "User",
+      "ListUsers",
+      "Info"
+    ],
+    "fragment"
+  ],
+  "app.lua": [
+    "function f(",
+    [
+      "count",
+      "add"
+    ],
+    "local"
+  ],
+  "main.tf": [
+    "resource \"a\" \"b\" {",
+    [
+      "region",
+      "web",
+      "zone"
+    ],
+    "resource"
+  ],
+  "api.proto": [
+    "message A {",
+    [
+      "Input",
+      "State",
+      "Api",
+      "Send"
+    ],
+    "rpc"
+  ],
+  "scene.vert": [
+    "void main() {",
+    [
+      "Light",
+      "matrix",
+      "main"
+    ],
+    "uniform"
+  ],
+  "scene.wgsl": [
+    "fn foo() {",
+    [
+      "Camera",
+      "camera",
+      "draw"
+    ],
+    "fn"
+  ]
+}

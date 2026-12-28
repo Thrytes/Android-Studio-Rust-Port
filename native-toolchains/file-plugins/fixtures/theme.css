@@ -1,0 +1,5 @@
+/* .fake {} */
+.card {
+  --accent: red;
+  color: var(--accent);
+}

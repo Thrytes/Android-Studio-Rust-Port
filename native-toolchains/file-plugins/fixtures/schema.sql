@@ -1,0 +1,3 @@
+CREATE TABLE users (id INT);
+CREATE VIEW visible AS SELECT * FROM users;
+SELECT 'CREATE TABLE fake';

@@ -1,0 +1,5 @@
+syntax = "proto3";
+message Input {}
+enum State { OK = 0; }
+service Api { rpc Send(Input) returns (Input); }
+// message fake

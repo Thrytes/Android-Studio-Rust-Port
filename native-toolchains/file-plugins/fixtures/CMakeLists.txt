@@ -1,0 +1,5 @@
+project(Studio)
+add_executable(view main.cpp)
+function(configure)
+endfunction()
+# set(fake x)

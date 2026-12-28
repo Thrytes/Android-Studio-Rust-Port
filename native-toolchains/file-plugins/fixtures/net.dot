@@ -1,0 +1,6 @@
+digraph Network {
+// fake [x]
+"node one" [label="Hello"];
+B [shape=box];
+"node one" -> B;
+}

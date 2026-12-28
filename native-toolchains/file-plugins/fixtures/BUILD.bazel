@@ -1,0 +1,4 @@
+load(":tools.bzl", "bundle")
+def assemble():
+    bundle(name = "widget")
+# def fake():

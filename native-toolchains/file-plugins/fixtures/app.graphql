@@ -1,0 +1,4 @@
+type User { id: ID! }
+query ListUsers { users { ...Info } }
+fragment Info on User { id }
+# type fake

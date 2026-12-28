@@ -1,0 +1,376 @@
+id = "rstudio-files"
+name = "Native file languages and formatters"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+json = "json"
+jsonc = "json"
+yaml = "yaml"
+yml = "yaml"
+toml = "toml"
+ini = "ini"
+cfg = "ini"
+xml = "xml"
+xsd = "xml"
+xsl = "xml"
+svg = "xml"
+md = "markdown"
+markdown = "markdown"
+mdx = "markdown"
+html = "html"
+htm = "html"
+css = "css"
+dockerfile = "dockerfile"
+mk = "makefile"
+mak = "makefile"
+sh = "bash"
+bash = "bash"
+sql = "sql"
+ddl = "sql"
+graphql = "graphql"
+gql = "graphql"
+graphqls = "graphql"
+lua = "lua"
+hcl = "hcl"
+tf = "hcl"
+tfvars = "hcl"
+proto = "protobuf"
+cmake = "cmake"
+properties = "properties"
+csv = "csv"
+tsv = "tsv"
+tab = "tsv"
+editorconfig = "editorconfig"
+mmd = "mermaid"
+mermaid = "mermaid"
+dot = "dot"
+gv = "dot"
+glsl = "glsl"
+vert = "glsl"
+frag = "glsl"
+geom = "glsl"
+tesc = "glsl"
+tese = "glsl"
+comp = "glsl"
+wgsl = "wgsl"
+bzl = "starlark"
+star = "starlark"
+bazel = "starlark"
+
+[contributes.lsp.json]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.yaml]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.toml]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.ini]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.xml]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.markdown]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.html]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.css]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.dockerfile]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.makefile]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.bash]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.sql]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.graphql]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.lua]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.hcl]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.protobuf]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.cmake]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.properties]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.csv]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.tsv]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.editorconfig]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.mermaid]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.dot]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.glsl]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.wgsl]
+command = "rstudio-files"
+args = []
+
+[contributes.lsp.starlark]
+command = "rstudio-files"
+args = []
+
+[contributes.grammars.json]
+keywords = ["true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.jsonc]
+keywords = ["true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.yaml]
+keywords = ["true", "false", "null", "yes", "no", "on", "off"]
+comment = "hash"
+
+[contributes.grammars.yml]
+keywords = ["true", "false", "null", "yes", "no", "on", "off"]
+comment = "hash"
+
+[contributes.grammars.toml]
+keywords = ["true", "false", "dependencies", "package", "versions", "libraries", "plugins"]
+comment = "hash"
+
+[contributes.grammars.ini]
+keywords = ["true", "false", "yes", "no", "on", "off"]
+comment = "hash"
+
+[contributes.grammars.cfg]
+keywords = ["true", "false", "yes", "no", "on", "off"]
+comment = "hash"
+
+[contributes.grammars.xml]
+keywords = ["xmlns", "version", "encoding", "android"]
+comment = "slash"
+
+[contributes.grammars.xsd]
+keywords = ["xmlns", "version", "encoding", "android"]
+comment = "slash"
+
+[contributes.grammars.xsl]
+keywords = ["xmlns", "version", "encoding", "android"]
+comment = "slash"
+
+[contributes.grammars.svg]
+keywords = ["xmlns", "version", "encoding", "android"]
+comment = "slash"
+
+[contributes.grammars.md]
+keywords = ["TODO", "NOTE", "WARNING", "IMPORTANT"]
+comment = "hash"
+
+[contributes.grammars.markdown]
+keywords = ["TODO", "NOTE", "WARNING", "IMPORTANT"]
+comment = "hash"
+
+[contributes.grammars.mdx]
+keywords = ["TODO", "NOTE", "WARNING", "IMPORTANT"]
+comment = "hash"
+
+[contributes.grammars.html]
+keywords = ["html", "head", "title", "body", "div", "span", "script", "style", "class", "href"]
+comment = "slash"
+
+[contributes.grammars.htm]
+keywords = ["html", "head", "title", "body", "div", "span", "script", "style", "class", "href"]
+comment = "slash"
+
+[contributes.grammars.css]
+keywords = ["display", "position", "color", "background", "margin", "padding", "font", "flex", "grid", "width", "height"]
+comment = "slash"
+
+[contributes.grammars.dockerfile]
+keywords = ["FROM", "RUN", "COPY", "ADD", "WORKDIR", "ARG", "ENV", "EXPOSE", "CMD", "ENTRYPOINT", "USER", "LABEL", "AS", "HEALTHCHECK", "VOLUME"]
+comment = "hash"
+
+[contributes.grammars.mk]
+keywords = ["include", "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "define", "endef", "export", "override"]
+comment = "hash"
+
+[contributes.grammars.mak]
+keywords = ["include", "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "define", "endef", "export", "override"]
+comment = "hash"
+
+[contributes.grammars.sh]
+keywords = ["if", "then", "else", "elif", "fi", "for", "in", "do", "done", "case", "esac", "function", "local", "export", "while", "return"]
+comment = "hash"
+
+[contributes.grammars.bash]
+keywords = ["if", "then", "else", "elif", "fi", "for", "in", "do", "done", "case", "esac", "function", "local", "export", "while", "return"]
+comment = "hash"
+
+[contributes.grammars.sql]
+keywords = ["SELECT", "FROM", "WHERE", "JOIN", "ON", "INSERT", "INTO", "UPDATE", "DELETE", "CREATE", "TABLE", "VIEW", "INDEX", "GROUP", "BY", "ORDER", "AS", "VALUES", "NULL", "AND", "OR"]
+comment = "dash"
+
+[contributes.grammars.ddl]
+keywords = ["SELECT", "FROM", "WHERE", "JOIN", "ON", "INSERT", "INTO", "UPDATE", "DELETE", "CREATE", "TABLE", "VIEW", "INDEX", "GROUP", "BY", "ORDER", "AS", "VALUES", "NULL", "AND", "OR"]
+comment = "dash"
+
+[contributes.grammars.graphql]
+keywords = ["type", "query", "mutation", "subscription", "fragment", "on", "schema", "enum", "input", "interface", "union", "scalar", "extend", "implements"]
+comment = "hash"
+
+[contributes.grammars.gql]
+keywords = ["type", "query", "mutation", "subscription", "fragment", "on", "schema", "enum", "input", "interface", "union", "scalar", "extend", "implements"]
+comment = "hash"
+
+[contributes.grammars.graphqls]
+keywords = ["type", "query", "mutation", "subscription", "fragment", "on", "schema", "enum", "input", "interface", "union", "scalar", "extend", "implements"]
+comment = "hash"
+
+[contributes.grammars.lua]
+keywords = ["local", "function", "end", "return", "if", "then", "elseif", "else", "for", "in", "do", "while", "repeat", "until", "nil", "true", "false"]
+comment = "dash"
+
+[contributes.grammars.hcl]
+keywords = ["resource", "provider", "module", "variable", "output", "locals", "data", "terraform", "default", "type", "value"]
+comment = "hash"
+
+[contributes.grammars.tf]
+keywords = ["resource", "provider", "module", "variable", "output", "locals", "data", "terraform", "default", "type", "value"]
+comment = "hash"
+
+[contributes.grammars.tfvars]
+keywords = ["resource", "provider", "module", "variable", "output", "locals", "data", "terraform", "default", "type", "value"]
+comment = "hash"
+
+[contributes.grammars.proto]
+keywords = ["syntax", "package", "import", "message", "enum", "service", "rpc", "returns", "repeated", "optional", "required", "oneof", "string", "int32", "bool"]
+comment = "slash"
+
+[contributes.grammars.cmake]
+keywords = ["cmake_minimum_required", "project", "set", "add_executable", "add_library", "target_link_libraries", "include", "function", "endfunction", "if", "endif", "find_package"]
+comment = "hash"
+
+[contributes.grammars.properties]
+keywords = ["true", "false", "org", "android", "sdk", "version"]
+comment = "hash"
+
+[contributes.grammars.csv]
+keywords = ["true", "false"]
+comment = "hash"
+
+[contributes.grammars.tsv]
+keywords = ["true", "false"]
+comment = "hash"
+
+[contributes.grammars.tab]
+keywords = ["true", "false"]
+comment = "hash"
+
+[contributes.grammars.editorconfig]
+keywords = ["root", "indent_style", "indent_size", "tab_width", "end_of_line", "charset", "trim_trailing_whitespace", "insert_final_newline", "space", "tab", "true", "false"]
+comment = "hash"
+
+[contributes.grammars.mmd]
+keywords = ["graph", "flowchart", "subgraph", "end", "sequenceDiagram", "participant", "classDiagram", "stateDiagram", "erDiagram", "gantt", "TD", "LR"]
+comment = "hash"
+
+[contributes.grammars.mermaid]
+keywords = ["graph", "flowchart", "subgraph", "end", "sequenceDiagram", "participant", "classDiagram", "stateDiagram", "erDiagram", "gantt", "TD", "LR"]
+comment = "hash"
+
+[contributes.grammars.dot]
+keywords = ["strict", "graph", "digraph", "subgraph", "node", "edge", "label", "shape", "color", "rankdir"]
+comment = "slash"
+
+[contributes.grammars.gv]
+keywords = ["strict", "graph", "digraph", "subgraph", "node", "edge", "label", "shape", "color", "rankdir"]
+comment = "slash"
+
+[contributes.grammars.glsl]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.vert]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.frag]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.geom]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.tesc]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.tese]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.comp]
+keywords = ["void", "vec2", "vec3", "vec4", "float", "uniform", "in", "out", "mat4", "layout", "struct", "sampler2D", "return"]
+comment = "slash"
+
+[contributes.grammars.wgsl]
+keywords = ["fn", "let", "var", "struct", "const", "override", "return", "vec2", "vec3", "vec4", "f32", "u32", "i32", "vertex", "fragment", "compute"]
+comment = "slash"
+
+[contributes.grammars.bzl]
+keywords = ["def", "load", "if", "else", "elif", "in", "for", "return", "True", "False", "None", "rule", "struct", "select", "deps", "name"]
+comment = "hash"
+
+[contributes.grammars.star]
+keywords = ["def", "load", "if", "else", "elif", "in", "for", "return", "True", "False", "None", "rule", "struct", "select", "deps", "name"]
+comment = "hash"
+
+[contributes.grammars.bazel]
+keywords = ["def", "load", "if", "else", "elif", "in", "for", "return", "True", "False", "None", "rule", "struct", "select", "deps", "name"]
+comment = "hash"

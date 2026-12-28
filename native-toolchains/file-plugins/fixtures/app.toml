@@ -1,0 +1,4 @@
+[package]
+"app.name" = "demo"
+owner.id = 1
+# fake = 2

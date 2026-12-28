@@ -1,0 +1,4 @@
+defaults: &base
+  "host.name": localhost
+copy: *base
+# fake: x
