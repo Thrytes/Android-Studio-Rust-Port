@@ -1,0 +1,39 @@
+# Rust build outputs & release packages
+/target
+/dist
+
+# Downloaded/generated guest artifacts, images & caches
+/guest/cache/
+/guest/artifacts/
+/guest/android/artifacts/
+/guest/android/images/
+/guest/android/tools/
+
+# Binary/disk/package artifacts
+*.img
+*.cpio
+*.apk
+*.aab
+*.dll
+*.exe
+*.pdb
+*.vhd
+*.vhdx
+*.qcow2
+
+# Credentials & keys
+*.key
+*.keystore
+*.jks
+*.pem
+*.pfx
+adbkey
+adbkey.pub
+.env
+.env.*
+
+# Editor & temporary files
+**/*.rs.bk
+*.log
+.vscode/
+.idea/

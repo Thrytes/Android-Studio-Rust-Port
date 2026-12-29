@@ -182,6 +182,17 @@ cargo test --test gui_real_run  -- --ignored --nocapture
 | `FEATURES.md` | Everything ported so far, by area, with status. |
 | `DEVELOPING.md` | Contributor guide: setup, architecture, conventions, workflow. |
 
+## REMU (Standalone Beta Android Emulator)
+
+[`rust-emulator/`](rust-emulator/) contains the source code for **REMU** (`v0.1.0-beta.1`), an independently developed, lightweight Windows/WHPX Android emulator written in Rust with its own Cargo workspace (`rust-emulator/Cargo.toml` and `rust-emulator/Cargo.lock`).
+
+REMU is currently available as a **standalone beta engine** and is **not yet integrated into the Rust Studio GUI**.
+
+- Overview: [`rust-emulator/README.md`](rust-emulator/README.md)
+- Team setup & dependency download guide: [`rust-emulator/TEAM_SETUP.md`](rust-emulator/TEAM_SETUP.md)
+- Dependency manifest: [`rust-emulator/DEPENDENCY_MANIFEST.md`](rust-emulator/DEPENDENCY_MANIFEST.md)
+- Future IDE integration contract: [`rust-emulator/RUST_STUDIO_INTEGRATION.md`](rust-emulator/RUST_STUDIO_INTEGRATION.md)
+
 ## Repository and pushing
 
 - Remote: `https://github.com/Thrytes/Android-Studio-Rust-Port.git`

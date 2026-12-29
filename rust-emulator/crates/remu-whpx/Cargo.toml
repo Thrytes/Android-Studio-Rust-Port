@@ -1,0 +1,28 @@
+[package]
+name = "remu-whpx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Windows Hypervisor Platform backend for the remu Android emulator"
+
+[features]
+gpu-lab = ["dep:remu-gpu"]
+
+[dependencies]
+remu-gpu = { workspace = true, features = ["gpu-lab"], optional = true }
+remu-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[dev-dependencies]
+remu-virtio = { workspace = true, features = ["balloon-lab"] }
+remu-boot.workspace = true
+remu-machine.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

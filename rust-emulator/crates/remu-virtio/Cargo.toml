@@ -1,0 +1,24 @@
+[package]
+name = "remu-virtio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Virtio devices and transports for the remu Android emulator"
+
+[features]
+balloon-lab = []
+gpu-lab = ["remu-gpu/gpu-lab"]
+
+[dev-dependencies]
+remu-gpu = { workspace = true, features = ["gpu-lab"] }
+
+[dependencies]
+mio = { version = "1.2.4", default-features = false, features = ["os-poll", "net"] }
+remu-core.workspace = true
+remu-net.workspace = true
+remu-storage.workspace = true
+remu-gpu.workspace = true
+
+[lints]
+workspace = true

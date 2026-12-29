@@ -1,0 +1,11 @@
+[package]
+name = "remu-gpu"
+version = "0.1.0"
+edition = "2021"
+description = "REMU graphics: virtio-gpu 2D command processing and a headless host display backend"
+license = "MIT"
+
+[features]
+gpu-lab = []
+
+[dependencies]

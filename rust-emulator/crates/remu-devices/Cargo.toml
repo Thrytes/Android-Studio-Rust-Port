@@ -1,0 +1,13 @@
+[package]
+name = "remu-devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Device models for the remu virtual x86-64 platform"
+
+[dependencies]
+remu-core.workspace = true
+
+[lints]
+workspace = true

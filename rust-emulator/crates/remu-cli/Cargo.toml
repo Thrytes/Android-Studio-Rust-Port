@@ -1,0 +1,35 @@
+[package]
+name = "remu-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Standalone diagnostic CLI for the remu Android emulator"
+
+[[bin]]
+name = "remu"
+path = "src/main.rs"
+
+[features]
+gfxstream = ["dep:remu-gfxstream", "remu-virtio/gpu-lab", "remu-machine/gpu-lab"]
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+remu-gfxstream = { path = "../remu-gfxstream", optional = true }
+
+[dependencies]
+remu-adb.workspace = true
+remu-boot.workspace = true
+remu-control.workspace = true
+remu-core.workspace = true
+remu-gpu.workspace = true
+remu-machine.workspace = true
+remu-net.workspace = true
+remu-virtio.workspace = true
+remu-window.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+remu-whpx.workspace = true
+windows = { version = "0.62", features = ["Win32_Media_Audio"] }
+
+[lints]
+workspace = true

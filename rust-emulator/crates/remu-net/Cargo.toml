@@ -1,0 +1,21 @@
+[package]
+name = "remu-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "User-mode IPv4 NAT networking backend for the remu Android emulator"
+
+[dependencies]
+mio = { version = "1.2.4", default-features = false, features = ["os-poll", "net"] }
+smoltcp = { version = "0.14.0", default-features = false, features = [
+    "std",
+    "medium-ethernet",
+    "proto-ipv4",
+    "socket-tcp",
+    "iface-max-addr-count-4",
+    "iface-max-route-count-2",
+] }
+
+[lints]
+workspace = true

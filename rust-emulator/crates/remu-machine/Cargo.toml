@@ -1,0 +1,26 @@
+[package]
+name = "remu-machine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Virtual machine assembly and boot runtime for the remu Android emulator"
+
+[features]
+gpu-lab = ["remu-virtio/gpu-lab"]
+
+[dependencies]
+remu-core.workspace = true
+remu-devices.workspace = true
+remu-net.workspace = true
+remu-storage.workspace = true
+remu-virtio.workspace = true
+remu-gpu.workspace = true
+remu-boot.workspace = true
+
+[dev-dependencies]
+# Boot layout assertions compare the private aperture and machine constants.
+remu-gpu = { workspace = true, features = ["gpu-lab"] }
+
+[lints]
+workspace = true

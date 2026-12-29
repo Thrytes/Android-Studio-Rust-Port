@@ -1,0 +1,13 @@
+[package]
+name = "remu-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Platform-independent engine and hypervisor abstraction for the remu Android emulator"
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

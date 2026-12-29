@@ -1,0 +1,6 @@
+# Local build outputs - never committed.
+cache/
+artifacts/
+linux-*/
+# Locally installed Android system images (not redistributed).
+images/
