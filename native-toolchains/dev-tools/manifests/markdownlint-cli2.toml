@@ -1,0 +1,15 @@
+id = "markdownlint-cli2"
+name = "markdownlint-cli2"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.markdownlint-cli2]
+label = "markdownlint-cli2"
+command = "rstudio-devtools markdownlint {project}"
+requires = ["project"]
+
+[contributes.run.markdownlint-cli2]
+label = "markdownlint-cli2"
+command = "rstudio-devtools markdownlint {project}"
+requires = ["project"]

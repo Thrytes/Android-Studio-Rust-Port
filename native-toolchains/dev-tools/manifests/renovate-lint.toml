@@ -1,0 +1,15 @@
+id = "renovate-lint"
+name = "Renovate Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.renovate-lint]
+label = "Renovate Lint"
+command = "rstudio-devtools renovate-lint {project}"
+requires = ["project"]
+
+[contributes.run.renovate-lint]
+label = "Renovate Lint"
+command = "rstudio-devtools renovate-lint {project}"
+requires = ["project"]

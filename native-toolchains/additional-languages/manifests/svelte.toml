@@ -1,0 +1,16 @@
+id = "svelte"
+name = "Svelte"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+svelte = "svelte"
+
+[contributes.lsp.svelte]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.svelte]
+keywords = ["script", "style", "export", "let", "const", "var", "function", "import", "from", "if", "else", "each", "await", "then", "catch", "return", "true", "false"]
+comment = "slash"

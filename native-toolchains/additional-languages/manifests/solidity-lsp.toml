@@ -1,0 +1,16 @@
+id = "solidity-lsp"
+name = "Solidity"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+sol = "solidity"
+
+[contributes.lsp.solidity]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.sol]
+keywords = ["pragma", "solidity", "import", "contract", "interface", "library", "abstract", "function", "modifier", "event", "error", "struct", "enum", "constructor", "fallback", "receive", "returns", "mapping", "uint256", "address", "bool", "string", "bytes", "public", "private", "internal", "external", "pure", "view", "payable", "memory", "calldata", "storage", "emit", "require", "revert", "if", "else", "for", "while", "return", "new", "is", "using"]
+comment = "slash"

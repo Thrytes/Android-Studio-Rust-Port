@@ -1,0 +1,15 @@
+id = "pr-template-lint"
+name = "PR Template Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pr-template-lint]
+label = "PR Template"
+command = "rstudio-devtools pr-template-lint {project}"
+requires = ["project"]
+
+[contributes.run.pr-template-lint]
+label = "PR Template"
+command = "rstudio-devtools pr-template-lint {project}"
+requires = ["project"]

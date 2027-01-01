@@ -1,0 +1,8 @@
+[package]
+name = "flutter-tools"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Rust-native Flutter/Dart tooling: pubspec, SemVer, lockfile, package_config, project discovery, scaffolding, and Android build planning."
+
+[dependencies]

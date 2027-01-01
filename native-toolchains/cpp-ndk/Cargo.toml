@@ -1,0 +1,17 @@
+[package]
+name = "rstudio-cpp-ndk-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio native C++/NDK plugin: C/C++ toolchain analysis, NDK discovery, CMake/ndk-build integration, build-output handling."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio_cpp_ndk_plugin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rstudio-cpp-lsp"
+path = "src/bin/rstudio-cpp-lsp.rs"
+
+[dependencies]
+serde_json = "1.0.154"

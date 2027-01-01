@@ -1,0 +1,789 @@
+id = "rstudio-extra-languages"
+name = "Native additional languages"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+rst = "rst"
+rest = "rst"
+adoc = "asciidoc"
+asciidoc = "asciidoc"
+asc = "asciidoc"
+hx = "haxe"
+nim = "nim"
+nims = "nim"
+nimble = "nim"
+pas = "pascal"
+dpr = "pascal"
+dpk = "pascal"
+lpr = "pascal"
+adb = "ada"
+ads = "ada"
+d = "d"
+di = "d"
+odin = "odin"
+groovy = "groovy"
+gradle = "groovy"
+gvy = "groovy"
+gy = "groovy"
+gsh = "groovy"
+vim = "vim"
+sol = "solidity"
+fnl = "fennel"
+ps1 = "powershell"
+psm1 = "powershell"
+psd1 = "powershell"
+tex = "latex"
+bib = "latex"
+sty = "latex"
+cls = "latex"
+typ = "typst"
+prisma = "prisma"
+f = "fortran"
+for = "fortran"
+f77 = "fortran"
+f90 = "fortran"
+f95 = "fortran"
+f03 = "fortran"
+f08 = "fortran"
+vhd = "vhdl"
+vhdl = "vhdl"
+v = "verilog"
+sv = "verilog"
+vh = "verilog"
+svh = "verilog"
+erl = "erlang"
+hrl = "erlang"
+escript = "erlang"
+ex = "elixir"
+exs = "elixir"
+hs = "haskell"
+lhs = "haskell"
+ml = "ocaml"
+mli = "ocaml"
+clj = "clojure"
+cljs = "clojure"
+cljc = "clojure"
+edn = "clojure"
+fs = "fsharp"
+fsi = "fsharp"
+fsx = "fsharp"
+fsscript = "fsharp"
+zig = "zig"
+rkt = "racket"
+scrbl = "racket"
+dhall = "dhall"
+nix = "nix"
+jsonnet = "jsonnet"
+libsonnet = "jsonnet"
+py = "python"
+pyi = "python"
+pyw = "python"
+js = "javascript"
+jsx = "javascript"
+mjs = "javascript"
+cjs = "javascript"
+ts = "typescript"
+tsx = "typescript"
+mts = "typescript"
+cts = "typescript"
+go = "go"
+rb = "ruby"
+rake = "ruby"
+gemspec = "ruby"
+ru = "ruby"
+php = "php"
+phtml = "php"
+php5 = "php"
+swift = "swift"
+scala = "scala"
+sc = "scala"
+sbt = "scala"
+cs = "csharp"
+vue = "vue"
+svelte = "svelte"
+astro = "astro"
+asm = "asm"
+s = "asm"
+elm = "elm"
+purs = "purescript"
+gleam = "gleam"
+r = "r"
+pl = "perl"
+pm = "perl"
+t = "perl"
+cue = "cue"
+bicep = "bicep"
+robot = "robotframework"
+resource = "robotframework"
+pp = "puppet"
+cairo = "cairo"
+
+[contributes.lsp.rst]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.asciidoc]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.haxe]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.nim]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.pascal]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.ada]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.d]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.odin]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.groovy]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.vim]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.solidity]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.fennel]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.powershell]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.latex]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.typst]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.prisma]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.fortran]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.vhdl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.verilog]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.erlang]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.elixir]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.haskell]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.ocaml]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.clojure]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.fsharp]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.zig]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.racket]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.dhall]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.nix]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.jsonnet]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.python]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.javascript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.typescript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.go]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.ruby]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.php]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.swift]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.scala]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.csharp]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.vue]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.svelte]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.astro]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.asm]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.elm]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.purescript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.gleam]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.r]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.perl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.cue]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.bicep]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.robotframework]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.puppet]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.cairo]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.rst]
+keywords = ["code-block", "note", "warning", "todo", "image", "figure", "table", "include", "toctree", "contents", "math", "raw"]
+comment = "slash"
+
+[contributes.grammars.rest]
+keywords = ["code-block", "note", "warning", "todo", "image", "figure", "table", "include", "toctree", "contents", "math", "raw"]
+comment = "slash"
+
+[contributes.grammars.adoc]
+keywords = ["include", "ifdef", "ifndef", "endif", "image", "table", "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+comment = "slash"
+
+[contributes.grammars.asciidoc]
+keywords = ["include", "ifdef", "ifndef", "endif", "image", "table", "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+comment = "slash"
+
+[contributes.grammars.asc]
+keywords = ["include", "ifdef", "ifndef", "endif", "image", "table", "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+comment = "slash"
+
+[contributes.grammars.hx]
+keywords = ["package", "import", "class", "interface", "enum", "typedef", "abstract", "extends", "implements", "function", "static", "inline", "public", "private", "var", "final", "override", "dynamic", "new", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "macro", "using"]
+comment = "slash"
+
+[contributes.grammars.nim]
+keywords = ["import", "from", "export", "include", "proc", "func", "method", "iterator", "converter", "template", "macro", "type", "object", "ref", "enum", "tuple", "const", "let", "var", "discard", "result", "return", "if", "elif", "else", "case", "of", "for", "while", "block", "try", "except", "finally", "raise", "when", "static", "echo"]
+comment = "hash"
+
+[contributes.grammars.nims]
+keywords = ["import", "from", "export", "include", "proc", "func", "method", "iterator", "converter", "template", "macro", "type", "object", "ref", "enum", "tuple", "const", "let", "var", "discard", "result", "return", "if", "elif", "else", "case", "of", "for", "while", "block", "try", "except", "finally", "raise", "when", "static", "echo"]
+comment = "hash"
+
+[contributes.grammars.nimble]
+keywords = ["import", "from", "export", "include", "proc", "func", "method", "iterator", "converter", "template", "macro", "type", "object", "ref", "enum", "tuple", "const", "let", "var", "discard", "result", "return", "if", "elif", "else", "case", "of", "for", "while", "block", "try", "except", "finally", "raise", "when", "static", "echo"]
+comment = "hash"
+
+[contributes.grammars.pas]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.dpr]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.dpk]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.lpr]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.adb]
+keywords = ["procedure", "function", "package", "body", "spec", "type", "subtype", "record", "begin", "end", "with", "use", "is", "task", "protected", "entry", "if", "then", "elsif", "else", "for", "in", "loop", "while", "return", "declare", "exception", "pragma", "private", "limited", "new"]
+comment = "dash"
+
+[contributes.grammars.ads]
+keywords = ["procedure", "function", "package", "body", "spec", "type", "subtype", "record", "begin", "end", "with", "use", "is", "task", "protected", "entry", "if", "then", "elsif", "else", "for", "in", "loop", "while", "return", "declare", "exception", "pragma", "private", "limited", "new"]
+comment = "dash"
+
+[contributes.grammars.d]
+keywords = ["module", "import", "class", "struct", "interface", "enum", "union", "template", "mixin", "function", "void", "auto", "immutable", "const", "alias", "public", "private", "protected", "static", "final", "override", "abstract", "return", "if", "else", "for", "foreach", "while", "switch", "case", "try", "catch", "throw", "new", "unittest"]
+comment = "slash"
+
+[contributes.grammars.di]
+keywords = ["module", "import", "class", "struct", "interface", "enum", "union", "template", "mixin", "function", "void", "auto", "immutable", "const", "alias", "public", "private", "protected", "static", "final", "override", "abstract", "return", "if", "else", "for", "foreach", "while", "switch", "case", "try", "catch", "throw", "new", "unittest"]
+comment = "slash"
+
+[contributes.grammars.odin]
+keywords = ["package", "import", "foreign", "proc", "struct", "enum", "union", "bit_set", "const", "var", "when", "if", "else", "for", "switch", "case", "return", "defer", "using", "distinct", "cast", "true", "false", "nil"]
+comment = "slash"
+
+[contributes.grammars.groovy]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gradle]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gvy]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gy]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gsh]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.vim]
+keywords = ["function", "endfunction", "fu", "command", "com", "let", "set", "if", "elseif", "else", "endif", "for", "endfor", "while", "endwhile", "return", "call", "map", "nnoremap", "vnoremap", "augroup", "autocmd", "silent", "execute"]
+comment = "slash"
+
+[contributes.grammars.sol]
+keywords = ["pragma", "solidity", "import", "contract", "interface", "library", "abstract", "function", "modifier", "event", "error", "struct", "enum", "constructor", "fallback", "receive", "returns", "mapping", "uint256", "address", "bool", "string", "bytes", "public", "private", "internal", "external", "pure", "view", "payable", "memory", "calldata", "storage", "emit", "require", "revert", "if", "else", "for", "while", "return", "new", "is", "using"]
+comment = "slash"
+
+[contributes.grammars.fnl]
+keywords = ["fn", "lambda", "local", "var", "let", "set", "do", "if", "when", "match", "each", "for", "while", "require", "include", "import", "macro", "macros", "comment", "values", "unpack", "icollect", "collect", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.ps1]
+keywords = ["function", "filter", "param", "begin", "process", "end", "if", "else", "elseif", "switch", "foreach", "for", "while", "do", "until", "try", "catch", "finally", "throw", "return", "class", "enum", "using", "namespace", "param", "true", "false", "null"]
+comment = "hash"
+
+[contributes.grammars.psm1]
+keywords = ["function", "filter", "param", "begin", "process", "end", "if", "else", "elseif", "switch", "foreach", "for", "while", "do", "until", "try", "catch", "finally", "throw", "return", "class", "enum", "using", "namespace", "param", "true", "false", "null"]
+comment = "hash"
+
+[contributes.grammars.psd1]
+keywords = ["function", "filter", "param", "begin", "process", "end", "if", "else", "elseif", "switch", "foreach", "for", "while", "do", "until", "try", "catch", "finally", "throw", "return", "class", "enum", "using", "namespace", "param", "true", "false", "null"]
+comment = "hash"
+
+[contributes.grammars.tex]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.bib]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.sty]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.cls]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.typ]
+keywords = ["let", "set", "show", "import", "include", "if", "else", "for", "while", "in", "return", "context", "calc", "sys", "none", "auto", "true", "false", "strong", "emph", "figure", "table"]
+comment = "slash"
+
+[contributes.grammars.prisma]
+keywords = ["model", "enum", "view", "type", "datasource", "generator", "provider", "url", "env", "relationMode", "previewFeatures"]
+comment = "slash"
+
+[contributes.grammars.f]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.for]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f77]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f90]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f95]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f03]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f08]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.vhd]
+keywords = ["library", "use", "entity", "architecture", "package", "body", "process", "function", "procedure", "type", "subtype", "signal", "variable", "constant", "begin", "end", "if", "then", "else", "elsif", "case", "when", "port", "generic", "map", "in", "out", "inout", "buffer", "downto", "to", "library", "all"]
+comment = "dash"
+
+[contributes.grammars.vhdl]
+keywords = ["library", "use", "entity", "architecture", "package", "body", "process", "function", "procedure", "type", "subtype", "signal", "variable", "constant", "begin", "end", "if", "then", "else", "elsif", "case", "when", "port", "generic", "map", "in", "out", "inout", "buffer", "downto", "to", "library", "all"]
+comment = "dash"
+
+[contributes.grammars.v]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.sv]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.vh]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.svh]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.erl]
+keywords = ["module", "export", "import", "record", "behaviour", "behavior", "define", "undef", "ifdef", "ifndef", "endif", "spec", "type", "opaque", "callback", "case", "of", "end", "fun", "when", "receive", "after", "try", "catch", "begin", "if", "else"]
+comment = "dash"
+
+[contributes.grammars.hrl]
+keywords = ["module", "export", "import", "record", "behaviour", "behavior", "define", "undef", "ifdef", "ifndef", "endif", "spec", "type", "opaque", "callback", "case", "of", "end", "fun", "when", "receive", "after", "try", "catch", "begin", "if", "else"]
+comment = "dash"
+
+[contributes.grammars.escript]
+keywords = ["module", "export", "import", "record", "behaviour", "behavior", "define", "undef", "ifdef", "ifndef", "endif", "spec", "type", "opaque", "callback", "case", "of", "end", "fun", "when", "receive", "after", "try", "catch", "begin", "if", "else"]
+comment = "dash"
+
+[contributes.grammars.ex]
+keywords = ["defmodule", "def", "defp", "defmacro", "defmacrop", "defstruct", "defprotocol", "defimpl", "defdelegate", "defguard", "defexception", "alias", "import", "use", "require", "do", "end", "if", "else", "case", "cond", "with", "fn", "for", "try", "rescue", "after", "catch", "when", "receive", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.exs]
+keywords = ["defmodule", "def", "defp", "defmacro", "defmacrop", "defstruct", "defprotocol", "defimpl", "defdelegate", "defguard", "defexception", "alias", "import", "use", "require", "do", "end", "if", "else", "case", "cond", "with", "fn", "for", "try", "rescue", "after", "catch", "when", "receive", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.hs]
+keywords = ["module", "where", "import", "qualified", "as", "hiding", "data", "newtype", "type", "class", "instance", "deriving", "do", "let", "in", "case", "of", "if", "then", "else", "foreign", "infixl", "infixr", "infix", "default"]
+comment = "dash"
+
+[contributes.grammars.lhs]
+keywords = ["module", "where", "import", "qualified", "as", "hiding", "data", "newtype", "type", "class", "instance", "deriving", "do", "let", "in", "case", "of", "if", "then", "else", "foreign", "infixl", "infixr", "infix", "default"]
+comment = "dash"
+
+[contributes.grammars.ml]
+keywords = ["let", "rec", "in", "type", "module", "functor", "sig", "struct", "end", "val", "external", "exception", "open", "include", "match", "with", "and", "class", "object", "method", "if", "then", "else", "for", "to", "downto", "while", "do", "done", "begin", "try", "function", "fun", "mutable", "when", "as"]
+comment = "slash"
+
+[contributes.grammars.mli]
+keywords = ["let", "rec", "in", "type", "module", "functor", "sig", "struct", "end", "val", "external", "exception", "open", "include", "match", "with", "and", "class", "object", "method", "if", "then", "else", "for", "to", "downto", "while", "do", "done", "begin", "try", "function", "fun", "mutable", "when", "as"]
+comment = "slash"
+
+[contributes.grammars.clj]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.cljs]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.cljc]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.edn]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.fs]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.fsi]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.fsx]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.fsscript]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.zig]
+keywords = ["fn", "pub", "const", "var", "struct", "enum", "union", "opaque", "export", "extern", "comptime", "test", "usingnamespace", "error", "orelse", "catch", "if", "else", "while", "for", "switch", "break", "continue", "defer", "errdefer", "return", "try", "unreachable", "async", "await", "suspend", "resume"]
+comment = "slash"
+
+[contributes.grammars.rkt]
+keywords = ["define", "define-syntax", "struct", "lambda", "λ", "module", "require", "provide", "let", "let*", "if", "cond", "case", "when", "unless", "for", "for/list", "match", "begin", "set!", "true", "false"]
+comment = "hash"
+
+[contributes.grammars.scrbl]
+keywords = ["define", "define-syntax", "struct", "lambda", "λ", "module", "require", "provide", "let", "let*", "if", "cond", "case", "when", "unless", "for", "for/list", "match", "begin", "set!", "true", "false"]
+comment = "hash"
+
+[contributes.grammars.dhall]
+keywords = ["let", "in", "lambda", "forall", "if", "then", "else", "merge", "toMap", "assert", "with", "using", "missing", "import", "as", "Text", "List", "Optional", "Natural", "Integer", "Bool", "Type", "Kind", "Sort", "True", "False", "None", "Some"]
+comment = "dash"
+
+[contributes.grammars.nix]
+keywords = ["let", "in", "with", "rec", "inherit", "if", "then", "else", "assert", "or", "import", "builtins", "true", "false", "null", "throw", "abort"]
+comment = "hash"
+
+[contributes.grammars.jsonnet]
+keywords = ["local", "function", "if", "then", "else", "import", "importstr", "importbin", "error", "assert", "tailstrict", "self", "super", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.libsonnet]
+keywords = ["local", "function", "if", "then", "else", "import", "importstr", "importbin", "error", "assert", "tailstrict", "self", "super", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.py]
+keywords = ["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "lambda", "yield", "async", "await", "match", "case", "pass", "break", "continue", "raise", "assert", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False"]
+comment = "hash"
+
+[contributes.grammars.pyi]
+keywords = ["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "lambda", "yield", "async", "await", "match", "case", "pass", "break", "continue", "raise", "assert", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False"]
+comment = "hash"
+
+[contributes.grammars.pyw]
+keywords = ["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "lambda", "yield", "async", "await", "match", "case", "pass", "break", "continue", "raise", "assert", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False"]
+comment = "hash"
+
+[contributes.grammars.js]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.jsx]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.mjs]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.cjs]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.ts]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.tsx]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.mts]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.cts]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.go]
+keywords = ["package", "import", "func", "type", "struct", "interface", "const", "var", "map", "chan", "defer", "go", "return", "if", "else", "for", "range", "switch", "select", "case", "default", "break", "continue", "fallthrough", "goto", "true", "false", "nil"]
+comment = "slash"
+
+[contributes.grammars.rb]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.rake]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.gemspec]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.ru]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.php]
+keywords = ["function", "class", "interface", "trait", "enum", "namespace", "use", "const", "public", "private", "protected", "static", "abstract", "final", "readonly", "extends", "implements", "return", "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "new", "echo", "require", "include", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.phtml]
+keywords = ["function", "class", "interface", "trait", "enum", "namespace", "use", "const", "public", "private", "protected", "static", "abstract", "final", "readonly", "extends", "implements", "return", "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "new", "echo", "require", "include", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.php5]
+keywords = ["function", "class", "interface", "trait", "enum", "namespace", "use", "const", "public", "private", "protected", "static", "abstract", "final", "readonly", "extends", "implements", "return", "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "new", "echo", "require", "include", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.swift]
+keywords = ["import", "struct", "class", "enum", "protocol", "extension", "func", "init", "deinit", "var", "let", "typealias", "actor", "guard", "if", "else", "switch", "case", "for", "in", "while", "repeat", "return", "throws", "async", "await", "public", "private", "internal", "fileprivate", "static", "final", "override", "mutating", "true", "false", "nil"]
+comment = "slash"
+
+[contributes.grammars.scala]
+keywords = ["package", "import", "class", "object", "trait", "enum", "def", "val", "var", "type", "given", "extension", "using", "if", "then", "else", "match", "case", "for", "yield", "while", "do", "try", "catch", "finally", "new", "with", "extends", "override", "final", "private", "protected", "sealed", "abstract", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.sc]
+keywords = ["package", "import", "class", "object", "trait", "enum", "def", "val", "var", "type", "given", "extension", "using", "if", "then", "else", "match", "case", "for", "yield", "while", "do", "try", "catch", "finally", "new", "with", "extends", "override", "final", "private", "protected", "sealed", "abstract", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.sbt]
+keywords = ["package", "import", "class", "object", "trait", "enum", "def", "val", "var", "type", "given", "extension", "using", "if", "then", "else", "match", "case", "for", "yield", "while", "do", "try", "catch", "finally", "new", "with", "extends", "override", "final", "private", "protected", "sealed", "abstract", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.cs]
+keywords = ["using", "namespace", "class", "struct", "interface", "enum", "record", "delegate", "event", "public", "private", "protected", "internal", "static", "virtual", "override", "abstract", "sealed", "partial", "async", "await", "return", "if", "else", "for", "foreach", "while", "switch", "case", "try", "catch", "finally", "throw", "new", "var", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.vue]
+keywords = ["script", "template", "style", "export", "default", "defineComponent", "defineProps", "defineEmits", "ref", "reactive", "computed", "function", "const", "let", "return", "import", "from", "if", "else", "for", "while"]
+comment = "slash"
+
+[contributes.grammars.svelte]
+keywords = ["script", "style", "export", "let", "const", "var", "function", "import", "from", "if", "else", "each", "await", "then", "catch", "return", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.astro]
+keywords = ["---", "import", "export", "const", "let", "function", "interface", "type", "return", "if", "else", "for", "while", "component"]
+comment = "slash"
+
+[contributes.grammars.asm]
+keywords = ["section", "global", "extern", "public", "proc", "endp", "db", "dw", "dd", "dq", "equ", "macro", "endm", "if", "else", "endif", "mov", "add", "sub", "call", "ret", "jmp", "cmp", "push", "pop", "lea", "xor", "and", "or", "test", "nop", "int"]
+comment = "hash"
+
+[contributes.grammars.s]
+keywords = ["section", "global", "extern", "public", "proc", "endp", "db", "dw", "dd", "dq", "equ", "macro", "endm", "if", "else", "endif", "mov", "add", "sub", "call", "ret", "jmp", "cmp", "push", "pop", "lea", "xor", "and", "or", "test", "nop", "int"]
+comment = "hash"
+
+[contributes.grammars.elm]
+keywords = ["module", "port", "exposing", "import", "as", "type", "alias", "if", "then", "else", "case", "of", "let", "in", "where"]
+comment = "dash"
+
+[contributes.grammars.purs]
+keywords = ["module", "where", "import", "data", "newtype", "type", "class", "instance", "derive", "do", "let", "in", "case", "of", "if", "then", "else", "forall"]
+comment = "dash"
+
+[contributes.grammars.gleam]
+keywords = ["import", "pub", "fn", "type", "opaque", "const", "let", "case", "if", "todo", "panic", "as", "use", "assert", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.r]
+keywords = ["function", "if", "else", "for", "while", "repeat", "in", "next", "break", "return", "library", "require", "true", "false", "null", "na", "inf"]
+comment = "hash"
+
+[contributes.grammars.pl]
+keywords = ["sub", "my", "our", "use", "require", "package", "if", "elsif", "else", "unless", "for", "foreach", "while", "until", "return", "print", "say", "die", "warn", "last", "next", "redo"]
+comment = "hash"
+
+[contributes.grammars.pm]
+keywords = ["sub", "my", "our", "use", "require", "package", "if", "elsif", "else", "unless", "for", "foreach", "while", "until", "return", "print", "say", "die", "warn", "last", "next", "redo"]
+comment = "hash"
+
+[contributes.grammars.t]
+keywords = ["sub", "my", "our", "use", "require", "package", "if", "elsif", "else", "unless", "for", "foreach", "while", "until", "return", "print", "say", "die", "warn", "last", "next", "redo"]
+comment = "hash"
+
+[contributes.grammars.cue]
+keywords = ["package", "import", "let", "if", "for", "in", "true", "false", "null", "string", "int", "bool", "bytes", "number"]
+comment = "slash"
+
+[contributes.grammars.bicep]
+keywords = ["targetScope", "param", "var", "resource", "module", "output", "existing", "if", "for", "in", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.robot]
+keywords = ["Library", "Resource", "Variables", "Suite Setup", "Suite Teardown", "Test Setup", "Test Teardown", "Test Cases", "Keywords", "Settings", "Test", "Documentation", "Tags", "Given", "When", "Then", "And", "But"]
+comment = "hash"
+
+[contributes.grammars.resource]
+keywords = ["Library", "Resource", "Variables", "Suite Setup", "Suite Teardown", "Test Setup", "Test Teardown", "Test Cases", "Keywords", "Settings", "Test", "Documentation", "Tags", "Given", "When", "Then", "And", "But"]
+comment = "hash"
+
+[contributes.grammars.pp]
+keywords = ["class", "define", "node", "include", "require", "contain", "import", "if", "elsif", "else", "unless", "case", "default", "and", "or", "in", "true", "false", "undef", "function", "plan", "site"]
+comment = "hash"
+
+[contributes.grammars.cairo]
+keywords = ["mod", "use", "fn", "struct", "enum", "trait", "impl", "const", "let", "mut", "pub", "return", "if", "else", "match", "for", "while", "loop", "in", "as", "ref", "felt252", "u32", "u64", "u128", "bool"]
+comment = "slash"

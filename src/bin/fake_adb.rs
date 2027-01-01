@@ -93,6 +93,28 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|arg| arg == "getprop") {
+        let serial = args
+            .windows(2)
+            .find(|pair| pair[0] == "-s")
+            .map(|pair| pair[1].clone())
+            .unwrap_or_default();
+        let suffix: String = serial
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect();
+        let props = env::var(format!("FAKE_ADB_PROPS_{suffix}"))
+            .or_else(|_| env::var("FAKE_ADB_PROPS"))
+            .unwrap_or_default();
+        for entry in props.split(|ch| ch == ';' || ch == '\n') {
+            let entry = entry.trim();
+            if let Some((key, value)) = entry.split_once('=') {
+                println!("[{}]: [{}]", key.trim(), value.trim());
+            }
+        }
+        return;
+    }
+
     if joined.contains("install") {
         println!("Performing Streamed Install");
         println!("Success");

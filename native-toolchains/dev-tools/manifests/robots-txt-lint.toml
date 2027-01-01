@@ -1,0 +1,15 @@
+id = "robots-txt-lint"
+name = "robots.txt Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.robots-txt-lint]
+label = "robots.txt"
+command = "rstudio-devtools robots-txt-lint {project}"
+requires = ["project"]
+
+[contributes.run.robots-txt-lint]
+label = "robots.txt"
+command = "rstudio-devtools robots-txt-lint {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "baseline-profile-lint"
+name = "Baseline Profile Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.baseline-profile-lint]
+label = "Baseline Profile"
+command = "rstudio-devtools baseline-profile-lint {project}"
+requires = ["project"]
+
+[contributes.run.baseline-profile-lint]
+label = "Baseline Profile"
+command = "rstudio-devtools baseline-profile-lint {project}"
+requires = ["project"]

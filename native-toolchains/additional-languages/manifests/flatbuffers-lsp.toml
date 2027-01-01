@@ -1,0 +1,16 @@
+id = "flatbuffers-lsp"
+name = "FlatBuffers"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+fbs = "flatbuffers"
+
+[contributes.lsp.flatbuffers]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.fbs]
+keywords = ["namespace", "table", "struct", "enum", "union", "root_type", "include", "attribute", "bool", "byte", "short", "int", "long", "float", "double", "string"]
+comment = "slash"

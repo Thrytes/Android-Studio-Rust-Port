@@ -1,0 +1,16 @@
+id = "properties-lsp"
+name = "Properties"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+properties = "properties"
+
+[contributes.lsp.properties]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.properties]
+keywords = ["true", "false"]
+comment = "hash"

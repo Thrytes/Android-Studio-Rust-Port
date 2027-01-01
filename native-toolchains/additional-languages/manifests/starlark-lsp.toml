@@ -1,0 +1,21 @@
+id = "starlark-lsp"
+name = "Starlark / Bazel"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+bzl = "starlark"
+star = "starlark"
+
+[contributes.lsp.starlark]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.bzl]
+keywords = ["def", "return", "if", "elif", "else", "for", "in", "load", "package", "deps", "srcs", "name", "rule", "macro", "select", "glob", "visibility", "True", "False", "None", "pass", "break", "continue", "and", "or", "not"]
+comment = "hash"
+
+[contributes.grammars.star]
+keywords = ["def", "return", "if", "elif", "else", "for", "in", "load", "package", "deps", "srcs", "name", "rule", "macro", "select", "glob", "visibility", "True", "False", "None", "pass", "break", "continue", "and", "or", "not"]
+comment = "hash"

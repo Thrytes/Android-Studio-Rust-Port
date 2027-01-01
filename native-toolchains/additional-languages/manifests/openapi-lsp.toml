@@ -1,0 +1,16 @@
+id = "openapi-lsp"
+name = "OpenAPI"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+openapi = "openapi"
+
+[contributes.lsp.openapi]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.openapi]
+keywords = ["openapi", "info", "paths", "components", "schemas", "responses", "parameters", "security", "servers", "get", "post", "put", "patch", "delete"]
+comment = "hash"

@@ -84,6 +84,7 @@ pub struct VirtioNet {
     negotiated: u64,
     device_status: u8,
     pending_chain: Option<DescriptorChain>,
+    pending_chain_pin: Option<remu_core::DmaPin>,
     pending_frame: Option<Vec<u8>>,
     rx_packets: u64,
     tx_packets: u64,
@@ -102,6 +103,7 @@ impl VirtioNet {
             negotiated: 0,
             device_status: 0,
             pending_chain: None,
+            pending_chain_pin: None,
             pending_frame: None,
             rx_packets: 0,
             tx_packets: 0,
@@ -120,6 +122,7 @@ impl VirtioNet {
             device_status: 0,
             pending_frame: None,
             pending_chain: None,
+            pending_chain_pin: None,
             rx_packets: 0,
             tx_packets: 0,
             rx_dropped: 0,
@@ -158,7 +161,16 @@ impl VirtioNet {
         for _ in 0..iterations {
             if self.pending_chain.is_none() {
                 match self.queues[0].pop(memory)? {
-                    Some(chain) => self.pending_chain = Some(chain),
+                    Some(chain) => {
+                        let pin = if let Some(table) = self.queues[0].descriptor_table() {
+                            let bytes = usize::from(self.queues[0].size()).saturating_mul(16);
+                            memory.pin_guest(table, bytes)?
+                        } else {
+                            None
+                        };
+                        self.pending_chain_pin = pin;
+                        self.pending_chain = Some(chain);
+                    }
                     None => break,
                 }
             }
@@ -181,6 +193,7 @@ impl VirtioNet {
                 self.pending_chain = Some(chain);
                 break;
             };
+            self.pending_chain_pin = None;
             let head = chain.head();
             let mut spans: Vec<(GuestAddress, u32)> = Vec::with_capacity(4);
             let mut total = 0usize;
@@ -434,6 +447,7 @@ impl VirtioDevice for VirtioNet {
         self.negotiated = 0;
         self.device_status = 0;
         self.pending_chain = None;
+        self.pending_chain_pin = None;
         self.pending_frame = None;
         self.broken = false;
         for queue in &mut self.queues {

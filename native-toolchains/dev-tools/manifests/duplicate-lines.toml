@@ -1,0 +1,15 @@
+id = "duplicate-lines"
+name = "Duplicate Line Detector"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.duplicate-lines]
+label = "Duplicate Lines"
+command = "rstudio-devtools duplicate-lines {project}"
+requires = ["project"]
+
+[contributes.run.duplicate-lines]
+label = "Duplicate Lines"
+command = "rstudio-devtools duplicate-lines {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "trailing-ws-lint"
+name = "Trailing Whitespace Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.trailing-ws-lint]
+label = "Trailing WS"
+command = "rstudio-devtools trailing-ws-lint {project}"
+requires = ["project"]
+
+[contributes.run.trailing-ws-lint]
+label = "Trailing WS"
+command = "rstudio-devtools trailing-ws-lint {project}"
+requires = ["project"]

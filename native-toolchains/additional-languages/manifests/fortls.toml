@@ -1,0 +1,46 @@
+id = "fortls"
+name = "Fortran"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+f = "fortran"
+for = "fortran"
+f77 = "fortran"
+f90 = "fortran"
+f95 = "fortran"
+f03 = "fortran"
+f08 = "fortran"
+
+[contributes.lsp.fortran]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.f]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.for]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f77]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f90]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f95]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f03]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"
+
+[contributes.grammars.f08]
+keywords = ["program", "module", "submodule", "subroutine", "function", "end", "contains", "use", "implicit", "none", "type", "interface", "procedure", "result", "integer", "real", "character", "logical", "if", "then", "else", "do", "select", "case", "call", "return", "intent", "allocatable", "dimension", "parameter"]
+comment = "hash"

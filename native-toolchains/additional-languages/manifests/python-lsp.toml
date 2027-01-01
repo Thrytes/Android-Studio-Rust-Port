@@ -1,0 +1,26 @@
+id = "python-lsp"
+name = "Python"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+py = "python"
+pyi = "python"
+pyw = "python"
+
+[contributes.lsp.python]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.py]
+keywords = ["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "lambda", "yield", "async", "await", "match", "case", "pass", "break", "continue", "raise", "assert", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False"]
+comment = "hash"
+
+[contributes.grammars.pyi]
+keywords = ["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "lambda", "yield", "async", "await", "match", "case", "pass", "break", "continue", "raise", "assert", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False"]
+comment = "hash"
+
+[contributes.grammars.pyw]
+keywords = ["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "lambda", "yield", "async", "await", "match", "case", "pass", "break", "continue", "raise", "assert", "global", "nonlocal", "and", "or", "not", "in", "is", "None", "True", "False"]
+comment = "hash"

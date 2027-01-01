@@ -1,0 +1,31 @@
+id = "fsharp-lsp"
+name = "F#"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+fs = "fsharp"
+fsi = "fsharp"
+fsx = "fsharp"
+fsscript = "fsharp"
+
+[contributes.lsp.fsharp]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.fs]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.fsi]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.fsx]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"
+
+[contributes.grammars.fsscript]
+keywords = ["module", "namespace", "open", "type", "let", "and", "rec", "member", "interface", "class", "struct", "record", "union", "val", "mutable", "do", "begin", "end", "function", "if", "then", "else", "match", "with", "for", "in", "while", "yield", "return", "async", "task", "new", "inherit", "override", "abstract", "default"]
+comment = "slash"

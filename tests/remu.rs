@@ -430,6 +430,25 @@ fn refresh_devices_prefers_remu_and_keeps_an_explicit_selection() {
         "device_error: {:?}",
         studio.device_error
     );
+    let remu_row = studio
+        .device_infos
+        .iter()
+        .find(|info| info.serial == "127.0.0.1:15555")
+        .expect("managed REMU row");
+    assert_eq!(remu_row.kind, rstudio::devices::DeviceKind::Emulator);
+    assert_eq!(remu_row.provider, rstudio::devices::DeviceProvider::Remu);
+    assert_eq!(remu_row.engine, Some(rstudio::devices::DeviceEngine::Standard));
+    assert_eq!(remu_row.connection, rstudio::devices::DeviceConnection::Tcp);
+    let emulator_row = studio
+        .device_infos
+        .iter()
+        .find(|info| info.serial == "emulator-5554")
+        .expect("official emulator row");
+    assert_eq!(emulator_row.kind, rstudio::devices::DeviceKind::Emulator);
+    assert_eq!(
+        emulator_row.provider,
+        rstudio::devices::DeviceProvider::AndroidEmulator
+    );
 
     // An explicit selection is never retargeted by a refresh.
     studio.selected_device = Some("emulator-5554".to_string());

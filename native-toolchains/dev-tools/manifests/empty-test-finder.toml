@@ -1,0 +1,15 @@
+id = "empty-test-finder"
+name = "Empty Test Finder"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.empty-test-finder]
+label = "Empty Tests"
+command = "rstudio-devtools empty-test-finder {project}"
+requires = ["project"]
+
+[contributes.run.empty-test-finder]
+label = "Empty Tests"
+command = "rstudio-devtools empty-test-finder {project}"
+requires = ["project"]

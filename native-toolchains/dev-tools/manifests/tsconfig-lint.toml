@@ -1,0 +1,15 @@
+id = "tsconfig-lint"
+name = "TSConfig Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.tsconfig-lint]
+label = "TSConfig Lint"
+command = "rstudio-devtools tsconfig-lint {project}"
+requires = ["project"]
+
+[contributes.run.tsconfig-lint]
+label = "TSConfig Lint"
+command = "rstudio-devtools tsconfig-lint {project}"
+requires = ["project"]

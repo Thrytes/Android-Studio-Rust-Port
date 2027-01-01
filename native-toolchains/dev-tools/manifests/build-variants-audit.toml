@@ -1,0 +1,15 @@
+id = "build-variants-audit"
+name = "Build Variants Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.build-variants-audit]
+label = "Build Variants"
+command = "rstudio-devtools build-variants-audit {project}"
+requires = ["project"]
+
+[contributes.run.build-variants-audit]
+label = "Build Variants"
+command = "rstudio-devtools build-variants-audit {project}"
+requires = ["project"]

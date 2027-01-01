@@ -63,7 +63,7 @@ impl Profile {
 /// 1. `REMU_HOME` (and optional `REMU_DATA_DIR` for writable userdata).
 /// 2. Portable bundle layout alongside `remu.exe` (`images/`, `kernel/`).
 /// 3. Development workspace layout under the current working directory.
-struct ImageLayout {
+pub(crate) struct ImageLayout {
     kernel: std::path::PathBuf,
     initrd: std::path::PathBuf,
     super_img: std::path::PathBuf,
@@ -73,7 +73,7 @@ struct ImageLayout {
 }
 
 impl ImageLayout {
-    fn resolve() -> Self {
+    pub(crate) fn resolve() -> Self {
         use std::path::PathBuf;
         let base_from_env = std::env::var_os("REMU_HOME").map(PathBuf::from);
         let data_override = std::env::var_os("REMU_DATA_DIR").map(PathBuf::from);
@@ -81,7 +81,7 @@ impl ImageLayout {
         if let Some(home) = base_from_env {
             let sys = home.join("images");
             let data = data_override.clone().unwrap_or_else(|| home.join("data"));
-            if sys.join("super_gpt.img").is_file() {
+            {
                 return Self {
                     kernel: home.join("kernel").join("bzImage"),
                     initrd: sys.join("ramdisk-adb.cpio"),
@@ -124,7 +124,7 @@ impl ImageLayout {
         }
     }
 
-    fn missing(&self) -> Vec<String> {
+    pub(crate) fn missing(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (label, path) in [
             ("kernel (bzImage)", &self.kernel),
@@ -161,7 +161,7 @@ fn profile(args: &[String]) -> Result<BootArgs, String> {
         "--adb-port".into(),
         DEFAULT_PORT.to_string(),
         "--cmdline".into(),
-        format!("console=ttyS0 earlyprintk=serial,ttyS0,115200 8250.nr_uarts=1 printk.devkmsg=on loop.max_part=7 rdinit=/init no_timer_check androidboot.boot_devices={devices}"),
+        format!("console=ttyS0 earlyprintk=serial,ttyS0,115200 8250.nr_uarts=1 printk.devkmsg=on loop.max_part=7 rdinit=/init androidboot.boot_devices={devices}"),
     ];
     for (path, read_only) in [
         (&layout.super_img, true),
@@ -217,6 +217,10 @@ fn profile(args: &[String]) -> Result<BootArgs, String> {
                     return Err("--display-dpi must be between 80 and 960".into());
                 }
                 display_dpi_override = Some(dpi);
+            }
+            "--vcpus" => {
+                values.push(flag.clone());
+                values.push(it.next().ok_or("missing vCPU count")?.clone());
             }
             "--ram-mib" => {
                 let value = it.next().ok_or("missing RAM size")?;
@@ -325,7 +329,84 @@ fn profile(args: &[String]) -> Result<BootArgs, String> {
 }
 
 pub fn start(args: &[String]) -> Result<ExitCode, String> {
-    let config = profile(args)?;
+    let mut instance_id: Option<String> = None;
+    let mut forwarded: Vec<String> = Vec::with_capacity(args.len());
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--instance" {
+            let id = it
+                .next()
+                .ok_or("--instance requires an instance identifier")?;
+            crate::instances::validate_instance_id(id)?;
+            instance_id = Some(id.clone());
+        } else if let Some(id) = arg.strip_prefix("--instance=") {
+            crate::instances::validate_instance_id(id)?;
+            instance_id = Some(id.to_owned());
+        } else {
+            forwarded.push(arg.clone());
+        }
+    }
+
+    let mut running = None;
+    if let Some(id) = instance_id {
+        let dir = crate::instances::instance_dir(&id)?;
+        let mut lock = crate::instances::InstanceLock::acquire(&dir, 0)?;
+        let cfg = crate::instances::InstanceConfig::load(&dir)?;
+        if cfg.balloon_auto {
+            return Err(
+                "automatic ballooning requires the isolated candidate kernel workflow".into(),
+            );
+        }
+        let cfg_snapshot = cfg.clone();
+        if !forwarded.iter().any(|a| a == "--vcpus") {
+            forwarded.extend(["--vcpus".into(), cfg.vcpus.to_string()]);
+        }
+        if !forwarded
+            .iter()
+            .any(|a| a == "--ram-mib" || a == "--profile")
+        {
+            forwarded.extend(["--ram-mib".into(), cfg.ram_mib.to_string()]);
+        }
+        if !forwarded
+            .iter()
+            .any(|a| a == "--display" || a == "--display-size")
+        {
+            forwarded.extend(["--display-size".into(), cfg.display]);
+        }
+        if !forwarded.iter().any(|a| a == "--gpu-backend") {
+            forwarded.extend(["--gpu-backend".into(), cfg.gpu_backend]);
+        }
+        if !cfg.audio {
+            forwarded.push("--no-audio".into());
+        }
+        let template = ImageLayout::resolve();
+        let mut config = profile(&forwarded)?;
+        let port = if forwarded.iter().any(|a| a == "--adb-port") {
+            config.adb_port.ok_or("missing port")?
+        } else {
+            cfg.adb_port
+        };
+        let socket = std::net::TcpListener::bind(("127.0.0.1", port))
+            .map_err(|e| format!("ADB listener {port}: {e}"))?;
+        let port = socket.local_addr().map_err(|e| e.to_string())?.port();
+        lock.info.adb_port = port;
+        lock.info.effective = Some(crate::instances::EffectiveRuntime::from_flags(
+            &forwarded,
+            &cfg_snapshot,
+        ));
+        crate::instances::ensure_writable_disks(
+            &dir,
+            template.userdata.parent().ok_or("no template")?,
+        )?;
+        std::env::set_var("REMU_DATA_DIR", &dir);
+        config = profile(&forwarded)?;
+        config.adb_port = Some(port);
+        lock.announce()?;
+        eprintln!("instance {id} pid={} adb_port={port}", lock.info.pid);
+        running = Some((lock, socket, config));
+    }
+
+    let config = profile(&forwarded)?;
     let layout = ImageLayout::resolve();
     let missing = layout.missing();
     if !missing.is_empty() {
@@ -334,6 +415,25 @@ pub fn start(args: &[String]) -> Result<ExitCode, String> {
             missing.join("\n  ")
         ));
     }
+    #[cfg(windows)]
+    if let Some((lock, listener, instance)) = running {
+        return Ok(boot::windows_boot(
+            &instance,
+            Some(listener),
+            Some(lock.stop_path()),
+        ));
+    }
+    // Plain `start` sessions have no instance directory; publish the bound ADB
+    // port so `remu devices list --json` and MCP can identify this live endpoint.
+    let _session = config.adb_port.and_then(|port| {
+        match crate::instances::SessionLock::acquire(port) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                eprintln!("warning: could not publish REMU endpoint metadata: {error}");
+                None
+            }
+        }
+    });
     Ok(boot::run(&config))
 }
 
@@ -353,16 +453,18 @@ pub fn reset_userdata(args: &[String]) -> Result<ExitCode, String> {
     let size = std::fs::metadata(path)
         .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?
         .len();
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|e| {
-            format!(
-                "cannot open {} for reset (is REMU running?): {e}",
-                path.display()
-            )
-        })?;
+    let mut opts = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(0);
+    }
+    let file = opts.write(true).truncate(true).open(path).map_err(|e| {
+        format!(
+            "cannot open {} for reset (is REMU running?): {e}",
+            path.display()
+        )
+    })?;
     file.set_len(size)
         .map_err(|e| format!("failed to resize {}: {e}", path.display()))?;
     println!("reset userdata image: {} ({size} bytes)", path.display());
@@ -406,6 +508,33 @@ pub fn app(args: &[String]) -> io::Result<ExitCode> {
             println!("ready");
         }
         ["list"] => adb.list()?,
+        ["preflight", paths @ ..] => println!(
+            "{}",
+            remu_adb::inspect_apks(
+                &paths
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>()
+            )?
+        ),
+        ["resolve" | "inspect" | "pid" | "instrument" | "jdwp" | "profile-tools" | "forward"
+        | "reverse" | "debug-forward" | "unforward" | "unreverse", ..] => {
+            println!("{}", adb.developer(cmd)?)
+        }
+        ["restart", component] => {
+            let (pkg, activity) = component.split_once('/').ok_or_else(usage)?;
+            if activity.is_empty()
+                || activity.len() > 255
+                || activity.starts_with("..")
+                || !activity
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.".contains(&c))
+            {
+                return Err(usage());
+            }
+            adb.stop(pkg)?;
+            println!("{}", adb.launch(component)?);
+        }
         ["install", apk] => adb.install(Path::new(apk))?,
         ["install-split", apks @ ..] => {
             let paths: Vec<std::path::PathBuf> =
@@ -523,6 +652,18 @@ pub fn app(args: &[String]) -> io::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn experimental_vcpu_count() {
+        assert_eq!(profile(&[]).unwrap().vcpus, 1);
+        for n in [1, 2, 4] {
+            assert_eq!(
+                profile(&["--vcpus".into(), n.to_string()]).unwrap().vcpus,
+                n
+            );
+        }
+        assert!(profile(&["--vcpus".into(), "3".into()]).is_err());
+    }
+
     #[test]
     fn profile_keeps_disks_and_window() {
         let p = profile(&[]).unwrap();

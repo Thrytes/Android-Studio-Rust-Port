@@ -1,0 +1,36 @@
+id = "groovy-lsp"
+name = "Groovy"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+groovy = "groovy"
+gradle = "groovy"
+gvy = "groovy"
+gy = "groovy"
+gsh = "groovy"
+
+[contributes.lsp.groovy]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.groovy]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gradle]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gvy]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gy]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"
+
+[contributes.grammars.gsh]
+keywords = ["package", "import", "class", "interface", "trait", "enum", "def", "extends", "implements", "static", "final", "abstract", "public", "private", "protected", "void", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "finally", "new", "plugins", "dependencies", "android", "repositories"]
+comment = "slash"

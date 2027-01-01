@@ -1,0 +1,15 @@
+id = "jest-summary"
+name = "Jest Coverage Summary"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.jest-summary]
+label = "Jest Summary"
+command = "rstudio-devtools jest-summary {project}"
+requires = ["project"]
+
+[contributes.run.jest-summary]
+label = "Jest Summary"
+command = "rstudio-devtools jest-summary {project}"
+requires = ["project"]

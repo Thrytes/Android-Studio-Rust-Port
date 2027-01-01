@@ -1,0 +1,21 @@
+id = "plantuml-lsp"
+name = "PlantUML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+puml = "plantuml"
+plantuml = "plantuml"
+
+[contributes.lsp.plantuml]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.puml]
+keywords = ["@startuml", "@enduml", "participant", "actor", "class", "interface", "enum", "package", "note", "left", "right", "end"]
+comment = "slash"
+
+[contributes.grammars.plantuml]
+keywords = ["@startuml", "@enduml", "participant", "actor", "class", "interface", "enum", "package", "note", "left", "right", "end"]
+comment = "slash"

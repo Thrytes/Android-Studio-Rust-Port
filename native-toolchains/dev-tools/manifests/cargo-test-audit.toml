@@ -1,0 +1,15 @@
+id = "cargo-test-audit"
+name = "Cargo Test Ignored Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.cargo-test-audit]
+label = "Cargo Test Audit"
+command = "rstudio-devtools cargo-test-audit {project}"
+requires = ["project"]
+
+[contributes.run.cargo-test-audit]
+label = "Cargo Test Audit"
+command = "rstudio-devtools cargo-test-audit {project}"
+requires = ["project"]

@@ -1,0 +1,227 @@
+[
+ {
+  "name": "template.basic-tool.new",
+  "ok": true,
+  "detail": "created plugin `tpl-basic` (basic-tool) with 2 file(s):\n  C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-basic\\plugin.toml\n  C:\\Users\\ADMIN\\A"
+ },
+ {
+  "name": "template.basic-tool.validate",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-basic v0.1.0 (api 305, compatible=true)\n  summary: tpl-basic 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype "
+ },
+ {
+  "name": "template.basic-tool.check",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-basic v0.1.0 (api 305, compatible=true)\n  summary: tpl-basic 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype "
+ },
+ {
+  "name": "template.basic-tool.test",
+  "ok": true,
+  "detail": "rc=0 PASS tpl-basic v0.1.0 (api 305): tpl-basic 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype "
+ },
+ {
+  "name": "template.basic-tool.pack",
+  "ok": true,
+  "detail": "rc=0 packed tpl-basic v0.1.0 (2 file(s), sha256=63dfb7966eb12878609ec6c81b64a9f084066766b47da72c62d5c1f22e6a4ef5) -> C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-basic-0.1.0.rstudio-pl "
+ },
+ {
+  "name": "template.basic-tool.inspect",
+  "ok": true,
+  "detail": "rc=0 tpl-basic v0.1.0 (api 305, 2 file(s), sha256=63dfb7966eb12878609ec6c81b64a9f084066766b47da72c62d5c1f22e6a4ef5)\n  tpl-basic 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype"
+ },
+ {
+  "name": "template.lsp.new",
+  "ok": true,
+  "detail": "created plugin `tpl-lsp` (lsp) with 2 file(s):\n  C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-lsp\\plugin.toml\n  C:\\Users\\ADMIN\\AppData\\Loca"
+ },
+ {
+  "name": "template.lsp.validate",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-lsp v0.1.0 (api 305, compatible=true)\n  summary: tpl-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 0 run, 0 template, 1 filetype, 1 formatter "
+ },
+ {
+  "name": "template.lsp.check",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-lsp v0.1.0 (api 305, compatible=true)\n  summary: tpl-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 0 run, 0 template, 1 filetype, 1 formatter "
+ },
+ {
+  "name": "template.lsp.test",
+  "ok": true,
+  "detail": "rc=0 PASS tpl-lsp v0.1.0 (api 305): tpl-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 0 run, 0 template, 1 filetype, 1 formatter "
+ },
+ {
+  "name": "template.lsp.pack",
+  "ok": true,
+  "detail": "rc=0 packed tpl-lsp v0.1.0 (2 file(s), sha256=3357eac089562ed65d4a157055d02426005c7d7e44f94643fb91c331a78e9f9c) -> C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-lsp-0.1.0.rstudio-plugin "
+ },
+ {
+  "name": "template.lsp.inspect",
+  "ok": true,
+  "detail": "rc=0 tpl-lsp v0.1.0 (api 305, 2 file(s), sha256=3357eac089562ed65d4a157055d02426005c7d7e44f94643fb91c331a78e9f9c)\n  tpl-lsp 0.1.0 (api 305): 1 lsp, 0 dap, 0 run, 0 template, 1 filetype, 1 formatter"
+ },
+ {
+  "name": "template.theme-pack.new",
+  "ok": true,
+  "detail": "created plugin `tpl-theme` (theme-pack) with 4 file(s):\n  C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-theme\\plugin.toml\n  C:\\Users\\ADMIN\\A"
+ },
+ {
+  "name": "template.theme-pack.validate",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-theme v0.1.0 (api 305, compatible=true)\n  summary: tpl-theme 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype, 1 setting, 1 theme, 1 icon "
+ },
+ {
+  "name": "template.theme-pack.check",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-theme v0.1.0 (api 305, compatible=true)\n  summary: tpl-theme 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype, 1 setting, 1 theme, 1 icon "
+ },
+ {
+  "name": "template.theme-pack.test",
+  "ok": true,
+  "detail": "rc=0 PASS tpl-theme v0.1.0 (api 305): tpl-theme 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype, 1 setting, 1 theme, 1 icon "
+ },
+ {
+  "name": "template.theme-pack.pack",
+  "ok": true,
+  "detail": "rc=0 packed tpl-theme v0.1.0 (4 file(s), sha256=227743c583e755e951432066aa21786bc4f82d07ceb7c24af7108c9e88dc8c20) -> C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-theme-0.1.0.rstudio-pl "
+ },
+ {
+  "name": "template.theme-pack.inspect",
+  "ok": true,
+  "detail": "rc=0 tpl-theme v0.1.0 (api 305, 4 file(s), sha256=227743c583e755e951432066aa21786bc4f82d07ceb7c24af7108c9e88dc8c20)\n  tpl-theme 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype, 1 setting, 1 theme, 1 icon"
+ },
+ {
+  "name": "template.rust-cli.new",
+  "ok": true,
+  "detail": "created plugin `tpl-cli` (rust-cli) with 4 file(s):\n  C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-cli\\plugin.toml\n  C:\\Users\\ADMIN\\AppData"
+ },
+ {
+  "name": "template.rust-cli.validate",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-cli v0.1.0 (api 305, compatible=true)\n  summary: tpl-cli 0.1.0 (api 305): 0 lsp, 0 dap, 1 run, 0 template, 0 filetype "
+ },
+ {
+  "name": "template.rust-cli.check",
+  "ok": true,
+  "detail": "rc=0 OK: tpl-cli v0.1.0 (api 305, compatible=true)\n  summary: tpl-cli 0.1.0 (api 305): 0 lsp, 0 dap, 1 run, 0 template, 0 filetype "
+ },
+ {
+  "name": "template.rust-cli.test",
+  "ok": true,
+  "detail": "rc=0 PASS tpl-cli v0.1.0 (api 305): tpl-cli 0.1.0 (api 305): 0 lsp, 0 dap, 1 run, 0 template, 0 filetype "
+ },
+ {
+  "name": "template.rust-cli.pack",
+  "ok": true,
+  "detail": "rc=0 packed tpl-cli v0.1.0 (4 file(s), sha256=ad9f81c12f3036c4355782b501ea9d471f3803b3734fc43656ca04453d638723) -> C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-cli-0.1.0.rstudio-plugin "
+ },
+ {
+  "name": "template.rust-cli.inspect",
+  "ok": true,
+  "detail": "rc=0 tpl-cli v0.1.0 (api 305, 4 file(s), sha256=ad9f81c12f3036c4355782b501ea9d471f3803b3734fc43656ca04453d638723)\n  tpl-cli 0.1.0 (api 305): 0 lsp, 0 dap, 1 run, 0 template, 0 filetype"
+ },
+ {
+  "name": "install.from_directory",
+  "ok": true,
+  "detail": "new=0 install=0 installed plugin 'upd-plugin' from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\upd-plugin "
+ },
+ {
+  "name": "install.already_installed_behavior",
+  "ok": true,
+  "detail": "rc=1  rstudio plugin install: plugin 'upd-plugin' 0.1.0 is already installed, source has 0.1.0"
+ },
+ {
+  "name": "update.disable_before_update",
+  "ok": true,
+  "detail": "rc=0 disabled plugin 'upd-plugin'"
+ },
+ {
+  "name": "update.pack_and_update",
+  "ok": true,
+  "detail": "pack=0 packed upd-plugin v0.2.0 (2 file(s), sha256=b99d5e0e83fe3c91f30aec1f8add3e8803a1ccde70410b3cceca523ac76a16cf) -> C:\\User  update=0 updated plugin 'upd-plugin' to v0.2.0 from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\upd-plugin-0.2.0.rstudio-plugin "
+ },
+ {
+  "name": "update.list_shows_0_2_0",
+  "ok": true,
+  "detail": "rc=0 1 plugin(s): 0 enabled, 1 disabled\n  upd-plugin 0.2.0 disabled"
+ },
+ {
+  "name": "update.disabled_marker_survives_or_state_reported",
+  "ok": true,
+  "detail": "files=['disabled', 'plugin.toml', 'README.md'] out=1 plugin(s): 0 enabled, 1 disabled\n  upd-plugin 0.2.0 disabled"
+ },
+ {
+  "name": "update.enable_after_update",
+  "ok": true,
+  "detail": "rc=0 enabled plugin 'upd-plugin' "
+ },
+ {
+  "name": "update.uninstall",
+  "ok": true,
+  "detail": "rc=0 uninstalled plugin 'upd-plugin'"
+ },
+ {
+  "name": "update.missing_package_error",
+  "ok": true,
+  "detail": "rc=1  rstudio plugin update: cannot read package C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\none.rstudio-plugin: The system cannot find t"
+ },
+ {
+  "name": "invalid.inspect_garbage_nonzero",
+  "ok": true,
+  "detail": "rc=1  rstudio plugin inspect: not a valid .rstudio-plugin package (bad magic header)"
+ },
+ {
+  "name": "invalid.api_too_new_rejected",
+  "ok": true,
+  "detail": "rc=1 INVALID: bad v0.1.0 (api 999, compatible=false)\n  summary: bad 0.1.0 (api 999): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype\n  warning: manifest omits `description` error: incompatible: plugin 'bad' targets API 999, host supports API 305 (same major line required and plugin API <= host API)"
+ },
+ {
+  "name": "invalid.missing_id_rejected",
+  "ok": true,
+  "detail": "rc=1 INVALID:  v (api 0, compatible=false)\n  summary: invalid manifest error: plugin manifest is missing the required `id` field, e.g. id = \"dart-flutter\""
+ },
+ {
+  "name": "invalid.missing_dir_nonzero",
+  "ok": true,
+  "detail": "rc=1 INVALID:  v (api 0, compatible=false)\n  summary: invalid package error: cannot read package C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\do-not-exist: The system cannot find the file specified. (os error 2)"
+ },
+ {
+  "name": "new.existing_dir_behavior",
+  "ok": true,
+  "detail": "rc=0 created plugin `tpl-basic` (basic-tool) with 2 file(s):\n  C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\tpl-basic\\plugin.toml\n  C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep "
+ },
+ {
+  "name": "repo.add",
+  "ok": true,
+  "detail": "rc=0 saved 1 repository(s) to C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\appdata\\RustStudio\\plugin-repos.json "
+ },
+ {
+  "name": "repo.browse_lists_plugin",
+  "ok": true,
+  "detail": "rc=0 out=[team] tpl-basic v0.1.0 (compatible=true, update=false) err="
+ },
+ {
+  "name": "repo.install",
+  "ok": true,
+  "detail": "rc=0 installed plugin 'tpl-basic' v0.1.0 from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-plugin-deep\\work\\team-repo\\packages/tpl-basic-0.1.0.rstudio-plugin "
+ },
+ {
+  "name": "repo.installed_listed",
+  "ok": true,
+  "detail": "rc=0 1 plugin(s): 1 enabled, 0 disabled\n  tpl-basic 0.1.0 enabled"
+ },
+ {
+  "name": "repo.install_tampered_checksum_rejected",
+  "ok": true,
+  "detail": "rc=1  rstudio plugin repo install: SHA-256 mismatch for 'tpl-basic' (expected 710b34d2b6a15a13e92c295fe98ee03ea2e5e1af5cbc51c24a69cf1083868506, got fc1bd81a2c272c06e060dea2cec321cd1cf30e50a643531619c4e851a2f74cf9)"
+ },
+ {
+  "name": "repo.remove",
+  "ok": true,
+  "detail": "rc=0 removed 'team'; 0 remaining"
+ },
+ {
+  "name": "list.empty_appdata",
+  "ok": true,
+  "detail": "rc=0 out=0 plugin(s): 0 enabled, 0 disabled err="
+ }
+]

@@ -15,6 +15,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod address;
+pub mod dma;
 pub mod error;
 pub mod exit;
 pub mod guest_x86_64;
@@ -24,8 +25,10 @@ pub mod input;
 pub mod mmio;
 pub mod register;
 pub mod smoke;
+pub mod snapshot;
 
 pub use address::{GuestAddress, MemoryFlags, MemoryRegion};
+pub use dma::{DmaPin, DmaRegistry, ReclaimGuard, SparseAccessKind, DMA_PAGE_SIZE};
 pub use error::{Error, Result};
 pub use exit::{AccessSize, ExitReason, IoDirection, MemoryAccessType};
 pub use hypervisor::{

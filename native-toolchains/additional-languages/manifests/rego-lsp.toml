@@ -1,0 +1,16 @@
+id = "rego-lsp"
+name = "Rego (OPA)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+rego = "rego"
+
+[contributes.lsp.rego]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.rego]
+keywords = ["package", "import", "default", "allow", "deny", "if", "in", "some", "every", "not", "else", "with", "as", "contains", "true", "false", "null"]
+comment = "hash"

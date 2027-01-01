@@ -113,6 +113,12 @@ pub trait VirtioDevice {
         false
     }
 
+    /// Returns `true` once after device configuration space changed and the
+    /// guest should receive a configuration-change interrupt.
+    fn take_config_changed(&mut self) -> bool {
+        false
+    }
+
     /// Restores the device to power-on state (status write of zero).
     fn reset(&mut self);
 

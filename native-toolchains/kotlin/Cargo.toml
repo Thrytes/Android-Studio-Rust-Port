@@ -1,0 +1,17 @@
+[package]
+name = "rstudio-kotlin-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio native Kotlin + Compose language plugin: LSP server wiring the canonical Kotlin toolchain."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio_kotlin_plugin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rstudio-kotlin-lsp"
+path = "src/bin/rstudio-kotlin-lsp.rs"
+
+[dependencies]
+serde_json = "1.0.154"

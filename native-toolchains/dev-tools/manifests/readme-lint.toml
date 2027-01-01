@@ -1,0 +1,15 @@
+id = "readme-lint"
+name = "README Completeness Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.readme-lint]
+label = "README Lint"
+command = "rstudio-devtools readme-lint {project}"
+requires = ["project"]
+
+[contributes.run.readme-lint]
+label = "README Lint"
+command = "rstudio-devtools readme-lint {project}"
+requires = ["project"]

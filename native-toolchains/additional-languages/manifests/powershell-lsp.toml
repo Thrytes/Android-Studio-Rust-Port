@@ -1,0 +1,26 @@
+id = "powershell-lsp"
+name = "PowerShell"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+ps1 = "powershell"
+psm1 = "powershell"
+psd1 = "powershell"
+
+[contributes.lsp.powershell]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.ps1]
+keywords = ["function", "filter", "param", "begin", "process", "end", "if", "else", "elseif", "switch", "foreach", "for", "while", "do", "until", "try", "catch", "finally", "throw", "return", "class", "enum", "using", "namespace", "param", "true", "false", "null"]
+comment = "hash"
+
+[contributes.grammars.psm1]
+keywords = ["function", "filter", "param", "begin", "process", "end", "if", "else", "elseif", "switch", "foreach", "for", "while", "do", "until", "try", "catch", "finally", "throw", "return", "class", "enum", "using", "namespace", "param", "true", "false", "null"]
+comment = "hash"
+
+[contributes.grammars.psd1]
+keywords = ["function", "filter", "param", "begin", "process", "end", "if", "else", "elseif", "switch", "foreach", "for", "while", "do", "until", "try", "catch", "finally", "throw", "return", "class", "enum", "using", "namespace", "param", "true", "false", "null"]
+comment = "hash"

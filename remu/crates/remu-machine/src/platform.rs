@@ -12,7 +12,7 @@ use remu_core::{
     address::GuestAddress,
     error::{Error, Result},
     exit::AccessSize,
-    hypervisor::MmioDispatcher,
+    hypervisor::{InterruptRequest, MmioDispatcher, VirtualCpu},
     mmio::{GuestMemoryIo, MmioDevice, MmioWindow},
 };
 use remu_devices::{
@@ -27,6 +27,10 @@ use remu_devices::{
 
 /// Capacity of the bounded interrupt-routing trace.
 const TRACE_CAPACITY: usize = 128;
+
+/// Maximum queued PIT catch-up ticks before older excess ticks are dropped.
+/// Caps backlog at ~128 ms (at 250 Hz) to avoid IRQ storms after host stalls.
+const MAX_PENDING_TIMER_TICKS: u32 = 32;
 
 /// One recorded interrupt-routing event (diagnostics only).
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +109,21 @@ pub struct Platform {
     ioapic_timer_edges: u32,
     /// Vectors acknowledged from the I/O APIC (diagnostics).
     ioapic_acknowledged: u32,
+    /// PIT channel-0 ticks queued for catch-up delivery (bounded).
+    pending_timer_ticks: u32,
+    timer_generated: u64,
+    timer_submitted: u64,
+    timer_retired: u64,
+    timer_inflight: Option<InterruptRequest>,
+    timer_blocked: bool,
+    /// Excess PIT ticks dropped when `pending_timer_ticks` hit the cap.
+    timer_dropped: u32,
+    /// Total ticks returned by `pit.tick(now)` while pin 0 was unmasked.
+    timer_unmasked_ticks: u32,
+    /// Delivery attempts deferred by a busy LAPIC, not a count of lost edges.
+    timer_busy_skips: u32,
+    /// Peak `pending_timer_ticks` observed.
+    timer_max_backlog: u32,
     /// Bounded interrupt-routing trace (diagnostics).
     trace: VecDeque<TraceEntry>,
     /// Most recent host time observed, used to timestamp the trace.
@@ -149,6 +168,16 @@ impl Platform {
             mmio_regions: Vec::new(),
             ioapic_timer_edges: 0,
             ioapic_acknowledged: 0,
+            pending_timer_ticks: 0,
+            timer_generated: 0,
+            timer_submitted: 0,
+            timer_retired: 0,
+            timer_inflight: None,
+            timer_blocked: false,
+            timer_dropped: 0,
+            timer_unmasked_ticks: 0,
+            timer_busy_skips: 0,
+            timer_max_backlog: 0,
             trace: VecDeque::new(),
             last_now: Duration::ZERO,
         }
@@ -229,11 +258,100 @@ impl Platform {
         vector
     }
 
+    // Physical IDs identify one LAPIC. For logical, broadcast or lowest
+    // priority routes observe all possible recipients, not the exiting VP.
+    fn vector_active(
+        count: u32,
+        cpu: &mut dyn VirtualCpu,
+        route: InterruptRequest,
+    ) -> Result<bool> {
+        if !route.logical && route.destination != 255 {
+            return cpu.is_vector_busy(route.destination, route.vector);
+        }
+        for id in 0..count {
+            if cpu.is_vector_busy(id, route.vector)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn retire_timer(&mut self, count: u32, cpu: &mut dyn VirtualCpu) -> Result<()> {
+        if let Some(previous) = self.timer_inflight {
+            if !Self::vector_active(count, cpu, previous)? {
+                self.timer_retired += 1;
+                self.timer_inflight = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn select_route(&self, count: u32, blocked: bool) -> Result<Option<(usize, InterruptRequest)>> {
+        if count == 1 {
+            return Ok(self
+                .ioapic
+                .single_route(blocked)
+                .map(|(pin, vector)| (pin, InterruptRequest::fixed(vector))));
+        }
+        self.ioapic.route_excluding_timer(count, blocked)
+    }
+
+    pub(crate) fn inject_routed(
+        &mut self,
+        count: u32,
+        cpu: &mut dyn VirtualCpu,
+    ) -> Result<Option<u8>> {
+        self.timer_blocked = false;
+        let Some((mut pin, mut route)) = self.select_route(count, false)? else {
+            return Ok(None);
+        };
+        if pin == 0 {
+            // Only parked snapshots can retire a submission. An exit, cancel,
+            // stale EOI or route rewrite is not evidence of consumption.
+            let previous = self.timer_inflight;
+            self.retire_timer(count, cpu)?;
+            if self.timer_inflight.is_some()
+                || (previous != Some(route) && Self::vector_active(count, cpu, route)?)
+            {
+                self.timer_blocked = true;
+                self.timer_busy_skips = self.timer_busy_skips.saturating_add(1);
+                let Some(other) = self.select_route(count, true)? else {
+                    return Ok(None);
+                };
+                (pin, route) = other;
+            }
+        }
+        cpu.request_interrupt(route)?;
+        self.ioapic.commit_route(pin);
+        if pin == 0 {
+            self.timer_submitted += 1;
+            // No VP can service this vector until the next run window.
+            // Refuse to infer completion from an unobserved request.
+            if !Self::vector_active(count, cpu, route)? {
+                return Err(Error::InvalidState(format!(
+                    "IRQ0 missing after submission {route:?}"
+                )));
+            }
+            self.timer_inflight = Some(route);
+        }
+        self.ioapic_acknowledged = self.ioapic_acknowledged.saturating_add(1);
+        self.record(TraceEvent::Inject {
+            vector: route.vector,
+        });
+        Ok(Some(route.vector))
+    }
+
+    pub(crate) fn ioapic_eoi(&mut self, vector: u8) {
+        self.ioapic.eoi(vector);
+    }
+
     /// Human-readable interrupt-routing state for boot diagnostics.
     pub fn diagnostics(&self) -> String {
         let mut message = format!(
-            "ioapic: timer_edges={} acknowledged={} pending={:?} gsi0={:?} gsi4={:?}",
+            "ioapic: timer_edges={} timer_pending={} timer_dropped={} acknowledged={} pending={:?} gsi0={:?} gsi4={:?}",
             self.ioapic_timer_edges,
+            self.pending_timer_ticks,
+            self.timer_dropped,
             self.ioapic_acknowledged,
             self.ioapic.pending_vector(),
             self.ioapic.entry_state(0),
@@ -335,12 +453,26 @@ impl Platform {
     pub fn sync_interrupts(&mut self) {
         let (line, asserted) = self.uart.irq();
         self.pic.set_irq_level(line, asserted);
-        self.ioapic.set_line_level(u32::from(line), asserted);
-
+        // Wired OR: an idle sound device must not lower touch's shared
+        // level-triggered GSI 9. Drive each pin only once, including when
+        // the last source drops. Leave unrelated pins (e.g. PIT) alone.
+        // The I/O APIC implements 24 pins. Ignore out-of-range GSIs.
+        let mut driven = 1u32 << line;
+        let mut high = if asserted { driven } else { 0 };
         for region in &self.mmio_regions {
             if let Some((gsi, asserted)) = region.device.irq() {
-                self.ioapic.set_line_level(gsi, asserted);
+                if let Some(pin) = 1u32.checked_shl(gsi) {
+                    driven |= pin;
+                    if asserted {
+                        high |= pin;
+                    }
+                }
             }
+        }
+        while driven != 0 {
+            let pin = driven.trailing_zeros();
+            self.ioapic.set_line_level(pin, high & (1 << pin) != 0);
+            driven &= driven - 1;
         }
     }
 
@@ -352,7 +484,7 @@ impl Platform {
             _ if Pic8259::contains_port(port) => self.pic.read(port, size)?,
             _ if Pit8254::contains_port(port) => self.pit.read(port, size, now)?,
             _ if CmosRtc::contains_port(port) => self.cmos.read(port, size)?,
-            0x61 => self.read_port_61(size)?,
+            0x61 => self.read_port_61(size, now)?,
             _ if Port80::contains_port(port) => self.port80.read(size)?,
             _ if A20Gate::contains_port(port) => self.a20.read(size)?,
             _ if KeyboardController::contains_port(port) => self.keyboard.read(port, size)?,
@@ -397,7 +529,7 @@ impl Platform {
                 });
             }
             _ if CmosRtc::contains_port(port) => self.cmos.write(port, size, value)?,
-            0x61 => self.write_port_61(size, value)?,
+            0x61 => self.write_port_61(size, value, now)?,
             _ if Port80::contains_port(port) => self.port80.write(size, value)?,
             _ if A20Gate::contains_port(port) => self.a20.write(size, value)?,
             _ if KeyboardController::contains_port(port) => {
@@ -418,7 +550,7 @@ impl Platform {
         Ok(false)
     }
 
-    fn read_port_61(&mut self, size: AccessSize) -> Result<u64> {
+    fn read_port_61(&mut self, size: AccessSize, now: Duration) -> Result<u64> {
         if size != AccessSize::Byte {
             return Err(unsupported_size("port61", size));
         }
@@ -433,44 +565,126 @@ impl Platform {
         if self.refresh_toggle {
             value |= 0x10;
         }
-        if self.pit.channel2_output() {
+        if self.pit.channel2_output_at(now) {
             value |= 0x20;
         }
         Ok(value)
     }
 
-    fn write_port_61(&mut self, size: AccessSize, value: u64) -> Result<()> {
+    fn write_port_61(&mut self, size: AccessSize, value: u64, now: Duration) -> Result<()> {
         if size != AccessSize::Byte {
             return Err(unsupported_size("port61", size));
         }
         self.timer2_gate = value & 0x01 != 0;
         self.speaker_data = value & 0x02 != 0;
-        self.pit.set_gate(2, self.timer2_gate);
+        self.pit.set_channel2_gate_at(self.timer2_gate, now);
         Ok(())
     }
 
     /// Advances time-driven devices and pulses the timer IRQ line for every
-    /// elapsed PIT output transition.
+    /// elapsed PIT output transition (one edge per unacknowledged cycle, with
+    /// bounded catch-up so late host wakeups do not permanently drop jiffies).
     pub fn advance(&mut self, now: Duration) {
+        self.advance_with_irq0_busy(now, false);
+    }
+
+    /// Like [`Self::advance`], but skips emitting a catch-up IRQ0 edge while
+    /// `irq0_busy` is true so queued edge ticks do not coalesce into the same
+    /// destination APIC IRR/ISR vector bit.
+    pub fn advance_with_irq0_busy(&mut self, now: Duration, irq0_busy: bool) {
         if now > self.last_now {
             self.last_now = now;
         }
         let ticks = self.pit.tick(now);
+        self.timer_generated += u64::from(ticks);
+        let pin0_unmasked = self.ioapic.entry_state(0).is_some_and(|e| !e.masked);
         if ticks > 0 {
             let entry = self.ioapic.entry_state(0);
             self.record(TraceEvent::Edge {
                 pulses: ticks,
                 entry,
             });
-            // Edge-triggered controllers: a rising edge latches one request.
-            // Drop the line again so the next tick produces a new edge.
-            self.pic.set_irq_level(0, true);
-            self.pic.set_irq_level(0, false);
-            self.ioapic.set_line_level(0, true);
-            self.ioapic.set_line_level(0, false);
-            self.ioapic_timer_edges = self.ioapic_timer_edges.saturating_add(1);
+            if pin0_unmasked {
+                self.timer_unmasked_ticks = self.timer_unmasked_ticks.saturating_add(ticks);
+                let total = self.pending_timer_ticks.saturating_add(ticks);
+                if total > MAX_PENDING_TIMER_TICKS {
+                    self.timer_dropped = self
+                        .timer_dropped
+                        .saturating_add(total - MAX_PENDING_TIMER_TICKS);
+                    self.pending_timer_ticks = MAX_PENDING_TIMER_TICKS;
+                } else {
+                    self.pending_timer_ticks = total;
+                }
+                if self.pending_timer_ticks > self.timer_max_backlog {
+                    self.timer_max_backlog = self.pending_timer_ticks;
+                }
+            } else {
+                // Pin 0 is masked: keep single-edge behavior without building a
+                // backlog that would storm the guest when unmasked later.
+                self.pending_timer_ticks = 0;
+                self.pulse_timer_irq0();
+            }
+        }
+        if !irq0_busy {
+            self.flush_pending_timer_tick();
+        } else if self.pending_timer_ticks > 0 {
+            self.timer_busy_skips = self.timer_busy_skips.saturating_add(1);
         }
         self.sync_interrupts();
+    }
+
+    /// Returns whether PIT catch-up ticks are queued for an unmasked pin 0.
+    pub fn has_pending_timer_ticks(&self) -> bool {
+        self.pending_timer_ticks > 0 && self.ioapic.entry_state(0).is_some_and(|e| !e.masked)
+    }
+
+    /// Returns the vector currently programmed on IO-APIC pin 0 (PIT IRQ0).
+    pub fn timer_irq0_vector(&self) -> Option<u8> {
+        self.ioapic
+            .entry_state(0)
+            .filter(|e| !e.masked && e.vector >= 16)
+            .map(|e| e.vector)
+    }
+
+    /// Compact timer telemetry line for boot outcome diagnostics.
+    pub fn timer_summary(&self) -> String {
+        format!(
+            "timer generated={} submitted={} retired={} outstanding={} edges={} unmasked_ticks={} pending={} max_backlog={} dropped={} busy_skips={} all_pins={}",
+            self.timer_generated,self.timer_submitted,self.timer_retired,u8::from(self.timer_inflight.is_some()),self.ioapic_timer_edges,
+            self.timer_unmasked_ticks,
+            self.pending_timer_ticks,
+            self.timer_max_backlog,
+            self.timer_dropped,
+            self.timer_busy_skips,
+            self.ioapic_acknowledged
+        )
+    }
+
+    fn pulse_timer_irq0(&mut self) {
+        // Edge-triggered controllers: a rising edge latches one request.
+        // Drop the line again so the next tick produces a new edge.
+        self.pic.set_irq_level(0, true);
+        self.pic.set_irq_level(0, false);
+        self.ioapic.set_line_level(0, true);
+        self.ioapic.set_line_level(0, false);
+        self.ioapic_timer_edges = self.ioapic_timer_edges.saturating_add(1);
+    }
+
+    fn flush_pending_timer_tick(&mut self) {
+        if self.pending_timer_ticks == 0 {
+            return;
+        }
+        let Some(entry) = self.ioapic.entry_state(0) else {
+            return;
+        };
+        if entry.masked {
+            self.pending_timer_ticks = 0;
+            return;
+        }
+        if !entry.latched {
+            self.pending_timer_ticks -= 1;
+            self.pulse_timer_irq0();
+        }
     }
 
     /// Returns the next vector the PIC wants delivered, marking it in service.
@@ -490,6 +704,12 @@ impl Platform {
 
     /// Absolute time of the next event that needs host attention.
     pub fn next_deadline(&self, now: Duration) -> Option<Duration> {
+        if !self.timer_blocked
+            && self.pending_timer_ticks > 0
+            && self.ioapic.entry_state(0).is_some_and(|e| !e.masked)
+        {
+            return Some(now);
+        }
         self.pit.next_transition(now)
     }
 
@@ -526,6 +746,11 @@ impl Platform {
             .collect();
         ports.sort_unstable();
         ports
+    }
+
+    /// Returns `true` when the COM1 16550 UART interrupt line is asserted.
+    pub fn uart_irq_asserted(&self) -> bool {
+        self.uart.irq().1
     }
 
     /// Last POST code written to port 0x80.
@@ -583,6 +808,12 @@ impl MmioDispatcher for Platform {
         };
         if let Some(offset) = ioapic_window.offset(gpa) {
             self.ioapic.write(offset as u32, size, value)?;
+            if self.ioapic.entry_state(0).is_some_and(|e| e.masked) {
+                // Keep the hardware edge latch and any previous delivery,
+                // but do not replay a software backlog across a mask.
+                self.pending_timer_ticks = 0;
+                self.timer_blocked = false;
+            }
             match offset {
                 0x00 => self.record(TraceEvent::Selector {
                     value: value as u32,
@@ -648,6 +879,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_touch_and_audio_irq_stays_high_until_both_acknowledge() {
+        use std::{cell::Cell, rc::Rc};
+        struct Source(Rc<Cell<bool>>);
+        impl MmioDevice for Source {
+            fn read(&mut self, _: u64, _: AccessSize, _: &dyn GuestMemoryIo) -> Result<u64> {
+                unreachable!()
+            }
+            fn write(
+                &mut self,
+                _: u64,
+                _: AccessSize,
+                _: u64,
+                _: &dyn GuestMemoryIo,
+            ) -> Result<()> {
+                unreachable!()
+            }
+            fn irq(&self) -> Option<(u32, bool)> {
+                Some((9, self.0.get()))
+            }
+        }
+        let mut platform = Platform::new();
+        let touch = Rc::new(Cell::new(false));
+        let audio = Rc::new(Cell::new(false));
+        for (base, source) in [(0xd0006000, touch.clone()), (0xd000c000, audio.clone())] {
+            platform
+                .register_mmio(
+                    MmioWindow {
+                        base: GuestAddress::new(base),
+                        size: 4096,
+                    },
+                    Box::new(Source(source)),
+                )
+                .unwrap();
+        }
+        platform
+            .ioapic
+            .write(0, AccessSize::Dword, 0x10 + 9 * 2)
+            .unwrap();
+        platform
+            .ioapic
+            .write(0x10, AccessSize::Dword, 0x8000 | 0x39)
+            .unwrap();
+        for (t, a) in [
+            (false, false),
+            (true, false),
+            (true, true),
+            (false, true),
+            (false, false),
+        ] {
+            touch.set(t);
+            audio.set(a);
+            platform.sync_interrupts();
+            assert_eq!(platform.ioapic.pending_vector(), (t || a).then_some(0x39));
+        }
+    }
+
+    #[test]
     fn masks_values_to_the_access_size() {
         assert_eq!(masked(0x1234_5678_9ABC_DEF0, AccessSize::Byte), 0xF0);
         assert_eq!(masked(0x1234_5678_9ABC_DEF0, AccessSize::Word), 0xDEF0);
@@ -689,6 +977,25 @@ mod tests {
     }
 
     #[test]
+    fn port61_observes_terminal_count_without_intervening_advance() {
+        let mut p = Platform::new();
+        for (port, value) in [(0x61, 1), (0x43, 0xb0), (0x42, 0xa9), (0x42, 0x04)] {
+            p.write(port, AccessSize::Byte, value, Duration::ZERO)
+                .unwrap();
+        }
+        // 1193 PIT input clocks span just under a millisecond.
+        for (us, out) in [(999, 0), (1000, 0x20)] {
+            assert_eq!(
+                p.read(0x61, AccessSize::Byte, Duration::from_micros(us))
+                    .unwrap()
+                    .value
+                    & 0x20,
+                out
+            );
+        }
+    }
+
+    #[test]
     fn port61_controls_timer2_gate() {
         let mut platform = Platform::new();
         platform
@@ -698,6 +1005,181 @@ mod tests {
             .read(0x61, AccessSize::Byte, Duration::ZERO)
             .unwrap();
         assert_eq!(value.value & 0x01, 0x01);
+    }
+
+    #[derive(Default)]
+    struct ParkedLapics {
+        active: Vec<(u32, u8)>,
+        deny: bool,
+    }
+    impl VirtualCpu for ParkedLapics {
+        fn index(&self) -> u32 {
+            0
+        }
+        fn is_vector_busy(&mut self, id: u32, vector: u8) -> Result<bool> {
+            if self.deny {
+                return Err(Error::invalid_config("snapshot denied"));
+            }
+            Ok(self.active.contains(&(id, vector)))
+        }
+        fn request_interrupt(&mut self, request: InterruptRequest) -> Result<()> {
+            self.active.push((request.destination, request.vector));
+            Ok(())
+        }
+        fn set_registers(&mut self, _: &[remu_core::register::RegisterAssignment]) -> Result<()> {
+            unreachable!()
+        }
+        fn get_registers(
+            &mut self,
+            _: &[remu_core::register::RegisterName],
+        ) -> Result<Vec<remu_core::register::RegisterValue>> {
+            unreachable!()
+        }
+        fn run(&mut self) -> Result<remu_core::exit::ExitReason> {
+            unreachable!()
+        }
+        fn emulate_mmio(
+            &mut self,
+            _: &mut dyn MmioDispatcher,
+            _: &dyn GuestMemoryIo,
+        ) -> Result<bool> {
+            unreachable!()
+        }
+        fn run_handle(&self) -> Option<Box<dyn remu_core::hypervisor::RunHandle>> {
+            None
+        }
+    }
+
+    #[test]
+    fn irq0_parked_route_survives_mask_retarget_and_stale_eoi() {
+        let mut p = Platform::new();
+        let mut cpu = ParkedLapics::default();
+        let write = |p: &mut Platform, reg, val| {
+            p.ioapic.write(0, AccessSize::Dword, reg).unwrap();
+            p.ioapic.write(16, AccessSize::Dword, val).unwrap();
+        };
+        write(&mut p, 0x10, 0x40);
+        p.pulse_timer_irq0();
+        assert_eq!(p.inject_routed(2, &mut cpu).unwrap(), Some(0x40));
+        p.pulse_timer_irq0();
+        write(&mut p, 0x10, 0x10040);
+        p.ioapic_eoi(0x40);
+        assert_eq!(p.inject_routed(2, &mut cpu).unwrap(), None);
+        write(&mut p, 0x11, 1 << 24);
+        write(&mut p, 0x10, 0x41);
+        write(&mut p, 0x12, 0x30);
+        p.ioapic.set_line_level(1, true);
+        assert_eq!(p.inject_routed(2, &mut cpu).unwrap(), Some(0x30));
+        assert_eq!(p.inject_routed(2, &mut cpu).unwrap(), None);
+        assert_eq!(p.timer_submitted, 1);
+        cpu.active.clear();
+        assert_eq!(p.inject_routed(2, &mut cpu).unwrap(), Some(0x41));
+        assert_eq!(cpu.active, [(1, 0x41)]);
+        assert_eq!((p.timer_submitted, p.timer_retired), (2, 1));
+    }
+
+    #[test]
+    fn irq0_snapshot_failure_preserves_pending_edge() {
+        let mut p = Platform::new();
+        let mut cpu = ParkedLapics {
+            deny: true,
+            ..Default::default()
+        };
+        p.ioapic.write(0, AccessSize::Dword, 0x10).unwrap();
+        p.ioapic.write(16, AccessSize::Dword, 0x30).unwrap();
+        p.pulse_timer_irq0();
+        assert!(p.inject_routed(1, &mut cpu).is_err());
+        assert_eq!(p.pending_ioapic_interrupt(), Some(0x30));
+        assert_eq!(p.timer_submitted, 0);
+        cpu.deny = false;
+        assert_eq!(p.inject_routed(1, &mut cpu).unwrap(), Some(0x30));
+        p.pulse_timer_irq0();
+        assert_eq!(p.inject_routed(1, &mut cpu).unwrap(), None);
+        cpu.active.clear();
+        assert_eq!(p.inject_routed(1, &mut cpu).unwrap(), Some(0x30));
+    }
+
+    #[test]
+    fn pit_catchup_respects_irq0_busy_without_coalescing() {
+        let mut platform = Platform::new();
+        platform.initialize_firmware_state().unwrap();
+        for (port, val) in [(0x43u16, 0x34u64), (0x40, 11932 & 0xFF), (0x40, 11932 >> 8)] {
+            platform
+                .write(port, AccessSize::Byte, val, Duration::ZERO)
+                .unwrap();
+        }
+        platform.ioapic.write(0, AccessSize::Dword, 0x10).unwrap();
+        platform
+            .ioapic
+            .write(0x10, AccessSize::Dword, 0x30)
+            .unwrap();
+
+        // While VP0 still has vector 0x30 busy (IRR/ISR), ticks stay queued.
+        platform.advance_with_irq0_busy(Duration::from_millis(25), true);
+        assert_eq!(platform.ioapic_timer_edges, 0);
+        assert_eq!(platform.pending_timer_ticks, 2);
+        assert!(platform.has_pending_timer_ticks());
+        assert_eq!(platform.timer_irq0_vector(), Some(0x30));
+
+        // Once VP0 retires 0x30, edges drain one at a time.
+        platform.advance_with_irq0_busy(Duration::from_millis(25), false);
+        assert_eq!(platform.ioapic_timer_edges, 1);
+        assert_eq!(platform.pending_timer_ticks, 1);
+        assert_eq!(platform.take_ioapic_interrupt(), Some(0x30));
+
+        platform.advance_with_irq0_busy(Duration::from_millis(25), false);
+        assert_eq!(platform.ioapic_timer_edges, 2);
+        assert_eq!(platform.pending_timer_ticks, 0);
+    }
+
+    #[test]
+    fn pit_catchup_preserves_missed_ticks_up_to_cap_and_drops_when_masked() {
+        let mut platform = Platform::new();
+        platform.initialize_firmware_state().unwrap();
+        // Program channel 0 in mode 2 at 100 Hz (10 ms period: 11932 ticks).
+        for (port, val) in [(0x43u16, 0x34u64), (0x40, 11932 & 0xFF), (0x40, 11932 >> 8)] {
+            platform
+                .write(port, AccessSize::Byte, val, Duration::ZERO)
+                .unwrap();
+        }
+        // Unmask IO-APIC pin 0 with vector 0x30.
+        platform.ioapic.write(0, AccessSize::Dword, 0x10).unwrap();
+        platform
+            .ioapic
+            .write(0x10, AccessSize::Dword, 0x30)
+            .unwrap();
+
+        // Advance 35 ms -> 3 PIT ticks elapsed at once.
+        platform.advance(Duration::from_millis(35));
+        assert_eq!(platform.ioapic_timer_edges, 1);
+        assert_eq!(platform.pending_timer_ticks, 2);
+        assert_eq!(
+            platform.next_deadline(Duration::from_millis(35)),
+            Some(Duration::from_millis(35))
+        );
+
+        // Drain the 3 edges one by one as the guest acknowledges each.
+        for expected_remaining in [1u32, 0] {
+            assert_eq!(platform.take_ioapic_interrupt(), Some(0x30));
+            platform.advance(Duration::from_millis(35));
+            assert_eq!(platform.pending_timer_ticks, expected_remaining);
+        }
+        assert_eq!(platform.take_ioapic_interrupt(), Some(0x30));
+        assert_eq!(platform.ioapic_timer_edges, 3);
+        assert_eq!(platform.timer_dropped, 0);
+
+        // Advance 1000 ms (100 ticks) -> capped at MAX_PENDING_TIMER_TICKS (32).
+        platform.advance(Duration::from_millis(1035));
+        assert_eq!(platform.pending_timer_ticks, MAX_PENDING_TIMER_TICKS - 1);
+        assert!(platform.timer_dropped > 0);
+
+        // Masking pin 0 clears backlog instead of storming on unmask.
+        platform
+            .ioapic
+            .write(0x10, AccessSize::Dword, 0x1_0030)
+            .unwrap();
+        platform.advance(Duration::from_millis(1045));
+        assert_eq!(platform.pending_timer_ticks, 0);
     }
 
     #[test]

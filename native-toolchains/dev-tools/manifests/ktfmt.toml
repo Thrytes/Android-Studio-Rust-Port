@@ -1,0 +1,15 @@
+id = "ktfmt"
+name = "ktfmt"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.ktfmt]
+label = "ktfmt --dry-run"
+command = "rstudio-devtools ktfmt --check {project}"
+requires = ["project"]
+
+[contributes.run.ktfmt]
+label = "ktfmt --dry-run"
+command = "rstudio-devtools ktfmt --check {project}"
+requires = ["project"]

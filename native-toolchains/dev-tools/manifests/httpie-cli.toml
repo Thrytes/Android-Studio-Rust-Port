@@ -1,0 +1,15 @@
+id = "httpie-cli"
+name = "HTTPie (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.httpie-cli]
+label = "HTTPie Check"
+command = "rstudio-devtools httpie-cli {project}"
+requires = ["project"]
+
+[contributes.run.httpie-cli]
+label = "HTTPie Check"
+command = "rstudio-devtools httpie-cli {project}"
+requires = ["project"]

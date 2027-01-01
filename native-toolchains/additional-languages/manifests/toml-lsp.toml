@@ -1,0 +1,16 @@
+id = "toml-lsp"
+name = "TOML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+toml = "toml"
+
+[contributes.lsp.toml]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.toml]
+keywords = ["true", "false"]
+comment = "hash"

@@ -1,0 +1,21 @@
+id = "tailwindcss-lsp"
+name = "Tailwind CSS IntelliSense"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+tailwind = "tailwindcss"
+tw = "tailwindcss"
+
+[contributes.lsp.tailwindcss]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.tailwind]
+keywords = ["tailwind", "apply", "layer", "config", "source", "theme", "utility", "variant", "flex", "grid", "block", "inline", "hidden", "relative", "absolute", "fixed", "p-4", "px-4", "py-2", "m-4", "gap-2", "gap-4", "rounded", "rounded-lg", "border", "text-sm", "text-base", "text-lg", "font-bold", "font-medium", "bg-slate-900"]
+comment = "slash"
+
+[contributes.grammars.tw]
+keywords = ["tailwind", "apply", "layer", "config", "source", "theme", "utility", "variant", "flex", "grid", "block", "inline", "hidden", "relative", "absolute", "fixed", "p-4", "px-4", "py-2", "m-4", "gap-2", "gap-4", "rounded", "rounded-lg", "border", "text-sm", "text-base", "text-lg", "font-bold", "font-medium", "bg-slate-900"]
+comment = "slash"

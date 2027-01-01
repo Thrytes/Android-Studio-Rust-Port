@@ -1,0 +1,31 @@
+id = "clojure-lsp"
+name = "Clojure"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+clj = "clojure"
+cljs = "clojure"
+cljc = "clojure"
+edn = "clojure"
+
+[contributes.lsp.clojure]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.clj]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.cljs]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.cljc]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.edn]
+keywords = ["defn", "defn-", "def", "defmacro", "defmulti", "defmethod", "defrecord", "defprotocol", "deftype", "defonce", "ns", "require", "import", "let", "fn", "if", "if-let", "when", "cond", "case", "do", "loop", "recur", "->", "->>", "true", "false", "nil"]
+comment = "hash"

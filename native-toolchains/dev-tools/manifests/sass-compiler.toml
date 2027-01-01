@@ -1,0 +1,15 @@
+id = "sass-compiler"
+name = "Dart Sass (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sass-compiler]
+label = "SCSS Compile"
+command = "rstudio-devtools sass-compiler {project}"
+requires = ["project"]
+
+[contributes.run.sass-compiler]
+label = "SCSS Compile"
+command = "rstudio-devtools sass-compiler {project}"
+requires = ["project"]

@@ -1,0 +1,55 @@
+id = "typescript-lsp"
+name = "TypeScript & JavaScript"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+ts = "typescript"
+tsx = "typescript"
+mts = "typescript"
+cts = "typescript"
+js = "javascript"
+jsx = "javascript"
+mjs = "javascript"
+cjs = "javascript"
+
+[contributes.lsp.typescript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.lsp.javascript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.ts]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.tsx]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.mts]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.cts]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "new", "this", "extends", "implements", "interface", "type", "enum", "namespace", "declare", "public", "private", "protected", "readonly", "abstract", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.js]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.jsx]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.mjs]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"
+
+[contributes.grammars.cjs]
+keywords = ["function", "class", "const", "let", "var", "import", "export", "default", "async", "await", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "this", "typeof", "instanceof", "extends", "super", "true", "false", "null", "undefined"]
+comment = "slash"

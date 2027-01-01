@@ -1,0 +1,16 @@
+id = "elm-lsp"
+name = "Elm"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+elm = "elm"
+
+[contributes.lsp.elm]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.elm]
+keywords = ["module", "port", "exposing", "import", "as", "type", "alias", "if", "then", "else", "case", "of", "let", "in", "where"]
+comment = "dash"

@@ -1,0 +1,15 @@
+id = "snippet-lint"
+name = "Snippet JSON Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.snippet-lint]
+label = "Snippet Lint"
+command = "rstudio-devtools snippet-lint {project}"
+requires = ["project"]
+
+[contributes.run.snippet-lint]
+label = "Snippet Lint"
+command = "rstudio-devtools snippet-lint {project}"
+requires = ["project"]

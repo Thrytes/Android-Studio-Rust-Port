@@ -1,0 +1,15 @@
+id = "svelte-a11y-lint"
+name = "Svelte A11y Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.svelte-a11y-lint]
+label = "Svelte A11y"
+command = "rstudio-devtools svelte-a11y-lint {project}"
+requires = ["project"]
+
+[contributes.run.svelte-a11y-lint]
+label = "Svelte A11y"
+command = "rstudio-devtools svelte-a11y-lint {project}"
+requires = ["project"]

@@ -1,0 +1,16 @@
+id = "csharp-lsp"
+name = "C#"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+cs = "csharp"
+
+[contributes.lsp.csharp]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.cs]
+keywords = ["using", "namespace", "class", "struct", "interface", "enum", "record", "delegate", "event", "public", "private", "protected", "internal", "static", "virtual", "override", "abstract", "sealed", "partial", "async", "await", "return", "if", "else", "for", "foreach", "while", "switch", "case", "try", "catch", "finally", "throw", "new", "var", "true", "false", "null"]
+comment = "slash"

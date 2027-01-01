@@ -1,0 +1,15 @@
+id = "kubeconform"
+name = "kubeconform"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.kubeconform]
+label = "kubeconform"
+command = "rstudio-devtools kubeconform {project}"
+requires = ["project"]
+
+[contributes.run.kubeconform]
+label = "kubeconform"
+command = "rstudio-devtools kubeconform {project}"
+requires = ["project"]

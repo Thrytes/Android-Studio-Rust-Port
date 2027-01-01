@@ -1,0 +1,7 @@
+<section id="hero" class="container">
+  <h1 class="title">Rust Studio</h1>
+  <ul class="items">
+    <li class="item">Fast</li>
+    <li class="item">Native</li>
+  </ul>
+</section>

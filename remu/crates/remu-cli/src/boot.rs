@@ -17,6 +17,8 @@ pub struct BootArgs {
     pub cmdline: Option<String>,
     /// Guest RAM in MiB.
     pub ram_mib: u64,
+    /// Experimental xAPIC boot count.
+    pub vcpus: u32,
     /// Boot timeout.
     pub timeout: Duration,
     /// Print all boot events.
@@ -64,6 +66,12 @@ pub struct BootArgs {
     pub bootconfig: Option<PathBuf>,
     /// Repeatable `key=value` bootconfig entries.
     pub bootprops: Vec<(String, String)>,
+    /// Attach the opt-in virtio-balloon device (implies reclaimable RAM).
+    pub balloon: bool,
+    /// Enable conservative automatic memory-pressure ballooning (implies `--balloon`).
+    pub balloon_auto: bool,
+    /// Optional host control file polled for manual balloon target updates (MiB).
+    pub balloon_control: Option<PathBuf>,
 }
 
 impl BootArgs {
@@ -74,6 +82,7 @@ impl BootArgs {
             initrd: None,
             cmdline: None,
             ram_mib: 512,
+            vcpus: 1,
             timeout: Duration::from_secs(30),
             verbose: false,
             disks: Vec::new(),
@@ -98,6 +107,9 @@ impl BootArgs {
             dump_fb: None,
             bootconfig: None,
             bootprops: Vec::new(),
+            balloon: false,
+            balloon_auto: false,
+            balloon_control: None,
         };
         let mut kernel_set = false;
         let mut index = 0;
@@ -123,6 +135,15 @@ impl BootArgs {
                 }
                 "--initrd" => parsed.initrd = Some(PathBuf::from(take_value("--initrd")?)),
                 "--cmdline" => parsed.cmdline = Some(take_value("--cmdline")?),
+                "--vcpus" => {
+                    let n = take_value("--vcpus")?
+                        .parse()
+                        .map_err(|_| "--vcpus expects 1, 2 or 4".to_string())?;
+                    parsed.vcpus = remu_core::hypervisor::VmConfig::new()
+                        .with_processor_count(n)
+                        .validate_processor_count()
+                        .map_err(|e| e.to_string())?;
+                }
                 "--ram-mib" => {
                     parsed.ram_mib = take_value("--ram-mib")?
                         .parse()
@@ -222,6 +243,14 @@ impl BootArgs {
                 "--bootconfig" => {
                     parsed.bootconfig = Some(PathBuf::from(take_value("--bootconfig")?));
                 }
+                "--balloon" => parsed.balloon = true,
+                "--balloon-auto" => {
+                    parsed.balloon = true;
+                    parsed.balloon_auto = true;
+                }
+                "--balloon-control" => {
+                    parsed.balloon_control = Some(PathBuf::from(take_value("--balloon-control")?));
+                }
                 "--bootprop" => {
                     let value = take_value("--bootprop")?;
                     let (key, val) = value
@@ -246,8 +275,21 @@ impl BootArgs {
         if !kernel_set {
             return Err("`--kernel <path>` is required".to_owned());
         }
+        #[cfg(feature = "gfxstream")]
+        if parsed.balloon && parsed.gfxstream_live {
+            return Err("accelerated ballooning blocked pending GPU pins".into());
+        }
+        if parsed.balloon
+            && (parsed.ram_mib > 3072 || (parsed.balloon_auto && parsed.balloon_control.is_some()))
+        {
+            return Err("balloon lab requires software, <=3072 MiB and one control mode".into());
+        }
         if parsed.serial_in && parsed.control_stdin {
             return Err("--control-stdin conflicts with --serial-in".into());
+        }
+        #[cfg(feature = "gfxstream")]
+        if parsed.vcpus > 4 && parsed.gfxstream_live {
+            return Err("live gfxstream supports at most 4 vCPUs".into());
         }
         Ok(parsed)
     }
@@ -287,7 +329,7 @@ impl remu_gpu::experimental::aperture::LiveAperture for WhpxLiveAperture {
 pub fn run(args: &BootArgs) -> ExitCode {
     #[cfg(windows)]
     {
-        windows_boot(args)
+        windows_boot(args, None, None)
     }
     #[cfg(not(windows))]
     {
@@ -298,7 +340,11 @@ pub fn run(args: &BootArgs) -> ExitCode {
 }
 
 #[cfg(windows)]
-fn windows_boot(args: &BootArgs) -> ExitCode {
+pub(crate) fn windows_boot(
+    args: &BootArgs,
+    adb_listener: Option<std::net::TcpListener>,
+    stop_file: Option<PathBuf>,
+) -> ExitCode {
     use remu_core::hypervisor::{Hypervisor, VmConfig};
     use remu_machine::machine;
     use remu_whpx::WhpxHypervisor;
@@ -331,6 +377,9 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let vm_config = VmConfig::new()
+        .with_processor_count(args.vcpus)
+        .with_local_apic(true);
     let mut config = BootConfig::new(kernel)
         .with_ram_size(args.ram_mib * 1024 * 1024)
         .with_timeout(args.timeout);
@@ -339,6 +388,21 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
     }
     if let Some(cmdline) = &args.cmdline {
         config = config.with_cmdline(cmdline.clone());
+    }
+    if args.vcpus > 1
+        && !config
+            .cmdline
+            .split_whitespace()
+            .any(|opt| opt.starts_with("tsc_early_khz="))
+    {
+        let khz = match backend.processor_clock_khz() {
+            Ok(khz) => khz,
+            Err(e) => {
+                eprintln!("experimental SMP clock query failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        config.cmdline.push_str(&format!(" tsc_early_khz={khz}"));
     }
     for (path, read_only) in &args.disks {
         config = config.with_disk(path.clone(), *read_only);
@@ -353,6 +417,11 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
     }
     if args.console_ports > 0 {
         config = config.with_console_ports(args.console_ports);
+    }
+    if args.balloon_auto {
+        config = config.with_balloon_auto(true);
+    } else if args.balloon {
+        config = config.with_balloon(true);
     }
     if args.bootconfig.is_some() || !args.bootprops.is_empty() {
         let mut bc = match &args.bootconfig {
@@ -437,6 +506,28 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
     } else {
         None
     };
+    let mut control = control;
+    if let Some(path) = stop_file {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let flag = control.get_or_insert_with(|| std::sync::Arc::new(AtomicBool::new(false)));
+        let flag = std::sync::Arc::downgrade(flag);
+        if std::thread::Builder::new()
+            .name("instance-stop".into())
+            .spawn(move || {
+                while let Some(stop) = flag.upgrade() {
+                    if path.is_file() {
+                        stop.store(true, Ordering::Release);
+                        break;
+                    }
+                    drop(stop);
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            })
+            .is_err()
+        {
+            return ExitCode::FAILURE;
+        }
+    }
     let adb_port = args.adb_port;
     if let Some(port) = adb_port {
         println!("  adb         127.0.0.1:{port}");
@@ -570,6 +661,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
             }));
         }
         let audio_volume = args.audio_volume;
+        let balloon_control = args.balloon_control.clone();
         let audio_control =
             remu_virtio::snd::AudioControl::new(audio_volume, false, args.microphone && args.audio);
         let sensors_handle = machine::SensorsHandle::default();
@@ -608,6 +700,13 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
             args.gfxstream_dll
                 .clone()
                 .or_else(|| std::env::var_os("REMU_GFXSTREAM_DLL").map(PathBuf::from))
+                .or_else(|| {
+                    std::env::current_exe()
+                        .ok()?
+                        .parent()
+                        .map(|p| p.join("renderer/gfxstream_backend.dll"))
+                        .filter(|p| p.is_file())
+                })
         } else {
             None
         };
@@ -622,9 +721,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                 Box<dyn remu_core::hypervisor::VirtualMachine>,
                 Option<remu_gpu::experimental::Gpu3d>,
             ) = if let Some(dll) = win_gfxstream_dll {
-                let concrete = match remu_whpx::WhpxVm::create_live(
-                    &VmConfig::default().with_local_apic(true),
-                ) {
+                let concrete = match remu_whpx::WhpxVm::create_live(&vm_config) {
                     Ok(v) => v,
                     Err(error) => {
                         notifier.request_close();
@@ -654,9 +751,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                     }
                 }
             } else {
-                let vm = match WhpxHypervisor::new()
-                    .create_vm(&VmConfig::default().with_local_apic(true))
-                {
+                let vm = match WhpxHypervisor::new().create_vm(&vm_config) {
                     Ok(vm) => vm,
                     Err(error) => {
                         notifier.request_close();
@@ -666,16 +761,16 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                 (vm, None)
             };
             #[cfg(not(feature = "gfxstream"))]
-            let vm =
-                match WhpxHypervisor::new().create_vm(&VmConfig::default().with_local_apic(true)) {
-                    Ok(vm) => vm,
-                    Err(error) => {
-                        notifier.request_close();
-                        return Err(error);
-                    }
-                };
+            let vm = match WhpxHypervisor::new().create_vm(&vm_config) {
+                Ok(vm) => vm,
+                Err(error) => {
+                    notifier.request_close();
+                    return Err(error);
+                }
+            };
             let mut console = StdoutConsole;
             let options = machine::BootOptions {
+                adb_listener,
                 adb_port,
                 input: Some(input),
                 display: Some(display_worker),
@@ -689,6 +784,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                 gpu_lab,
                 shutdown: shutdown.clone(),
                 shutdown_deadline: Duration::from_secs(10),
+                balloon_control_file: balloon_control,
             };
             let res = machine::boot_owned_with_options(
                 vm,
@@ -721,6 +817,13 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                 .gfxstream_dll
                 .clone()
                 .or_else(|| std::env::var_os("REMU_GFXSTREAM_DLL").map(PathBuf::from))
+                .or_else(|| {
+                    std::env::current_exe()
+                        .ok()?
+                        .parent()
+                        .map(|p| p.join("renderer/gfxstream_backend.dll"))
+                        .filter(|p| p.is_file())
+                })
                 .ok_or_else(|| "missing --gfxstream-dll (or REMU_GFXSTREAM_DLL)".to_owned());
             let dll = match dll {
                 Ok(p) => p,
@@ -729,14 +832,13 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let concrete =
-                match remu_whpx::WhpxVm::create_live(&VmConfig::default().with_local_apic(true)) {
-                    Ok(v) => v,
-                    Err(error) => {
-                        eprintln!("error: could not create the virtual machine: {error}");
-                        return ExitCode::FAILURE;
-                    }
-                };
+            let concrete = match remu_whpx::WhpxVm::create_live(&vm_config) {
+                Ok(v) => v,
+                Err(error) => {
+                    eprintln!("error: could not create the virtual machine: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let aperture = match concrete.live_aperture() {
                 Ok(a) => a,
                 Err(e) => {
@@ -758,7 +860,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                 }
             }
         } else {
-            let vm = match backend.create_vm(&VmConfig::default().with_local_apic(true)) {
+            let vm = match backend.create_vm(&vm_config) {
                 Ok(vm) => vm,
                 Err(error) => {
                     eprintln!("error: could not create the virtual machine: {error}");
@@ -768,7 +870,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
             (vm, None)
         };
         #[cfg(not(feature = "gfxstream"))]
-        let vm = match backend.create_vm(&VmConfig::default().with_local_apic(true)) {
+        let vm = match backend.create_vm(&vm_config) {
             Ok(vm) => vm,
             Err(error) => {
                 eprintln!("error: could not create the virtual machine: {error}");
@@ -795,6 +897,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
             &mut console,
             serial_input.as_mut(),
             machine::BootOptions {
+                adb_listener,
                 adb_port,
                 stop: control,
                 network,
@@ -806,6 +909,7 @@ fn windows_boot(args: &BootArgs) -> ExitCode {
                 gpu_lab,
                 shutdown: shutdown.clone(),
                 shutdown_deadline,
+                balloon_control_file: args.balloon_control.clone(),
                 ..Default::default()
             },
         ) {

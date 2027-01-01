@@ -1,0 +1,28 @@
+id = "toml-toolkit-lsp"
+name = "TOML Toolkit"
+version = "0.2.0"
+api = 305
+description = "Demonstrates LSP, formatter, filetype mapping, and grammar contributions."
+author = "Rust Studio Examples"
+license = "MIT OR Apache-2.0"
+category = "Build & Productivity"
+platforms = ["windows", "linux", "macos"]
+capabilities = ["spawn", "project-read", "project-write"]
+tags = ["toml", "lsp", "formatter"]
+
+[contributes.lsp.toml]
+command = "taplo"
+args = ["lsp", "stdio"]
+
+[contributes.formatters.toml]
+label = "Taplo Format"
+command = "taplo"
+args = ["fmt", "-"]
+extensions = ["toml"]
+
+[contributes.filetypes]
+toml = "toml"
+
+[contributes.grammars.toml]
+keywords = ["true", "false"]
+comment = "hash"

@@ -4,10 +4,12 @@
 //! read-only with respect to host configuration: it never enables Windows
 //! features, changes firmware settings or requests privileges.
 
+mod api;
 mod audio_win;
 mod boot;
 mod developer;
 mod info;
+mod instances;
 mod renderer;
 mod smoke;
 
@@ -20,6 +22,10 @@ USAGE:
     remu <COMMAND> [OPTIONS]
 
 COMMANDS:
+    capabilities       JSON protocol, backend and guest preflight
+    api app|instances  JSON envelope for finite operations (see RUST_STUDIO_INTEGRATION.md)
+    devices list --json  Active REMU sessions with live ADB endpoints
+    instances          create/configure/list/status/stop/remove
     info               Show host CPU, hypervisor and backend capabilities
     renderer [software-2d | gfxstream ABSOLUTE_DLL | auto ABSOLUTE_DLL]
                        Probe host renderer and isolated controlq (requires --features gfxstream)
@@ -36,6 +42,9 @@ COMMANDS:
                        Start prepared Android 17 (portable or workspace layout)
     reset-userdata --yes
                        Factory-reset the writable userdata image (destructive)
+    app [--port N] preflight APK... | resolve PACKAGE | inspect PACKAGE | pid PACKAGE | restart COMPONENT
+    app [--port N] jdwp | profile-tools | instrument PACKAGE/RUNNER | debug-forward LOCAL PID
+    app [--port N] forward LOCAL REMOTE | reverse REMOTE LOCAL | unforward LOCAL | unreverse REMOTE
     app [--port N] connect|disconnect|ready|wait|list
     app [--port N] install APK | install-split APK... | launch PACKAGE/.ACTIVITY | deploy APK PACKAGE/.ACTIVITY
     app [--port N] clear PACKAGE | push LOCAL REMOTE | pull REMOTE LOCAL | paste TEXT | battery
@@ -52,8 +61,7 @@ BOOT OPTIONS:
     --disk <path>[:ro]
                        attach a raw disk image (repeatable; :ro for read-only)
     --window           interactive native framebuffer
-    --gpu-backend NAME virtio-gpu backend (only `software-2d`, the default;
-                       accelerated backends are not implemented)
+    --gpu-backend NAME software-2d (default), gfxstream with accelerated build
     --adb-port N       authenticated loopback ADB via guest vsock
     --net              enable user-mode IPv4 NAT networking (virtio-net)
     --no-net           disable networking (default for `remu boot`)
@@ -66,14 +74,14 @@ BOOT OPTIONS:
 START OPTIONS:
     --profile NAME     low-memory (1536 MiB), balanced (2048 MiB, default),
                        performance (4096 MiB)
+    --vcpus <n>       experimental SMP (1 default, 2 or 4)
     --ram-mib <n>      guest RAM override in MiB (32..=65536)
     --display NAME     lightweight (576x1280@240), balanced (720x1600@320,
                        default), high-res (1080x2400@480), landscape (1024x768@160)
     --display-size WxH custom display resolution (128..=4096 per axis)
     --display-dpi N    custom Android lcd_density (80..=960)
     --headless         run without the native display window
-    --gpu-backend NAME virtio-gpu backend (only `software-2d`, the default;
-                       accelerated backends are not implemented)
+    --gpu-backend NAME software-2d (default), gfxstream with accelerated build
     --no-net           disable networking (default for `remu boot`)
     --net-host-loopback
                        explicitly allow guest access to host 127.0.0.1 via 10.0.2.2
@@ -115,6 +123,8 @@ fn dispatch(args: &[String]) -> Result<ExitCode, String> {
             )?;
             Ok(ExitCode::SUCCESS)
         }
+        Some("capabilities") => Ok(api::capabilities()),
+        Some("api") => Ok(api::run(&args[1..])),
         Some("info") => Ok(info::run_info()),
         Some("check") => Ok(info::run_check()),
         Some("smoke") => {
@@ -122,6 +132,8 @@ fn dispatch(args: &[String]) -> Result<ExitCode, String> {
             Ok(smoke::run(steps))
         }
         Some("start") => developer::start(&args[1..]),
+        Some("devices") => instances::devices(&args[1..]),
+        Some("instances") => instances::run(&args[1..]),
         Some("reset-userdata") => developer::reset_userdata(&args[1..]),
         Some("app") => developer::app(&args[1..]).map_err(|e| e.to_string()),
         Some("boot") => {

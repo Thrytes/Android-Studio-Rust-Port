@@ -1,0 +1,15 @@
+id = "dprint"
+name = "dprint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.dprint]
+label = "dprint check"
+command = "rstudio-devtools dprint --check {project}"
+requires = ["project"]
+
+[contributes.run.dprint]
+label = "dprint check"
+command = "rstudio-devtools dprint --check {project}"
+requires = ["project"]

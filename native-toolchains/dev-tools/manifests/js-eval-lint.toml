@@ -1,0 +1,15 @@
+id = "js-eval-lint"
+name = "JS Unsafe Pattern Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.js-eval-lint]
+label = "JS Eval Lint"
+command = "rstudio-devtools js-eval-lint {project}"
+requires = ["project"]
+
+[contributes.run.js-eval-lint]
+label = "JS Eval Lint"
+command = "rstudio-devtools js-eval-lint {project}"
+requires = ["project"]

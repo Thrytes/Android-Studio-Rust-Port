@@ -1,0 +1,15 @@
+id = "web-vitals-hints"
+name = "Core Web Vitals Hints"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.web-vitals-hints]
+label = "Web Vitals Hints"
+command = "rstudio-devtools web-vitals-hints {project}"
+requires = ["project"]
+
+[contributes.run.web-vitals-hints]
+label = "Web Vitals Hints"
+command = "rstudio-devtools web-vitals-hints {project}"
+requires = ["project"]

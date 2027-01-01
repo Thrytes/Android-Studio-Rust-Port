@@ -91,6 +91,20 @@ impl WhpxHypervisor {
         Self
     }
 
+    /// TSC frequency in kHz for partitions without a clock override.
+    /// Linux can use this when early PIT calibration is unreliable.
+    pub fn processor_clock_khz(&self) -> Result<u32> {
+        let hz = query_capability(
+            WHvCapabilityCodeProcessorClockFrequency,
+            size_of::<u64>() as u32,
+        )
+        .map_err(|e| hypervisor_call("WHvGetCapability(ProcessorClockFrequency)", e))?;
+        u32::try_from(hz / 1000)
+            .ok()
+            .filter(|&khz| khz != 0)
+            .ok_or_else(|| Error::InvalidState(format!("invalid WHPX processor clock {hz} Hz")))
+    }
+
     /// Probes WHPX and returns detailed capability information.
     ///
     /// This is a read-only operation: it never changes host settings.

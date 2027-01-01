@@ -76,6 +76,7 @@ pub(super) struct Deferred {
     pub head: u16,
     pub writable: Vec<Descriptor>,
     pub response: Vec<u8>,
+    pub _pins: Vec<remu_core::DmaPin>,
 }
 impl VirtioGpu {
     /// Call from the owner event loop, independent of any new guest kick.
@@ -97,8 +98,14 @@ impl VirtioGpu {
             return Ok(false);
         }
         let Some(done) = self.deferred.take() else {
+            if let Some(flag) = &self.deferred_signal {
+                flag.store(false, std::sync::atomic::Ordering::Release);
+            }
             return Ok(false);
         };
+        if let Some(flag) = &self.deferred_signal {
+            flag.store(false, std::sync::atomic::Ordering::Release);
+        }
         let publish = write_response(memory, &done.writable, &done.response)
             .and_then(|len| self.control.add_used(memory, done.head, len));
         if publish.is_err() {
@@ -396,3 +403,5 @@ pub fn verify_shared(session: Gpu3d) -> Check<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::mock_session;

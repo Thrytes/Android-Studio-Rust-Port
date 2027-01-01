@@ -1,0 +1,12 @@
+id = "rstudio-java"
+name = "Java + Android language plugin"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+java = "java"
+
+[contributes.lsp.java]
+command = "rstudio-java-lsp"
+args = []

@@ -1,0 +1,15 @@
+id = "emoji-code-lint"
+name = "Emoji in Code Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.emoji-code-lint]
+label = "Emoji Lint"
+command = "rstudio-devtools emoji-code-lint {project}"
+requires = ["project"]
+
+[contributes.run.emoji-code-lint]
+label = "Emoji Lint"
+command = "rstudio-devtools emoji-code-lint {project}"
+requires = ["project"]

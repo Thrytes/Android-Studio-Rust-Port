@@ -1,0 +1,5 @@
+@startuml
+class RustStudio
+participant User
+User -> RustStudio : open
+@enduml

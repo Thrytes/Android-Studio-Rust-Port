@@ -1,0 +1,15 @@
+id = "compose-lint"
+name = "Jetpack Compose Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.compose-lint]
+label = "Compose Lint"
+command = "rstudio-devtools compose-lint {project}"
+requires = ["project"]
+
+[contributes.run.compose-lint]
+label = "Compose Lint"
+command = "rstudio-devtools compose-lint {project}"
+requires = ["project"]

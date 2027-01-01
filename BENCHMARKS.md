@@ -375,6 +375,55 @@ Limitations:
   `docs/performance-comparison-2026-12-28.md` report (single runs, small
   fixture).
 
+## 2026-12-31 performance checks (release binaries, 2026-12-30 build)
+
+Harness: `docs/performance-audit-current/measure_perf.py` (Win32 process
+sampling, stdlib only). Full report and raw data:
+`docs/performance-audit-current/REPORT.md`, `results.json`, `measurements.csv`.
+Machine: Windows 11 10.0.26300, 12 logical CPUs (AMD Ryzen 5 5500GT class),
+15.3 GB RAM, rustc 1.99.1. Binaries: `target/release/rust-studio.exe`
+(28,709,376 B, 2026-12-30 21:30:56, sha256_16 `43c82f82557f0cb2`),
+`target/release/rstudio.exe` (10,249,728 B, 2026-12-30 22:58:14, sha256_16
+`1d735f0f9943936d`). Both predate in-flight edits made 2026-12-31 18:35-18:52 by
+the plugin agent; the plugin agent was also compiling in the shared target
+directory during parts of the run, so timings are upper bounds. No cargo
+command used the shared target directory.
+
+| Case | Runs | Median | Samples |
+|---|---:|---:|---|
+| GUI first visible window, cold | 3 | 21.7 ms | 42.8 / 21.6 / 21.7 |
+| GUI first visible window, warm | 3 | 44.1 ms | 44.3 / 42.9 / 44.1 |
+| GUI first visible window, with `fixtures/variants-app` arg | 1 | 66.1 ms | 66.1 |
+| GUI idle private memory, cold | 3 | 98.99 MB | 91.68 / 98.99 / 99.01 |
+| GUI idle working set, cold | 3 | 86.62 MB | 110.16 / 86.56 / 86.62 |
+| GUI idle CPU after 2 s settle (8 s sample) | 3 | 0.000 % of total capacity | 0.066 / 0.000 / 0.000 |
+| Process tree | 7 (all runs) | 1 process | no children |
+| CLI `--help` | 3 | 16.6 ms | 17.5 / 16.6 / 14.9 |
+| CLI `inspect --project fixtures/variants-app --json` | 3 | 30.9 ms | 30.9 / 38.7 / 28.6 |
+| CLI `open --project fixtures/variants-app --json` | 3 | 3,507.6 ms | 3,507.6 / 3,583.3 / 3,356.7 (real Gradle wrapper; compile load) |
+| MCP process start | 1 | 8.6 ms | - |
+| MCP `initialize` / `tools/list` | 1 / 1 | 6.5 ms / 6.8 ms | 87 tools |
+| MCP `shutdown` | 1 | 2.1 ms | exit 0, no leftover process |
+| MCP tool calls (16 fast tools) | 3 each | 0.2-9.8 ms | see report table |
+| MCP `emulator_list` | 3 | 141.9 ms | 167.4 / 141.9 / 131.0 |
+| MCP `device_list` | 3 | 237.6 ms | 583.4 / 237.6 / 232.5 |
+| MCP `plugin_catalog` | 3 | **4,656.2 ms** | 4,656.2 / 4,882.1 / 3,906.0 |
+| MCP background job start / status / ping / cancel / final | 1 | 9.9 / 0.2 / 0.1 / 0.2 / 0.3 ms | stub 19 s Gradle task; final `cancelled` with `done: true` |
+
+Measured bottleneck exposed today: MCP `plugin_catalog` (about 200 entries)
+takes 3.9-4.9 s per call, versus 1.4 ms for `list_plugins`. It is not fixed in
+this pass because the plugin catalog and MCP plugin tool files were being
+edited concurrently by the plugin agent. The GUI-thread version of catalog
+resolution was already removed earlier (`legacy_sync_catalog_plugin_rows_200`
+7,923.7 ms -> 0.708 ms first frame).
+
+Not rerun today (prior dated evidence stays in the sections above): large
+1k/10k/50k/100k project tiers, micro-benchmark suite, Android Studio
+comparison, native LSP memory, REMU. The large-tier numbers predate the
+2026-12-28 phase-2 `studio.rs` integration (background project watch,
+`IncrementalIndex`, close cleanup, full project walk), so post-integration
+large-project open/reopen and idle memory are still unmeasured.
+
 ## Rules
 
 - Measure optimized binaries (`cargo build --release`), same hardware, power

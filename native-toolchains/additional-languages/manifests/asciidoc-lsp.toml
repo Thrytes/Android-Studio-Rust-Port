@@ -1,0 +1,26 @@
+id = "asciidoc-lsp"
+name = "AsciiDoc (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+adoc = "asciidoc"
+asciidoc = "asciidoc"
+asc = "asciidoc"
+
+[contributes.lsp.asciidoc]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.adoc]
+keywords = ["include", "ifdef", "ifndef", "endif", "image", "table", "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+comment = "slash"
+
+[contributes.grammars.asciidoc]
+keywords = ["include", "ifdef", "ifndef", "endif", "image", "table", "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+comment = "slash"
+
+[contributes.grammars.asc]
+keywords = ["include", "ifdef", "ifndef", "endif", "image", "table", "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+comment = "slash"

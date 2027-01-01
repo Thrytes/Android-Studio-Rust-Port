@@ -1,0 +1,16 @@
+id = "prisma-lsp"
+name = "Prisma"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+prisma = "prisma"
+
+[contributes.lsp.prisma]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.prisma]
+keywords = ["model", "enum", "view", "type", "datasource", "generator", "provider", "url", "env", "relationMode", "previewFeatures"]
+comment = "slash"

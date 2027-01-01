@@ -1,0 +1,15 @@
+id = "r8-rules-advisor"
+name = "R8 Keep Rules Advisor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.r8-rules-advisor]
+label = "R8 Advisor"
+command = "rstudio-devtools r8-rules-advisor {project}"
+requires = ["project"]
+
+[contributes.run.r8-rules-advisor]
+label = "R8 Advisor"
+command = "rstudio-devtools r8-rules-advisor {project}"
+requires = ["project"]

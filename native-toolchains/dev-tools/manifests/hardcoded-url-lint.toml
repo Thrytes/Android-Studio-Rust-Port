@@ -1,0 +1,15 @@
+id = "hardcoded-url-lint"
+name = "Hardcoded HTTP URL Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.hardcoded-url-lint]
+label = "HTTP URL Lint"
+command = "rstudio-devtools hardcoded-url-lint {project}"
+requires = ["project"]
+
+[contributes.run.hardcoded-url-lint]
+label = "HTTP URL Lint"
+command = "rstudio-devtools hardcoded-url-lint {project}"
+requires = ["project"]

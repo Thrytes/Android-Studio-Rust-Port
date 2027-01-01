@@ -11,6 +11,28 @@ pub(super) struct Ring {
     published: bool,
 }
 
+impl Ring {
+    pub(super) fn sleeping_with_input(&self) -> bool {
+        let Some((slot, ptr)) = self.mapping else {
+            return false;
+        };
+        if !self.published || slot.size() != asg::SIZE {
+            return false;
+        }
+        let read = |offset: usize| {
+            // SAFETY: the device thread owns the current page-aligned mapping.
+            // Only fixed aligned u32 ring fields inside its first two pages
+            // are sampled. No guest offset or payload is dereferenced.
+            unsafe { AtomicU32::from_ptr(ptr.as_ptr().add(offset).cast()).load(Ordering::Acquire) }
+        };
+        read(asg::HOST_STATE) == asg::HostState::NeedNotify as u32
+            && read(asg::CONFIG_IN_ERROR) == 0
+            && [asg::TO_HOST_OFFSET, asg::TO_HOST_LARGE_OFFSET]
+                .into_iter()
+                .any(|base| read(base + asg::WRITE) != read(base + asg::READ))
+    }
+}
+
 fn vm_error(e: impl std::fmt::Display) -> String {
     format!("WHPX GPU aperture: {e}")
 }
@@ -273,16 +295,21 @@ impl Native {
                     return Err("ASG not initialized".into());
                 }
                 if self.live_aperture.is_some() {
+                    static PINGS: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
                     let cfg = snapshot_config();
-                    eprintln!(
-                        "[gpu-lab] live ASG ping: ring {id} read={} write={} consumed={} guest_write={} state={:?} err={}",
-                        read(asg::READ),
-                        read(asg::WRITE),
-                        cfg.host_consumed_pos,
-                        cfg.guest_write_pos,
-                        asg::HostState::from_raw(read(asg::HOST_STATE)),
-                        cfg.in_error,
-                    );
+                    let n = PINGS.fetch_add(1, Ordering::Relaxed);
+                    if n < 5 || cfg.in_error != 0 {
+                        eprintln!(
+                            "[gpu-lab] live ASG ping #{n}: ring {id} read={} write={} consumed={} guest_write={} state={:?} err={}",
+                            read(asg::READ),
+                            read(asg::WRITE),
+                            cfg.host_consumed_pos,
+                            cfg.guest_write_pos,
+                            asg::HostState::from_raw(read(asg::HOST_STATE)),
+                            cfg.in_error,
+                        );
+                    }
                     return Ok(());
                 }
                 let start = Instant::now();
@@ -312,4 +339,36 @@ impl Native {
         }
         Ok(())
     }
+}
+
+#[test]
+fn wake_requires_published_mapped_sleeping_ring_with_input() {
+    let mut words = vec![0_u32; asg::SIZE as usize / 4];
+    let mut ring = Ring {
+        size: asg::SIZE,
+        map_info: 1,
+        initialized: true,
+        published: true,
+        mapping: Some((
+            Slot::new(0, asg::SIZE).unwrap(),
+            NonNull::new(words.as_mut_ptr().cast()).unwrap(),
+        )),
+    };
+    assert!(!ring.sleeping_with_input());
+    words[asg::WRITE / 4] = 8;
+    assert!(ring.sleeping_with_input());
+    words[asg::HOST_STATE / 4] = asg::HostState::Rendering as u32;
+    assert!(!ring.sleeping_with_input());
+    words[asg::HOST_STATE / 4] = 0;
+    words[asg::READ / 4] = 8;
+    words[(asg::TO_HOST_LARGE_OFFSET + asg::WRITE) / 4] = 4;
+    assert!(ring.sleeping_with_input());
+    words[asg::CONFIG_IN_ERROR / 4] = 1;
+    assert!(!ring.sleeping_with_input());
+    words[asg::CONFIG_IN_ERROR / 4] = 0;
+    ring.published = false;
+    assert!(!ring.sleeping_with_input());
+    ring.published = true;
+    ring.mapping = None;
+    assert!(!ring.sleeping_with_input());
 }

@@ -1,0 +1,13 @@
+[package]
+name = "dart-vm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Original Rust-native Dart compiler IR, bytecode VM, core stdlib subset, and dart-rust CLI"
+
+[dependencies]
+dart-syntax = { path = "../dart-syntax" }
+
+[[bin]]
+name = "dart-rust"
+path = "src/main.rs"

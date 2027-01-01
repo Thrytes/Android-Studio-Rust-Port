@@ -1,0 +1,15 @@
+id = "vector-drawable-lint"
+name = "Vector Drawable Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.vector-drawable-lint]
+label = "Vector Lint"
+command = "rstudio-devtools vector-drawable-lint {project}"
+requires = ["project"]
+
+[contributes.run.vector-drawable-lint]
+label = "Vector Lint"
+command = "rstudio-devtools vector-drawable-lint {project}"
+requires = ["project"]

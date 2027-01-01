@@ -253,6 +253,8 @@ pub struct ExceptionInfo {
 pub enum ExitReason {
     /// The guest executed `hlt`.
     Halt,
+    /// A local APIC retired a level-triggered vector.
+    ApicEoi(u8),
     /// The guest accessed an I/O port.
     IoPort(IoPortAccess),
     /// The guest accessed memory that the hypervisor could not translate.
@@ -286,6 +288,7 @@ pub enum ExitReason {
 impl fmt::Display for ExitReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ApicEoi(v) => write!(f, "APIC EOI {v}"),
             Self::Halt => f.write_str("halt"),
             Self::IoPort(io) => write!(
                 f,

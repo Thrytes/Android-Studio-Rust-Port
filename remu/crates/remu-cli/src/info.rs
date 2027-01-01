@@ -46,7 +46,10 @@ fn print_graphics() {
         "Capsets advert",
         yes_no(caps.capset_advertised)
     );
-    println!("  {:<17} guest acceleration unavailable", "Accelerated");
+    println!(
+        "  {:<17} opt-in only after renderer validation",
+        "Accelerated"
+    );
     println!(
         "  {:<17} {}",
         "Gfxstream probe",
@@ -156,7 +159,7 @@ fn print_backend() {
 }
 
 #[cfg(windows)]
-fn backend_status() -> (bool, String) {
+pub(crate) fn backend_status() -> (bool, String) {
     use remu_whpx::WhpxHypervisor;
 
     let info = WhpxHypervisor::new().probe_detailed();
@@ -164,7 +167,7 @@ fn backend_status() -> (bool, String) {
 }
 
 #[cfg(not(windows))]
-fn backend_status() -> (bool, String) {
+pub(crate) fn backend_status() -> (bool, String) {
     (
         false,
         "the WHPX backend is only available on Windows".to_owned(),

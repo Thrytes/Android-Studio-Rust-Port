@@ -1,0 +1,15 @@
+id = "sql-destructive-guard"
+name = "SQL Destructive Guard"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-destructive-guard]
+label = "SQL Guard"
+command = "rstudio-devtools sql-destructive-guard {project}"
+requires = ["project"]
+
+[contributes.run.sql-destructive-guard]
+label = "SQL Guard"
+command = "rstudio-devtools sql-destructive-guard {project}"
+requires = ["project"]

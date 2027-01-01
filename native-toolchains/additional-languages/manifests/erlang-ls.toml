@@ -1,0 +1,26 @@
+id = "erlang-ls"
+name = "Erlang"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+erl = "erlang"
+hrl = "erlang"
+escript = "erlang"
+
+[contributes.lsp.erlang]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.erl]
+keywords = ["module", "export", "import", "record", "behaviour", "behavior", "define", "undef", "ifdef", "ifndef", "endif", "spec", "type", "opaque", "callback", "case", "of", "end", "fun", "when", "receive", "after", "try", "catch", "begin", "if", "else"]
+comment = "dash"
+
+[contributes.grammars.hrl]
+keywords = ["module", "export", "import", "record", "behaviour", "behavior", "define", "undef", "ifdef", "ifndef", "endif", "spec", "type", "opaque", "callback", "case", "of", "end", "fun", "when", "receive", "after", "try", "catch", "begin", "if", "else"]
+comment = "dash"
+
+[contributes.grammars.escript]
+keywords = ["module", "export", "import", "record", "behaviour", "behavior", "define", "undef", "ifdef", "ifndef", "endif", "spec", "type", "opaque", "callback", "case", "of", "end", "fun", "when", "receive", "after", "try", "catch", "begin", "if", "else"]
+comment = "dash"

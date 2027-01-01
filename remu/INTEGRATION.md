@@ -546,8 +546,8 @@ the full evidence.
   (`127.0.0.1:15555`); without ADB the panel degrades gracefully.
 - Host webcam preview is opt-in, local-only, no recording/transmission, and
   releases the device on Stop, opt-in clear, panel close and shutdown.
-- No snapshots or hardware 3D GPU acceleration; next work is Phase 10E hardware
-  GPU acceleration (see `AI_HANDOFF.md` and `GRAPHICS_ARCHITECTURE.md`).
+- Snapshots remain unavailable. The default executable uses software-2d.
+  The experimental Windows graphics path is described below.
 - Real-Gradle/device tests stay `#[ignore]`d; verification is offline on the
   local host.
 
@@ -559,6 +559,17 @@ isolated renderer and control-queue test only. Capture stdout and stderr.
 An explicit failure returns nonzero. `renderer auto ABSOLUTE_DLL` can exit
 successfully after software fallback, so check the reported renderer.
 A fresh invocation starts a fresh native lifetime. Never reload the DLL
-in the IDE or treat a device reset as a native restart. The production
-`start` and `boot` commands still reject `--gpu-backend gfxstream`.
-No integration API promises accelerated Android or live renderer switching.
+in the IDE or treat a device reset as a native restart. The default executable rejects
+`--gpu-backend gfxstream`. See the opt-in path below.
+There is no live renderer switching API.
+
+## 10E.2E.2 opt-in live graphics
+
+Use a fresh feature-enabled process for each Android VM and pass
+`start --gpu-backend gfxstream --gfxstream-dll ABSOLUTE_DLL` with the
+separately built and pinned renderer. Preserve the default executable
+for independent software fallback. The same control-stdin, authenticated
+ADB and synced shutdown flows apply. Check SurfaceFlinger GLES identity
+and the gpu-lab profile. The 2D subdevice footer alone is insufficient
+to identify a live accelerated session. See GPU_ACCELERATION_HANDOFF.md
+section 34 for the build, tests and limits.

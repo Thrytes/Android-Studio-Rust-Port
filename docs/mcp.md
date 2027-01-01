@@ -1,281 +1,291 @@
 # Rust Studio MCP server
 
-`rstudio mcp` serves Rust Studio's project inspection and direct control tools
-over the Model Context Protocol (MCP) on standard input and output. It is for
-editor agents and other local MCP clients that need to read, edit, build, run
-and manage plugins without opening the GUI or moving the mouse.
+`rstudio mcp` serves Rust Studio's project, editor, language, build, device,
+debugger and plugin tools over the Model Context Protocol (MCP) on standard
+input and output. It is for local agents and MCP clients that work without a
+mouse or keyboard, with or without the GUI.
 
-The server has no GUI dependency: every tool runs headlessly against the
-project folder and the per-user plugin folder. Commands run hidden, in the
-project root, with a timeout.
+The server implementation lives in `src/mcp/` (`mod.rs`, `state.rs`, `jobs.rs`
+and the `tools_*.rs` modules). It reuses the same library services as the IDE:
+`studio::Document`, the project index and structure parser, inspections,
+`lsp::LspClient`, plugin registry and catalog code, the Gradle wrapper, `adb`,
+the Android SDK locator and the JDWP debugger client.
 
 ## Starting the server
-
-Build the CLI and put the binary on `PATH` (or call it by full path):
 
 ```powershell
 cargo build --locked --release
 rstudio mcp
 ```
 
-`mcp` takes no project: every project tool call carries its own `project`
-argument. It accepts two optional flags that `rstudio --help` does not list:
+`mcp` takes no project path. Every project-scoped tool call carries its own
+`project` or `workspace` argument.
 
-- `--session <DIR>` - read a live editor session's published snapshot from
-  `DIR` instead of trusting stale disk contents.
+Optional flags:
+
+- `--session <DIR>` - read a live IDE session snapshot from `DIR`.
 - `--token <VALUE>` - required with `--session`; the session's access token.
 
-Without `--session`, `workspace_sync` runs the project's Gradle wrapper exactly
-like `rstudio sync`. With a live session, `workspace_sync`, `find_symbol` and
-`read_source` prefer the session's unsaved buffers; `type_hierarchy` and
-`change_impact` always read the files on disk. The direct control tools
-(`write_source`, `run_command`, plugin tools) operate on disk and child
-processes; they do not need a live session.
+Without `--session`, the server is fully headless: it reads and writes disk,
+starts hidden child processes and talks to adb/JDWP when available. With a
+live session, the MCP server reads the IDE's published snapshot (open buffers
+and project root) instead of stale disk contents. The snapshot is read-only:
+MCP editing tools refuse to overwrite a differing unsaved live buffer unless
+the call passes `force: true`, and open live documents cannot be edited or
+saved through the MCP editor model. Live IDE editing (driving the GUI buffer
+directly) is not implemented.
 
-The server runs until standard input closes and exits `0`.
+## Transport and protocol
 
-## Transport
+- Newline-delimited JSON-RPC 2.0 over stdio: one JSON object per line.
+- **stdout carries protocol messages only.** Logs go to stderr.
+- Supported protocol versions: `2025-06-18`, `2025-03-26`, `2024-11-05`.
+  An unsupported requested version falls back to `2024-11-05`.
+- Server name `rstudio`, version `0.2.0`.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`,
+  `resources/list`, `resources/templates/list`, `resources/read`,
+  `prompts/list`, `logging/setLevel`, and the notification
+  `notifications/cancelled`.
+- Structured tool results (`structuredContent`) are emitted for protocol
+  `2025-06-18`; older versions get `content` text and `isError` only.
+- Progress: a `progressToken` in `_meta` produces `notifications/progress`
+  messages before and after the tool runs.
+- Cancellation: `notifications/cancelled` with a `requestId` marks the queued
+  request; the server answers `-32800 request cancelled`. A running child job
+  can be stopped separately with `job_cancel`.
+- Resources: `rstudio://capabilities` (mode, versions, availability,
+  limitations) and `rstudio://tools` (the tool catalogue).
+- Malformed JSON lines are dropped. Invalid params return JSON-RPC `-32602`;
+  execution failures return `-32603`; unknown methods/tools return `-32601`.
 
-- Newline-delimited JSON-RPC 2.0 over stdio: one JSON object per line on
-  stdin, one response per line on stdout.
-- There is no LSP-style `Content-Length` framing.
-- Blank lines are ignored. A line that is not valid JSON is dropped.
-- Requests with an `id` get exactly one response with the same `id`.
-  Notifications (no `id`, such as `notifications/initialized`) get none.
-- **stdout carries protocol responses only.** Logs and diagnostics go to
-  stderr, so a client may parse stdout as JSON line by line.
-- Protocol version: `2024-11-05`. Server name: `rstudio`, version `0.2.0`.
-- The `initialize` result includes `instructions` that describe the direct
-  control tools to an agent.
+Requests are handled in arrival order on one worker thread. Background jobs,
+logcat streams and JDWP attach use their own child processes or sockets, so
+the reader thread stays free to accept cancellation notifications.
 
-## Lifecycle examples
+## Tool inventory (87 tools, 7 categories)
 
-Initialize request:
+Call `get_capabilities` (or read `rstudio://capabilities`) for the live
+availability and reasons for this machine.
 
-```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"example","version":"1.0"}}}
-```
+### Workspace (8)
 
-Initialize response:
+`workspace_open`, `workspace_close`, `workspace_status`, `workspace_sync`,
+`workspace_list_modules`, `workspace_list_files`, `workspace_refresh`,
+`workspace_get_configuration`.
 
-```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"rstudio","version":"0.2.0"},"instructions":"Rust Studio headless control. ..."}}
-```
+`workspace_open` detects the project kind (`android-gradle`, etc.), loads live
+IDE buffers when configured, and returns a workspace id (`ws1`, ...). Closing
+removes its documents, stops its LSP client and cancels its running jobs;
+dirty documents require `force: true`.
 
-The client normally sends `{"jsonrpc":"2.0","method":"notifications/initialized"}`
-next; it receives no response.
+### Files and editor (17)
 
-List the tools:
+`inspect_problems`, `read_source`, `write_source`, `create_file`,
+`apply_text_edits`, `rename_file`, `delete_file`, `search_files`,
+`find_in_files`, `editor_list_documents`, `editor_open_document`,
+`editor_get_document`, `editor_save_document`, `editor_close_document`,
+`editor_get_selection`, `editor_apply_edit`, `run_command`.
 
-```json
-{"jsonrpc":"2.0","id":2,"method":"tools/list"}
-```
+The editor model uses `rstudio::studio::Document`, so encoding, dirty state,
+undo history and version checks match the IDE. `apply_text_edits` and
+`editor_apply_edit` take 0-based lines and UTF-16 columns and apply all edits
+to the original text. `editor_apply_edit` and `editor_save_document` accept
+`expected_version`; a mismatch returns `-32602 version conflict`.
+`read_source` prefers open live buffers over disk.
 
-Call a tool:
+### Language (14)
 
-```json
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_symbol","arguments":{"project":"C:/work/app","query":"MainActivity"}}}
-```
+`find_symbol`, `document_symbols`, `workspace_symbols`, `get_diagnostics`,
+`get_hover`, `go_to_definition`, `find_references`, `get_completions`,
+`get_code_actions`, `apply_code_action`, `rename_symbol`, `format_document`,
+`type_hierarchy`, `change_impact`.
 
-```json
-{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"MainActivity [class] C:/work/app/app/src/main/java/com/example/MainActivity.kt:12\n"}],"isError":false}}
-```
+- Native analysis: project index, structure parser, inspections, type
+  hierarchy and change impact. These are marked `approximate: true` or
+  `source: local-inspections` where they are text-based.
+- `document_symbols` uses the local outline first (XML, Java, Kotlin). For
+  files it does not parse (for example Python, Nim, Go), it falls back to an
+  installed plugin language server's `textDocument/documentSymbol` and returns
+  `source: "lsp", approximate: false` when the server answers.
+- LSP-backed: hover, definition, references, completion, code actions, apply
+  code action, rename and formatting. The server starts Kotlin LSP for
+  Kotlin/Java files when available, otherwise a plugin language server that
+  matches the file's type.
+- Native file plugin: when the `rstudio-files` plugin is installed and its
+  executable resolves (PATH or `%APPDATA%\RustStudio\tools\bin`), its plugin
+  manifest supplies the language id for JSON, YAML, TOML, INI, XML, Markdown,
+  HTML, CSS, Dockerfile, Makefile, Bash, SQL, GraphQL, Lua, HCL, Protocol
+  Buffers, CMake, Properties, CSV/TSV, EditorConfig, Mermaid, DOT, GLSL, WGSL
+  and Starlark, including special names such as `Dockerfile`, `Makefile`,
+  `GNUmakefile`, `CMakeLists.txt`, `.editorconfig`, `.bashrc`, `BUILD` and
+  `WORKSPACE`. `format_document` dispatches CSV/TSV, JSON, XML, YAML and
+  Markdown through that server before its built-in formatters. If the plugin
+  or server is unavailable, the tool says so (`available:false` or an explicit
+  error/fallback); it never invents semantic results.
+- Native additional-language plugins: 74 generated manifests (73 existing
+  catalog ids plus `asciidoc-lsp`) share one bundled `rstudio-lang-lsp.exe`
+  (2,140,160 bytes, SHA-256
+  `ef15f5b09132bff569f2e744af1cf60159137bf3880589589d5e803986884384`).
+  Installing one through `install_plugin` writes the native manifest, keeps
+  any original external manifest as `plugin.external.toml`, copies the shared
+  executable once to the managed tools folder, and reports `ready: true`.
+  Routing uses the manifest `contributes.filetypes`, so extensions such as
+  `nim`, `pas`, `adb`, `d`, `odin`, `hx`, `groovy`, `dhall`, `rkt`, `fnl`,
+  `adoc`, `ps1`, `vhd`, `sv`, `cue`, `bicep`, `robot` and `cairo` work without
+  extra host aliases. These servers are lexical/structural only (symbols,
+  diagnostics, hover, completion, same-document definition/references,
+  conservative formatting, incremental sync); they are not compiler-level
+  semantic replacements for external servers, which remain available and are
+  restored on uninstall.
+- `format_document` built-in fallbacks: JSON, XML, Java, Kotlin and SQL.
+  Formatting an open document updates its buffer without saving; formatting a
+  closed file writes atomically to disk.
 
-## Tools
+### Builds and jobs (13)
 
-| Tool | Arguments | Returns |
-| --- | --- | --- |
-| `workspace_sync` | `project` (string, required) | Without a session: text summary of the Gradle model - project path, Gradle and AGP versions, every variant (`label -> applicationId [task]`) and library modules. With a live session: `session <pid> (<N> open document(s)):` and the open document paths. |
-| `inspect_problems` | `project` (string, required) | One line per finding, `path:line: severity [rule] message`, then `N finding(s)`. |
-| `find_symbol` | `project`, `query` (both required) | Up to 50 `name [kind] path:line` matches from the project index, a `... N more` line when truncated, or `no symbol matching <query>`. |
-| `read_source` | `project`, `path`, `line` (required, 1-based); `context` (optional, default 3, max 1000) | Header `path:line (lines A-B of N)` followed by numbered lines `N: text`. `path` must resolve inside `project`. |
-| `type_hierarchy` | `project`, `type` (both required) | `Name: X supertype(s), Y subtype(s)` followed by indented tree nodes `Name <- parent`. |
-| `change_impact` | `project`, `symbol` (both required) | Impact summary, then one `path:line [kind] text` per dependent and a `tests:` line when probable tests were found. |
-| `write_source` | `project`, `path`, `content` (all required) | Creates or overwrites one file inside the project root. Creates parent folders. Returns `wrote N byte(s) to <relative path>`. Refuses paths that escape the project root and paths that name a directory. |
-| `run_command` | `project` (required); `argv` array or `command` string; `timeout_secs` (optional, default 60, 1..=600) | Runs one hidden child in the project root. Returns `command: ...`, `exit code: N` (or `timed out after Ns`), `--- stdout ---` and `--- stderr ---`. A non-zero exit or timeout sets `isError: true`. |
-| `list_plugins` | `plugins_dir` (optional; default `%APPDATA%\RustStudio\plugins`) | Installed plugins with enabled/disabled state, registry summary and errors, and each manifest's lsp, dap, run, template, toolwindow, command and filetype contributions. |
-| `plugin_catalog` | `plugins_dir` (optional) | Every built-in catalog entry with installed state and whether its language server is on `PATH`, including the install hint when missing. |
-| `search_plugins` | `query` (optional); `plugins_dir` (optional) | Marketplace search (built-in catalog plus the external `RUSTUDIO_MARKETPLACE` JSON listing) over name, id, publisher, description and tags, with installed state. Empty `query` lists everything. |
-| `install_plugin` | `id` (required); `plugins_dir` (optional) | Installs one built-in catalog manifest into the plugin folder and returns `Installed <name> (<id>).` |
-| `set_plugin_enabled` | `id`, `enabled` (required); `plugins_dir` (optional) | Enables or disables an installed plugin by creating or removing its `disabled` marker. |
-| `run_plugin` | `project`, `key` (required); `plugin` (optional when keys collide); `values` (optional object of strings); `timeout_secs` (optional, default 60, 1..=600); `plugins_dir` (optional) | Expands a plugin-contributed run configuration (for example `flutter`, `python`, `typescript`, `go`, `cargo`, `cmake`) and runs it hidden in the project root. Returns `plugin:`, `run:`, `command:`, exit code and stdout/stderr. A non-zero exit or timeout sets `isError: true`. |
+`gradle_list_tasks`, `gradle_get_model`, `gradle_sync`, `gradle_run_task`,
+`build_project`, `clean_project`, `run_tests`, `get_test_results`,
+`get_build_diagnostics`, `job_get_status`, `job_get_output`, `job_cancel`,
+`job_list`.
 
-All tools return MCP text content:
+Jobs run hidden as background processes and return a `job_id` immediately.
+`job_get_status` reports `queued`, `running`, `succeeded`, `failed`,
+`cancelled` or `timed_out` with exit code and timing. `job_get_output` reads
+incrementally with `cursor`/`next_cursor` and is bounded by `max_lines` and
+`max_bytes`. `job_cancel` kills the process tree; cancelling a finished job
+reports `already_done: true`. `get_test_results` parses JUnit XML reports;
+`get_build_diagnostics` parses compiler/Gradle output into structured
+diagnostics and needs no `project` argument when `job_id` is given.
 
-```json
-{"content":[{"type":"text","text":"..."}],"isError":false}
-```
+### Android devices, emulators and logcat (11)
 
-`isError` is `true` when a command or plugin run exits non-zero or times out.
-Protocol errors use the JSON-RPC `error` object described below.
+`device_list`, `device_get_info`, `emulator_list`, `emulator_start`,
+`emulator_stop`, `app_install`, `app_launch`, `app_stop`, `logcat_start`,
+`logcat_read`, `logcat_stop`.
 
-### Direct control examples
+`adb` discovery order: explicit `adb` argument, `RSTUDIO_MCP_ADB`, then the SDK
+(`ANDROID_SDK_ROOT`, `ANDROID_HOME`, `%LOCALAPPDATA%\Android\Sdk`). An invalid
+`RSTUDIO_MCP_ADB` or SDK override is reported as unavailable instead of
+silently using another SDK. When adb or the emulator is missing, list tools
+return `available:false` with a reason. `logcat_start` starts a background
+stream; `logcat_read` returns incremental lines from a cursor; `logcat_stop`
+stops and removes the stream.
 
-Write a file without the GUI:
+### Debugger (13)
 
-```json
-{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"write_source","arguments":{"project":"C:/work/app","path":"main.py","content":"print('hello from mcp')\n"}}}
-```
+`debug_start`, `debug_attach`, `debug_status`, `debug_stop`,
+`debug_set_breakpoint`, `debug_remove_breakpoint`, `debug_continue`,
+`debug_pause`, `debug_step_over`, `debug_step_into`, `debug_step_out`,
+`debug_get_stack`, `debug_get_variables`.
 
-Run a direct command (preferred; no shell):
+`debug_attach` accepts either a direct JDWP `address` (`host:port`) or uses
+`adb` + `pidof` + `adb forward`. `debug_start` starts the app with `-D` and
+attaches. Sessions keep real JDWP state (threads, frames, breakpoints,
+variables). Breakpoints take a project-relative `path` and 1-based `line`;
+conditional breakpoints are rejected with `-32602`. `debug_get_stack` reads
+the paused thread's frames and resolves method names, source files and line
+tables through JDWP. `debug_stop` clears requests, removes owned adb forwards
+and drops the connection.
 
-```json
-{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run_command","arguments":{"project":"C:/work/app","argv":["python","main.py"],"timeout_secs":30}}}
-```
+### Plugins (10)
 
-Run a shell command line (used only when `argv` is absent):
+`list_plugins`, `plugin_catalog`, `search_plugins`, `install_plugin`,
+`set_plugin_enabled`, `plugin_get_status`, `plugin_verify`, `plugin_reload`,
+`plugin_list_commands`, `run_plugin`.
 
-```json
-{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"run_command","arguments":{"project":"C:/work/app","command":"python main.py && echo done"}}}
-```
+`plugin_get_status` reports installed plugins, state, readiness and
+verification summary. `plugin_verify` probes a catalog plugin (real LSP
+initialize or `--version`) and refuses disabled plugins. `plugin_reload`
+reloads metadata from the plugins folder. `run_plugin` runs declared run
+configurations hidden with placeholder `values` and `{project}`.
 
-`argv` commands resolve `PATH` and Windows `.bat`/`.cmd` shims through the same
-resolver as plugin children, so `["flutter","--version"]` or
-`["npm","test"]` work without a shell.
-
-Inspect and install plugins:
-
-```json
-{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_plugins","arguments":{}}}
-```
-
-```json
-{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"install_plugin","arguments":{"id":"python-lsp"}}}
-```
-
-```json
-{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"plugin_catalog","arguments":{}}}
-```
-
-Run a plugin run configuration headlessly:
-
-```json
-{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"run_plugin","arguments":{"project":"C:/work/app","key":"python"}}}
-```
-
-```json
-{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"run_plugin","arguments":{"project":"C:/work/flutter_app","key":"flutter","values":{"device":"emulator-5554"}}}}
-```
-
-`values` supplies placeholders such as `device` or `vm_service`. The project
-root is always supplied as `{project}`. A `requires` entry that is missing
-(for example `Flutter Run` without `values.device`) is refused with a message
-that names the value to pass.
+All 74 native additional-language plugins are available through these tools:
+`plugin_catalog` shows `server: "rstudio-lang-lsp"`, `install_plugin` writes
+the manifest/backup/shared binary, `plugin_get_status` reports `ready`,
+`plugin_verify` performs the initialize handshake, and `set_plugin_enabled`
+removes/restores routing.
 
 ## Error codes
 
-| Code | Meaning | Examples |
+| Code | Meaning |
+| --- | --- |
+| `-32601` | Method or tool not found |
+| `-32602` | Invalid params: missing project/query/path/line/content/key, unknown id/job/workspace/session, path escape, version conflict, disabled/nonexistent plugin, conditional breakpoint |
+| `-32603` | Execution failure: resolution/write failure, rejected session snapshot, Gradle wrapper missing, adb/JDWP failure, LSP start failure |
+| `-32800` | Request cancelled |
+
+## Headless versus live-session capabilities
+
+| Area | Headless (`rstudio mcp`) | Live session (`--session`) |
 | --- | --- | --- |
-| `-32601` | Method not found | An unknown JSON-RPC method such as `tools/unknown`. |
-| `-32602` | Invalid params | Missing tool name, missing or nonexistent `project`, missing `query`/`path`/`line`/`content`/`key`, `line` 0 or past EOF, a path outside the project root, a missing plugin placeholder value, an unknown tool id or unknown run key. |
-| `-32603` | Execution failure | A project root or file could not be resolved or written, a session snapshot was rejected, the Gradle sync failed, a command could not start, or a plugin folder is unreadable. |
+| Workspace inspect/sync | Reads disk, runs wrapper | Reads snapshot and disk; `workspace_sync` uses snapshot |
+| Read file/source | Disk or MCP editor buffer | Live unsaved buffer wins over disk |
+| Symbols/diagnostics/hover/navigation/formatting | Native services and LSP over disk/MCP buffers | Read-only over live text; formatting of live documents is refused |
+| `write_source`, `apply_text_edits`, editor tools | Edits disk or MCP editor model | Refuses to overwrite differing live buffers unless `force:true`; live docs are read-only |
+| Builds, jobs, run_command | Execute hidden children | Same (disk) |
+| Devices, emulator, logcat | adb/SDK children | Same |
+| Debugger | Real JDWP TCP or adb forward | Same |
+| Plugins | Plugin folder operations | Same |
+| GUI buffer editing | Not applicable | Not implemented |
 
-A command that starts and exits non-zero is a normal tool result with
-`isError: true` and the exit code in the text. A command that exceeds
-`timeout_secs` is killed (including its child processes on Windows) and returns
-`isError: true` with `timed out after Ns` and the captured output.
+## Security model and limits
 
-Invalid path example:
-
-```json
-{"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"path escapes the project root: ../../secret.txt"}}
-```
-
-Malformed JSON input is dropped without a response because there is no
-request id to answer.
-
-## Security model
-
-- **Local trusted capability.** The MCP server runs with the user's
-  permissions. `run_command` executes the program or shell command the caller
-  supplies; it is not sandboxed and asks for no confirmation. `run_plugin`
-  executes commands from installed plugin manifests. Only expose this server
-  to clients you trust.
-- **Project-root scoped edits.** `write_source` canonicalises the project root
-  and the nearest existing ancestor, refuses `..` escapes and symlinks that
-  leave the root, and refuses directory targets. It overwrites files in place
-  without an undo log.
-- **Hidden children.** Commands and plugin runs use `processext::hide_window`,
-  so no console window flashes over the desktop. They run with the project
-  root as the working directory and stdin closed.
-- **Bounded output and time.** Each captured stream is capped at 64 KiB with a
-  truncation note. `timeout_secs` is limited to 600; on timeout the child
-  process tree is killed (Windows `taskkill /T /F`, then `kill`).
-- **Read-only inspection tools.** `find_symbol`, `read_source`,
-  `type_hierarchy`, `change_impact` and `inspect_problems` never write project
-  files and never spawn a process.
-  Without a session snapshot, `workspace_sync` runs the project's own Gradle
-  wrapper for configuration, exactly like `rstudio sync`, so Gradle may update
-  its caches and build metadata.
-- **Plugin folder control.** `install_plugin` only writes one of the built-in
-  catalog manifests and refuses an existing install. `set_plugin_enabled` only
-  creates or removes the `disabled` marker file of an already installed plugin.
-  `list_plugins`, `plugin_catalog` and `run_plugin` read manifests and execute
-  only the run configurations those manifests declare.
-- **No device access by the MCP server itself.** The server does not call adb
-  or install APKs. A plugin run configuration may call a tool that does.
-- Paths and source text are treated as untrusted input: parsers are bounded
-  and return errors instead of panicking.
-
-## End-to-end PowerShell example
-
-Pipe one `tools/call` request into the server and read the single response
-line:
-
-```powershell
-$request = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_symbol","arguments":{"project":"C:/work/app","query":"MainActivity"}}}'
-$request | rstudio mcp
-```
-
-To keep a session open, write requests to the server's stdin and read stdout
-line by line instead of piping one line:
-
-```powershell
-$process = Start-Process rstudio -ArgumentList 'mcp' -NoNewWindow -PassThru -RedirectStandardInput request.txt -RedirectStandardOutput response.txt
-$process.WaitForExit()
-Get-Content response.txt
-```
-
-One file with two requests - write a Python file and run it:
-
-```powershell
-@'
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write_source","arguments":{"project":"C:/work/app","path":"hello.py","content":"print(6 * 7)\n"}}}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_command","arguments":{"project":"C:/work/app","argv":["python","hello.py"]}}}
-'@ | Set-Content request.txt
-Get-Content request.txt | rstudio mcp
-```
+- The server runs with the user's permissions. `run_command`, `run_plugin`
+  and build jobs are not sandboxed and ask for no confirmation.
+- Project-root edits canonicalise paths and refuse `..` escapes, symlinks
+  that leave the root and directory targets.
+- Child processes run hidden, with project root as cwd, stdin closed, bounded
+  output (64 KiB per command capture) and a timeout (1..=600 s).
+- Symbol, type, impact and structure results are text-scanner/parser
+  approximations, not compiler semantic analysis.
+- `gradle_sync` cancellation is cooperative; the underlying Gradle process
+  keeps its own timeout.
+- Conditional breakpoints and breakpoint log templates are not exposed yet.
+- `run_plugin` executes run configurations only; plugin tool windows and
+  commands are listed but not started.
+- Real hardware verification (physical device, emulator boot, real app
+  debugging) is separate from the automated tests; see the handoff document.
 
 ## Automated test evidence
 
-- `cargo test --locked --bin rstudio` covers `write_source` (create, overwrite,
-  escape and directory refusals), `run_command` (argv, shell, non-zero exit and
-  timeout kill), and the plugin tools (list, install, catalog, enable/disable,
-  run).
-- `tests/cli.rs` test `mcp_direct_tools_write_run_and_manage_plugins_without_the_gui`
-  starts the real `rstudio mcp` process and exercises `tools/list`,
-  `write_source`, both refusal and success paths, `run_command`, `list_plugins`,
-  `run_plugin`, `install_plugin`, `set_plugin_enabled` and `plugin_catalog`
-  over stdio without a GUI.
-- The existing read-only MCP tests remain in `src/main.rs` and `tests/cli.rs`
-  (`mcp_lists_tools_and_reports_unknown_methods`,
-  `find_symbol_agrees_between_the_cli_and_the_gui_index`).
+- `cargo test --locked --test mcp` drives a real `rstudio mcp` process over
+  stdio with a small blocking MCP client (10 tests). It includes
+  `native_language_plugin_tools_work_over_mcp`: install `python-lsp` over MCP,
+  external backup, status/verify, workspace lifecycle, LSP-backed
+  `document_symbols`, hover, completion, definition, references, diagnostics
+  (`source: rstudio-lang-lsp`), formatting and disable/enable routing. Other
+  cases cover: protocol versions, tool
+  discovery (all 87 tools), structured results, progress notifications,
+  resources, ping/errors; workspace open/status/list/modules/close; read and
+  precise edits; editor model versions, conflict, save, close; diagnostics;
+  create/search/rename/delete; Gradle jobs with a stub wrapper (success,
+  failure diagnostics, JUnit results, cancellation, input validation);
+  fake-adb device list/info/launch/stop/logcat/stop cleanup and unavailable
+  SDK reporting; a fake JDWP server for attach, breakpoints, pause, stack
+  frames, removal, second attach failure, stop; live-session snapshot
+  read-only and buffer precedence; plugin status/commands/reload/verify/run;
+  and the native file plugin language/formatting path over MCP.
+- `native-toolchains/file-plugins/tests/host/client.rs` links the host `rlib`
+  and exercises the installed plugin through `Studio::open_tab`,
+  `lsp_hover_at_caret`, `lsp_format_active`, catalog installation and the
+  managed executable.
+- `tests/native_languages.rs` (3 tests) is the host integration matrix for
+  all 74 generated manifests: catalog id/language/filetypes, shared binary
+  checksum, marketplace installation, single shared executable copy,
+  `Studio::open_tab`, symbols, hover, completion, definition, references,
+  formatting, incremental edits, diagnostics, disable/enable/uninstall and
+  provider switching.
+- `native-toolchains/file-plugins`: `cargo test --locked`,
+  `tests/host/check.rs`, `tests/wire.py` (all language/formatter wire cases)
+  and the host `cargo test --locked --test plugins` suite.
 
-## Limits
+## Manual and hardware verification still needed
 
-- Symbol, type and impact results are text-scanner approximations, not a
-  compiler or a resolved Kotlin type system.
-- `workspace_sync` needs a project with a Gradle wrapper unless a live session
-  snapshot is supplied; inspection tools work on any existing directory.
-- `run_command` and `run_plugin` return after the command exits or its timeout
-  expires; they are not an interactive terminal (stdin is closed) and do not
-  stream output while running.
-- A `run_plugin` run configuration that starts a long-lived process (for
-  example `flutter run`) is killed at the timeout. Use it for short commands;
-  long-running device sessions still use the GUI or `rstudio run`.
-- `run_plugin` executes run configurations only; plugin tool windows and
-  plugin-declared commands are listed by `list_plugins` but are not started by
-  this tool yet.
-- The MCP server exposes tools only: no prompts, resources, sampling or
-  notifications beyond the protocol handshake. It does not drive an already
-  open GUI window; use the CLI tools or the GUI for interactive device work.
+- Real Gradle build/sync against an Android project with a working JDK and
+  warm Gradle cache (automated tests use a stub wrapper).
+- Real Android device or emulator: install/launch/stop, logcat, emulator
+  start/stop (automated tests use `fake-adb`).
+- Real JDWP session against a debuggable APK (automated test uses an
+  in-process fake JDWP endpoint).
+- Interactive GUI checks: hover/format in the editor, marketplace install
+  button, provider switching and reload, undo/unsaved buffers.

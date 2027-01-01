@@ -2,6 +2,9 @@
 //! and below the IOAPIC/local APIC. Never part of usable RAM.
 pub const BASE: u64 = 0xd800_0000;
 pub const LENGTH: u64 = 64 << 20;
+/// Extra address space for fragmentation of long-lived Android GEM maps.
+/// No backing is allocated by advertising this range.
+pub const LIVE_LENGTH: u64 = 96 << 20;
 pub const PAGE: u64 = 4096;
 pub const MAX_BLOB: u64 = 16 << 20;
 
@@ -13,11 +16,17 @@ pub struct Slot {
 }
 impl Slot {
     pub fn new(offset: u64, size: u64) -> Option<Self> {
+        Self::within(offset, size, LENGTH)
+    }
+    pub(super) fn live(offset: u64, size: u64) -> Option<Self> {
+        Self::within(offset, size, LIVE_LENGTH)
+    }
+    fn within(offset: u64, size: u64, length: u64) -> Option<Self> {
         if size == 0
             || size > MAX_BLOB
             || !offset.is_multiple_of(PAGE)
             || !size.is_multiple_of(PAGE)
-            || offset.checked_add(size)? > LENGTH
+            || offset.checked_add(size)? > length
         {
             return None;
         }
@@ -38,7 +47,7 @@ impl Slot {
 }
 
 /// Maps a page-aligned host-owned backing pointer into a live VM's
-/// guest-physical SHM aperture `[BASE, BASE + LENGTH)`.
+/// guest-physical SHM aperture `[BASE, BASE + LIVE_LENGTH)`.
 ///
 /// # Safety
 /// Callers must keep `host_ptr..host_ptr+size` alive, aligned, and unmoved

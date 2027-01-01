@@ -1,0 +1,15 @@
+id = "absolute-path-lint"
+name = "Absolute Path Detector"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.absolute-path-lint]
+label = "Absolute Paths"
+command = "rstudio-devtools absolute-path-lint {project}"
+requires = ["project"]
+
+[contributes.run.absolute-path-lint]
+label = "Absolute Paths"
+command = "rstudio-devtools absolute-path-lint {project}"
+requires = ["project"]

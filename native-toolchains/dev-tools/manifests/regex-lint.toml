@@ -1,0 +1,15 @@
+id = "regex-lint"
+name = "Regex ReDoS Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.regex-lint]
+label = "Regex Lint"
+command = "rstudio-devtools regex-lint {project}"
+requires = ["project"]
+
+[contributes.run.regex-lint]
+label = "Regex Lint"
+command = "rstudio-devtools regex-lint {project}"
+requires = ["project"]

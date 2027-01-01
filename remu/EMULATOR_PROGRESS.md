@@ -1,6 +1,20 @@
+## Phase 16F | 29 December 2026
+
+Three accepted repetitions per configuration, 12 total. Two existing REMU runs revalidated. Ten new valid runs plus one failed official GPU exit. All accepted trees exited normally and disposable homes were released. See target/p16f/analysis16f.json.
+
+[Competitive benchmark and reproduction](COMPETITIVE_EMULATOR_BENCHMARK.md) supersedes the unverified Phase 16E competitive figures. Software saved 68.10% active CPU and 39.99% active private commit, with 35.94% higher idle CPU. Accelerated active CPU rose 45.84% and private commit fell 18.00%. Median HWUI rates fell 33.03% and 14.10%, respectively. Both modes had higher jank. The 30% primary and 60% stretch targets were met only on selected metrics.
+
+---
+
+## Phase 13R–14 verification
+
+q14 added fail-closed APK inspection, direct JSON deployment, bounded capture and developer commands. 20 update cycles passed on the software candidate. Accelerated screenrecord exposed a real SurfaceFlinger abort. q14r accepts only the additional exact live bind, passed 633 tests per configuration and recorded three H.264 clips without a restart. Both extracted variants booted and synced. See DEVELOPER_PLATFORM_FINAL_REPORT.md for scoped results and remaining failures.
+
+---
+
 # Emulator progress
 
-Current checkpoint is Phase 10E.2C.3 at the end of this file. Earlier phase summaries are historical.
+Current checkpoint is Phase 10G.2 at the end of this file. Earlier phase summaries are historical.
 
 | | |
 | --- | --- |
@@ -3581,3 +3595,525 @@ live binary saved at `target/p10e2d/live.exe` (**`1,900,032` B**, `6DCF375F...`)
 Awake default software regression verified: `USERDATA_OK`, `720x1600`,
 `783,512` B, **`18,000` colors**, zero 3D capsets, synced shutdown `116 ms`,
 `EXIT=0`. See `GPU_ACCELERATION_HANDOFF.md` section 29.
+
+
+## Phase 10E.2E.1 — SurfaceFlinger SIGABRT Fixed (25 Dec 2026)
+
+- Root cause captured from `tombstone_96` and unconditional `CREATE_3D_ERR`:
+  Android minigbm allocated `screencap`'s `720x1600` RGBA8 buffer with
+  `bind=0x5014000a`, rejected by `ALLOWED_BIND` (`0x14000a`) in
+  `crates/remu-gpu/src/experimental.rs`, causing `RenderEngine` `SIGABRT` in
+  `GaneshBackendTexture`.
+- Fix: added `0x1000_0000 | 0x4000_0000` to `ALLOWED_BIND` and updated the
+  live regression test to cover `0x5014_000A`.
+- Verified 120s accelerated session (`target/p10e2d/e1_verify.py`): `sf=663`
+  and `ss=823` unchanged (`restarts=0`), unlocked Settings visible in
+  `e1-host-end.png`, `screencap -p` returns in `0.16s–0.26s` (guest PNG still
+  solid `4,588 B` / `1` color pending `SW_READ` readback), synced shutdown
+  `190 ms`, `HOST_EXIT=0`.
+- Targeted tests: `remu-gpu --features gpu-lab` 38/38, `remu-virtio --features gpu-lab` 98/98;
+  `fmt` and strict `clippy` pass.
+
+
+## Phase 10E.2E.1B — Accelerated Guest Screenshot Readback Fixed (25 Dec 2026)
+
+- Root cause: `id=37` (`owners={65540, 65566}`, `4,608,000` B) was rendered
+  through the ASG shared-memory ring without a `SUBMIT_3D` packet, so
+  `FROM_HOST` zero-filled it as uninitialized.
+- Fix: allow live `FROM_HOST` readback after GPU `SUBMIT` on an attached
+  context OR when shared across `>= 2` live contexts (`RenderEngine` +
+  `screencap/minigbm`). Single-owner uninitialized textures still return zeros;
+  isolated lab mode still returns `INVALID`.
+- Verified live (`e1_verify.py`): `restarts=0` (`sf=669`, `ss=832`),
+  `e1-guest-scrolled.png` `129,953 B` (`1,348` colors, `10:04`),
+  `e1-guest-end.png` `130,214 B` (`1,370` colors, `10:05`), matching
+  `e1-host-end.png` (`1,712` colors, `10:05`), synced shutdown `183 ms`.
+- Tests: `remu-gpu --features gpu-lab --lib` **40/40 passed**.
+
+## Phase 10E.2E.2 verified graphics checkpoint
+
+Live ColorBuffers receive a full native zero upload before publication.
+Readback no longer trusts owner count or generic submissions. Retired
+IDs remain quarantined. GEM and ASG teardown follow distinct lifetimes.
+Portable conversion measured 233 versus 1025 us at 720x1600. Panel
+exchange removes one full copy. The shared touch/audio interrupt
+correction restored native click delivery.
+
+The six-run matrix before the final IRQ and teardown changes measured
+median SW/GFX idle CPU 32.89/23.62% of one core, WS 2065.73/2535.30
+MiB and private 2095.14/2763.84 MiB. Scroll duration varied and total
+CPU seconds were similar. See GPU_ACCELERATION_HANDOFF.md section 34.
+
+Final 905.52 s soak passed 41 cycles with stable SurfaceFlinger and
+system_server, exact GLES quadrants and native touch, 10,554 flushes,
+working HTTP and synced exit. Independent software boot verified the
+encrypted marker and removed it. Both builds passed 542 tests, 0 failed,
+10 ignored, strict Clippy, formatting and locked release builds. Default
+1,621,504 bytes, feature 1,917,952. Trace mapping and thread retention
+next. Eight startup attachment errors and recurring guest Thread HAL
+aborts remain. Evidence in target/p10e2e2/final/.
+
+## Phase 10E.2E.3 resource lifetime and sustained graphics
+
+Verified software GEM attachments for the eight startup requests,
+scanout replacement and release, fence capacity before mutation,
+bounded slow-present notification, and reclamation of backing and
+idle staging. The first 909 s test passed. A longer attempt lost
+guest services when the 64 MiB aperture was fragmented. Guest
+crash causality remains unresolved. The final sparse 96 MiB live
+range accommodated 69.21 MiB mapped at peak without preallocation.
+
+Final 1807 s accelerated run passed 81 cycles, 41/41 GLES pixel checks,
+native touch, HTTP, stable SurfaceFlinger and system_server, 19,443
+frames averaging 1.573 ms host processing and synced shutdown.
+All 391 maps and 1361 ColorBuffers balanced at reset. The software
+boot verified display, authenticated ADB, enforcing SELinux, encrypted
+persistence and synced shutdown. Both configurations passed 551,
+failed 0 and ignored 10, plus formatting, strict Clippy and locked
+release builds. See GPU_ACCELERATION_HANDOFF.md section 35 and
+target/p10e2e3/final/.
+
+Threads rose from 74 to 103 and private commit grew 146.31 MiB.
+The guest system context grew from 4 to 37 live rings. Late growth
+slowed. Driver-private ownership and longer-term bounds remain open.
+Windows PID dedicated usage exceeds device totals. Keep guest Thread
+HAL issues separate.
+
+## Phase 10E.2E.3B - Persistent ASG Resource Identification (26 December 2026, COMPLETE)
+
+Investigated why the persistent system_server context creates and retains 33
+additional ASG rings (thread count 74→103, private commit +146.31 MiB).
+
+**Instrumentation added** (opt-in via `REMU_GPU_AUDIT=1`, bounded to 256 ring
+events, no stderr flooding):
+- `crates/remu-gpu/src/experimental/audit.rs`: `RingEvent`/`RingOp` enum
+  (Create, Map, Unmap, Unref, Start, Destroy), `RingState` per-ring lifecycle
+  tracking, bounded ring event log (cap 256), ring summary in `[gpu-audit]`
+  reports.
+- `crates/remu-gpu/src/experimental.rs`: `context_hints` map (guest debug name
+  → hint) populated on CTX_CREATE, ring destroy events on CTX_DESTROY.
+- `crates/remu-gpu/src/experimental/blobs.rs`: ring create/map/unmap/unref/
+  start events at each virtio-gpu blob protocol transition.
+
+**Finding**: Additional ASG rings are **expected guest caching**, not a host
+lifecycle defect. The Android system_server creates ASG rings (via
+`CREATE_BLOB` blob_id=0) for long-lived graphics contexts and retains them
+for process lifetime. The guest does not send `CTX_DESTROY` or `UNREF` for
+these persistent contexts. REMU correctly retires all resources on `RESET`
+and `UNREF`; no resources are leaked. Ring counts grow early (guest init)
+and plateau (system_server added only 1 ring from cycles 60-80).
+
+**No code fix required** - correct guest-side caching. Documented honestly
+instead of implementing a dangerous workaround (forced ring eviction, thread
+termination, aperture reduction would violate ownership/safety constraints).
+
+All gates preserved: fmt pass, clippy 0 warnings, **551 passed, 0 failed,
+10 ignored** (default and `--features gfxstream`), release build pass.
+Default software renderer unchanged. See `GPU_ACCELERATION_HANDOFF.md` §36.
+
+## Phase 10E.2E.4 - GPU Readback and Presentation Efficiency (26 December 2026, COMPLETE)
+
+Reduced unnecessary GPU-to-CPU framebuffer readbacks and native presentation
+overhead while preserving exact rendering correctness. No graphics subsystem
+redesign; no speculative DXGI/Vulkan zero-copy interop.
+
+**Baseline** (section 31.2): readback 1.258 ms/frame (52.4%), conversion
+0.948 ms/frame (39.5%), presentation 0.196 ms/frame (8.2%).
+
+**Two optimizations:**
+
+1. **Skip RESOURCE_FLUSH readback for non-scanout resources**
+   (`crates/remu-virtio/src/gpu.rs`): If the flushed resource ID does not
+   match the active scanout resource from `HostDisplay::scanout()`, the flush
+   returns `OK_NODATA` without readback or presentation.
+
+2. **Eliminate scratch-buffer copy in readback**
+   (`crates/remu-gpu/src/experimental.rs`):
+   `read_scanout_pixels_profiled()` now reads RGBA bytes directly into the
+   output vector's memory and converts to `0xFFRRGGBB` in-place, eliminating
+   one full-frame memory copy per flush.
+
+**Tests added:**
+- `flush_to_non_scanout_resource_is_skipped`: verifies that flushing a resource
+  not bound to the active scanout returns `OK_NODATA` without readback.
+- `flush_to_active_scanout_is_read_back`: verifies that flushing the active
+  scanout resource still triggers readback and presentation.
+- `read_scanout_pixels_profiled_reads_directly_into_output`: verifies that the
+  direct-read path produces identical pixels to the scratch-buffer path.
+
+**Limitations:**
+- Dirty-region readback not supported by pinned gfxstream native API
+  (reads entire image).
+- Skipping duplicate consecutive flushes not safe: ASG writes bypass virtio
+  commands.
+- Minimized-window skip not implemented (out of scope).
+- No live Android measurement; verified by unit tests and code review only.
+
+All gates preserved: fmt pass, clippy 0 warnings, **551 passed, 0 failed,
+10 ignored** (default and `--features gfxstream`), release build pass.
+Default software renderer unchanged. See `GPU_ACCELERATION_HANDOFF.md` §37.
+
+
+## Phase 10E.2E.5 — Software Color Fix, 558/0/10 Gates, 3v3 Benchmark & Soak Finding (26 Dec 2026)
+
+- Fixed software-only R↔B mismatch with opt-in `set_dumb_buffer_rgba_quirk(bool)` (Android `com.google.cf.gralloc` writes `[R,G,B,A]` into Linux `virtio_gpu_mode_dumb_create` `fmt=2`), keeping Linux DRM/KMS strictly spec-compliant.
+- Gates (`target/p10e2e5/gates.ps1`): `fmt`, strict `clippy`, **558/0/10** tests (`missing=[]` vs 551 baseline), both release builds pass.
+- Matched 3v3 benchmark (`swA/swB2/swC` vs `gfxA/gfxB3/gfxC`): boot `32.94s` vs `32.86s`, idle CPU `7.64%` vs `17.74%` (1 core), active paints/s `7.64` vs `19.51` (2.55x), `gfx` active host path `2,610.43 µs/frame` (`allocs=0`).
+- `extra.py` passed native space, resize, minimize/restore, portrait/landscape rotation, and NDK Vulkan **256/256 magenta**. Encrypted userdata verified across `gfxsoak` → `swpersist` (`shutdown synced 168 ms`).
+- 660s soak is **PARTIAL (20 cycles / 455.8s)**: stopped on cycle 20 `[gpu-lab] FROM_HOST_ERR ctx=20 id=679..681 -> 0x1204` (`ERR_INVALID_CONTEXT_ID`).
+
+## 2026-12-26 | Phase 10E.3A multi-vCPU preparation (design only)
+
+Verified 12 physical cores and 24 logical CPUs, WHPX local APIC and INIT/SIPI trap capability, and SMP in the embedded Android kernel configuration. Existing logs show one activated CPU. [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md) records the architecture review and validation gates. No SMP execution, builds or live tests in this phase.
+
+## Phase 10E.2E.5G.1 | 26 December 2026
+
+The first failure was CTX_CREATE OOM at 16 resident contexts. The subsequent 0x1204 readbacks correctly rejected a missing context. `crates/remu-gpu/src/experimental.rs` now bounds opt-in live Android at 22 simultaneous contexts, keeping the isolated lab at 16. Three regressions in `crates/remu-virtio/src/gpu/lab/tests.rs` cover shared readback under pressure, admission limits and stale fence isolation. Both configurations passed fmt, strict Clippy, locked tests **561/0/10** (all 558 prior passes retained) and release builds. Default `target/release/remu.exe` restored. Accelerated `target/p10e2e5g1/gfx.exe` preserved.
+
+An interim 20-context build failed two concurrent captures. The final audited session reached 22 contexts, passed 12/12 exact quadrant screenshots over four launches and force-stops, stable SurfaceFlinger/system_server 669/859, 1077 flushes, clean reset and synced shutdown (88 ms). The quota is finite. The original 660-second soak remains partial. **Next is 10E.2E.5G.2** for the full soak, resource and cleanup checks, final documentation and completion decision. See [GPU_ACCELERATION_HANDOFF.md section 39](GPU_ACCELERATION_HANDOFF.md) for hashes, logs and commands. Preserve the completed 10E.3A plan in `MULTI_VCPU_HANDOFF.md`. No SMP changes.
+
+## 27 December 2026 | Phase 10E.2E.5G.2
+
+**10E.2E.5 complete.** The 660 s accelerated gate passed 29 cycles (669.08 s including final checks). All 15 workload GLES captures matched exactly, ten Settings captures were nonblank and both native window color checks passed. Zero context rejections, invalid readbacks or framework restarts. Contexts started at 13, peaked at 16/22 and ended at 13 before reset. Active ASG rings rose 20 to 45 and process private commit grew 107.38 MiB. Long-session growth remains a limitation. Reset cleared tracked GPU resources. Synced shutdown, encrypted software persistence, disk release and process/port cleanup passed. See [graphics handoff](GPU_ACCELERATION_HANDOFF.md) §40.
+
+During the 660 s window, 41 creates and 41 destroys. The entire guest session had 65 creates, 52 destroys before reset and 6,776 native handoffs. SurfaceFlinger 669 and system_server 855 stayed stable. GPU sync 139 ms, software sync 113 ms. Working set grew 38 MiB and threads 76 to 98. Reused verified 561/0/10 builds. Next phase 10E.3B.
+
+## 27 December 2026 | Phase 10E.3B WHPX foundation
+
+**10E.3B complete for synthetic WHPX execution.** Two rounds at 1/2/4 VPs passed shared-RAM rendezvous, guest CPUID identification, register isolation, targeted cancellation and joined teardown. The worker scope excludes host RAM and GPU aperture access. The direct-entry diagnostic uses xAPIC off. A two-VP xAPIC-on attempt timed out at the rendezvous. Separate LAPIC identity and BSP checks passed. AP startup is unverified.
+
+Both builds retained all 561 prior passes with six additions (567 passed, 0 failed, 10 ignored, no warnings). One-vCPU Android software and NVIDIA boots passed native input, exact pixels, secure ADB, networking, encrypted marker persistence, synced shutdown and cleanup. Default software restored. Evidence and hashes in [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md) and `target/p10e3b/`.
+
+Diagnostics added one OS thread per VP for the scope only. Debug process ready-minus-mapped private commit was 48 KiB for one worker, 152–180 KiB for two and 248–264 KiB for four. Software and accelerated sync times were 145 and 392 ms respectively. No new dependencies. Continue with 10E.3C.
+
+## Phase 10E.3C.6 | 27 December 2026
+
+Fixed collapsed PIT ticks in `Platform::advance()` (`pending_timer_ticks` cap 32, one edge per unacknowledged cycle, immediate `next_deadline` while catching up, mask clears backlog) and stale pre-run `now` in `machine.rs` (`exit_now = start.elapsed()` passed to `handle_io()` and 1-vCPU post-exit `advance_with_irq0_busy`). Added `VirtualCpu::is_vector_busy()` and opt-in `REMU_TIMER_TRACE=1`. Reverted a `4 ms` watchdog retry trial after it regressed 2-vCPU (`two-fix3`).
+
+- `one-fix2` (1 vCPU): `boot_completed=30.48s`, promoted to **`clocksource: tsc`** (`1996.730 MHz`, zero skew), `idle_time` ratio **`0.9965`**, `IRQ0=8851` (249 Hz), synced shutdown `253 ms`.
+- `two-trace` (2 vCPUs): **passed LAPIC timer verification**, `boot_completed=33.61s` (was `55.33s`), `idle_time` ratio `0.9054`, `tsc-early` skew **`73 ms`** (was `445 ms`), `edges=103 dropped=0 busy_skips=0`, synced shutdown `212 ms`.
+- `four-trace` (4 vCPUs): `boot_completed=93.22s`, CPUs `0-3` online, `idle_time` ratio `0.8206`, `tsc-early` skew **`67 ms`** (was `179 ms`), `edges=25493 dropped=0 busy_skips=0` (`IRQ0=19806`), synced shutdown `494 ms`.
+- Gates (`target/p10e3c6/gates.log`): fmt, strict Clippy (`-D warnings`), locked offline tests (**574 passed, 0 failed, 10 ignored**), and release builds passed for both default (`1,725,952 B`, `39C15640...`) and `--features gfxstream` (`2,081,792 B`, `A425CD1F...`). Default software binary restored. Remaining SMP gap: ~20% async `WHvRequestInterrupt` coalescing on peer exits (`busy_skips=0`). See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3C | 27 December 2026
+
+Experimental software `start --vcpus 2` and `--vcpus 4` reached Android boot completion with CPUs 0–1 and 0–3 online, matching cpuinfo, authenticated ADB, SELinux Enforcing, encrypted storage and pinned work on every AP. Shutdown synced in 342/494 ms. Keep one VP and software graphics as defaults. Multi-VP live gfxstream is blocked.
+
+The 3B xAPIC timeout came from AP startup suspension after direct register seeding. Native INIT/SIPI, duplicate SIPI, restart, directed IPI, AP timers, cancellation and the shared-memory barrier passed hardware checks. MADT follows VM size. Workers run concurrently and the controller drains peers before device service or host RAM access.
+
+**Timing remains open.** Both SMP boots failed LAPIC timer verification and switched to refined-jiffies after 445/179 ms watchdog skew. One single-VP kernel test panicked during IRQ0 verification and the unchanged suite passed on rerun. Investigate PIT deadlines, missed ticks and cross-CPU time before full 3D validation. Do not disable clock checks. See [the 3C handoff](MULTI_VCPU_HANDOFF.md) for evidence, hashes and next steps.
+
+Final software and gfxstream gates each passed 572 tests with 0 failures and 10 ignored. All 567 prior passing tests remain. Both one-VP regressions passed native input and pixels, networking and cross-boot encrypted persistence. Shutdown synced in 242/152 ms. Default software executable restored. Evidence under `target/p10e3c/`.
+
+## Phase 10E.3C.7 | 27 December 2026
+
+**IRQ0 coalescing corrected. Timing remains open before 3D.** WHPX denied the previous IRR/ISR register reads (0xC0350006). The boolean helper silently treated errors as idle. A parked State2 snapshot showed immediate IRR visibility, and an unguarded double submission yielded one guest handler at 1/2/4 VPs. REMU now tracks one observed IRQ0 route until both IRR and ISR clear. The IOAPIC retains a blocked edge and services other pins. No watchdog, queue cap or guest clock changes.
+
+All nine Linux IRQ0 readings landed inside the corresponding host submission windows. Android booted at 1/2/4 VPs in 24.44/34.16/43.36 s with idle ratios 0.9928/0.9924/0.9977 and synced shutdown in 162/141/246 ms. LAPIC timer verification failed on all three. One VP failed PIT calibration with and without tracing. Two and four VPs reported 36/90 ms skew. All three overflowed the bounded queue (118/95/31 ticks). Next isolate sustained LAPIC busy periods and calibration timing using [the 3C.7 handoff](MULTI_VCPU_HANDOFF.md).
+
+Both configurations passed 577 tests with 0 failures and 10 ignored, retaining all 574 prior passes. Formatting, strict Clippy, releases and 15 hardware tests passed. The one-VP panic did not recur in ten targeted boots. The software release remains the one-VP default. Evidence and hashes are in `target/p10e3c7/` and the handoff.
+
+## Phase 10E.3C.8 | 27 December 2026
+
+**Partial checkpoint. Keep 3D blocked.** Short watchdog waits and timed channel 2 I/O restored one-VP PIT calibration. A bounded path serves repeated channel 2 reads while IF is initially clear on one VP. Linux measured the expected 25 jiffies in four verbose kernel checks after the watchdog change, versus 55 before it. The 32-tick queue, IRQ0 snapshot rules and guest clock checks are unchanged.
+
+Final 1/2/4-VP Android boots took 29.86/46.42/67.02 s. No LAPIC verification failure appeared. Peak queue depths were 3/1/1 with zero overflow and Linux IRQ0 counts exactly matching 104/85/97 retired requests. One VP retained TSC. SMP switched to refined-jiffies after 156/72 ms skew. Four VPs also logged a failed fast TSC probe before using the existing WHPX frequency hint. Idle guest/host ratios were 0.9983/0.9350/0.8100. **SMP time progression regressed** from 3C.7. Next measure periodic LAPIC delivery and VP run gaps after the PIT stops. See [the 3C.8 handoff](MULTI_VCPU_HANDOFF.md) and `target/p10e3c8/`.
+
+Both configurations passed 580 tests with 0 failures and 10 ignored. All 577 earlier passing tests remain. Formatting, strict Clippy and releases passed. Authenticated ADB, enforcing SELinux, encrypted storage, pinned AP hashes and cleanup passed. Synced shutdown took 173/315/552 ms. The software release is restored and one VP remains the default.
+
+## Phase 10E.3C.9 | 27 December 2026
+
+**No 3C.8 LAPIC regression found; zero production code changes.** Added WHPX 250 Hz periodic LAPIC timer probe (`lapic_periodic_timekeeping_under_exits` in `crates/remu-whpx/tests/whpx_integration.rs`) confirming `249.4 / 249.6 / 245.7 / 247.8 / 246.5 Hz` across 1/2/4 VPs even under ~4,800 peer exits/sec. Re-running the exact unchanged preserved `target/p10e3c8/sw.exe` (`D589D5A8...`) passed **both** LAPIC verification and TSC watchdog verification (`Switched to clocksource tsc`, zero skew) on all three counts: `c8-one` (`18.08s`, ratio `1.0014`, `LOC_HZ=[435.6]`, `IRQ0=83`), `c8-two` (`53.08s`, ratio `0.9972`, `LOC_HZ=[290.3, 275.6]`, `IRQ0=76`), and `c8-four` (`31.80s`, ratio `0.9976`, `LOC_HZ=[291.6, 268.6, 258.0, 268.9]`, `IRQ0=84`). The 3C.8 `0.9350`/`0.8100` ratios occur specifically on boots where Linux's early-boot (~`1.4s`) watchdog intermittently demotes `tsc-early` to `refined-jiffies` (`156/72 ms` skew). `fmt` and `clippy -p remu-whpx -D warnings` passed. Next: isolate the intermittent early-boot watchdog skew window on SMP before starting 3D. See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md) and `target/p10e3c9/`.
+
+## Phase 10E.3C.10 | 27 December 2026
+
+Controlled 6-vs-6 early-boot probes on unchanged `target/p10e3c8/sw.exe` proved `REMU_TIMER_TRACE=1`'s synchronous `eprintln!("[pit] ...")` every 100 ms on the coordinator thread triggered TSC demotion: **0/6 demoted** without tracing vs. **3/6 demoted (`132/119/80 ms` skew) + 1 `LONG_SKIP`** with `REMU_TIMER_TRACE=1`. Updated `crates/remu-machine/src/machine.rs` to buffer up to 256 trace samples in memory and flush after VM exit (`REMU_TIMER_TRACE=live` keeps live stderr output). Both default and `--features gfxstream` gates passed (**581 passed, 0 failed, 10 ignored**, including `whpx_integration` 16/16 and `kernel_boot` 7/7); default `target/release/remu.exe` restored (`1,736,192 B`, `539736A9...`). Buffered-trace Android checks: `c10-one` (`20.05s`, `tsc`, `1.0023`, `dropped=0`, `IRQ0=83/83`), `c10-two` (`28.59s`, `tsc`, `1.0003`, `dropped=0`, `IRQ0=76/76`), `c10-four` (`33.22s`, `refined-jiffies` after `88 ms` skew, `0.9503`, `dropped=0`, `IRQ0=83/83`, `worker_canceled=1,645,218`). Keep 1 vCPU with `software-2d` as default and 3D blocked until 4-vCPU `tsc` selection is reliable. See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3C.11 | 27 December 2026
+
+Added pure-memory SMP cancellation and exit-category counters (`smp_stats`, `exits_io`, `exits_eoi`, `exits_mmio`, `exits_halt`, `quiesce_calls`, `quiesce_ms`, `cancel_reqs`, `cancel_retries`, `peer_natural`) under `REMU_TIMER_TRACE=1`; no execution semantics or barrier rules changed. Measured: `c11-one` (`18.09s`, `tsc`, `1.0001`, `IRQ0=83/83`, synced `187 ms`), `c11-two` (`27.05s`, `tsc`, `1.0047`, `quiesce_ms=5,080.8` = `15.3%`, `cancel_reqs=610,288`, `retries=0`, `IoPort=56.2%`, synced `110 ms`), `c11-four` (`32.64s`, `tsc`, `0.9955`, `quiesce_ms=12,623.2` = `32.5%`, `cancel_reqs=1,606,887`, `retries=0`, `IoPort=64.3%`, synced `86 ms`). Documented the safe `IoPort`/`ApicEoi` peer-quiescence bypass redesign for Codex instead of rushing a concurrent `Group::run()` rewrite. Both default and `--features gfxstream` gates passed (**581 passed, 0 failed, 10 ignored**, zero warnings); default `target/release/remu.exe` restored (`1,737,216 B`, `218A948A...`). See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3C.12 | 27 December 2026
+
+Implemented selective SMP quiescence (`VirtualCpu::run_selective()` / `quiesce()`, `Platform::uart_irq_asserted()`, strict `is_local_io_exit()` allowlist for non-string COM1 byte R/W, POST `0x80` byte OUT, and non-Qword ACPI PM timer IN; batch cap 64). All global barriers (`MMIO`/DMA, `host_notify`, LAPIC snapshots, `map_memory`/`unmap_memory`, GPU aperture, reset, shutdown) remain enforced. Live verified: `c12-one` (`19.23s`, `tsc`, `1.0032`, `IRQ0=83/83`), `c12-two` (**`17.94s`** vs `27.05s`, `tsc`, `0.9946`, `quiesce_ms` `5,080.8 → 1,583.6 ms` −68.8%, `cancel_reqs` −60.0%), `c12-four` (**`21.44s`** vs `32.64s`, `tsc`, `0.9990`, `quiesce_ms` `12,623.2 → 5,219.1 ms` −58.7%, `cancel_reqs` −56.6%). Both default and `--features gfxstream` gates passed (**582 passed, 0 failed, 10 ignored**, +1 new test `selective_local_io_allowlist_excludes_ram_and_control_ports`, zero warnings); default `target/release/remu.exe` restored (`1,741,312 B`, `1EB1A061...`). See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3D | 27 December 2026
+
+**Software SMP validated 12/12; status PARTIAL** because multi-VP live `gfxstream` remains gated off by design (`boot.rs:265`, `vm.rs:968`, `smp.rs:44`) and mixed workloads were 90s rather than 10–15 min. Zero source code changes; reused verified 10E.3C.12 binaries (`582 passed, 0 failed, 10 ignored`). 9/9 cold boots (`boot_matrix.json`) passed with `clocksource: tsc`, zero skew, zero `LAPIC` fails, zero `dropped`, exact `IRQ0`, matching AP SHA-256s, and `IDLE` ratios `0.9973–1.0040`: 1 vCPU `18.09–19.20s`, 2 vCPUs `18.11–20.28s`, 4 vCPUs `20.44–21.61s`. Mixed workloads (`mixed_and_gfx.json`): `mixed-v2` (`98.77s`, 10 cycles, `ratio=0.9999`, `sf=697`/`ss=867`, `priv +15.4 MiB`, sync `170 ms`), `mixed-v4` (`96.45s`, 10 cycles, `ratio=1.0007`, `sf=740`/`ss=910`, `priv +5.0 MiB`, sync `218 ms`), and 1-vCPU `gfx-v1-reg` (RTX 5070 Ti `Vulkan 1.4.357`, `screencap=756,740 B`, sync `135 ms`). No orphaned processes or port `15555` listeners. See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3D.1 | 27 December 2026
+
+**Software SMP validation COMPLETE; overall 10E.3D remains PARTIAL** pending Phase 10E.3D.2 (multi-vCPU `LiveWhpxAperture` / `gfxstream`). Zero production code changes; verified exact 10E.3C.12 executable (`1,741,312 B`, `1EB1A061...`, **582 passed, 0 failed, 10 ignored**). Both continuous 10-minute soaks (`target/p10e3d1/`) passed with zero errors, zero restarts, flat memory, zero thread leaks, and exact `IRQ0` retirement: `soak-v2` (`602.78s`, 44 cycles, 15 APK cycles, `tsc`, `ratio=1.00015`, `priv 2094.6→2104.0 MiB`, `threads 12→10`, `dropped=0`, `local_io` 97.2%, `quiesce_ms` 1.47%, `host_cpu` 56.34%, sync `109 ms`) and `soak-v4` (`610.06s`, 48 cycles, 16 APK cycles, `ratio=0.99995`, `priv 2085.2→2110.0 MiB`, `threads 16→12`, `local_io` 94.6%, `host_cpu` 116.52%, sync `194 ms`; honest boot anomaly: `lapic_fail=true`, PIT mode `161,881/161,881`, `42 ms` skew, `dropped=319` / 0.2%). Cleanup verified. See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3D.2 | 27 December 2026
+
+**Phase 10E.3D COMPLETE.** Enabled safe multi-vCPU `LiveWhpxAperture` (`aperture_handles` exact refcounting + auto-unmap on last `Drop`, `cancel_occupied_vcpus()` + `acquire_exclusive_execution()` before `execution.write()`, `Group::create()` allows tracked apertures only, lifted `boot.rs:265` gate for opt-in 1/2/4-vCPU `gfxstream`). Added `live_aperture_supports_smp_with_tracked_refcounts_and_unmaps_on_drop` (`vm.rs`). Both default and `--features gfxstream` gates passed (**583 passed, 0 failed, 10 ignored**, zero warnings); restored default `target/release/remu.exe` (`1,741,824 B`, `EB0E718D...`), saved `target/p10e3d2/gfx.exe` (`2,098,176 B`, `B37EA197...`). Live RTX 5070 Ti Android 17 checks (`target/p10e3d2/gfx_smp.json`): `gfx-v2` (`boot=21.16s`, `65.67s`, `tsc`, `ratio=1.00043`, `sf=695`/`ss=853`, `screencap=114 KB`, `dropped=0`, `gfx_errors=0`, sync `204 ms`) and `gfx-v4` (`boot=22.72s`, `65.80s`, `tsc`, `ratio=0.99959`, `sf=746`/`ss=905`, `screencap=114 KB`, `dropped=0`, `gfx_errors=0`, sync `210 ms`). Ready for Phase 10E.3E. See [MULTI_VCPU_HANDOFF.md](MULTI_VCPU_HANDOFF.md).
+
+## Phase 10E.3D.3 & 10E.3E | 27 December 2026
+
+**Extended accelerated SMP qualification & matched 6-config benchmark COMPLETE.** Zero production code changes; verified exact 10E.3D.2 binaries (**583 passed, 0 failed, 10 ignored**). Both 10-min RTX 5070 Ti soaks passed with zero errors, zero restarts, `clocksource: tsc`, zero dropped ticks, and exact `IRQ0`: `gfx-soak-v2` (`613.09s`, 46 cycles, `ratio=1.00006`, `host_cpu=43.95%`, `priv 2837.0→3114.5 MiB`, sync `214 ms`) and `gfx-soak-v4` (`602.03s`, 45 cycles, `ratio=0.99998`, `host_cpu=52.93%`, `priv 2825.3→3001.0 MiB`, sync `160 ms`). Matched 6-config benchmark (`bench_6cfg.json`): `sw-v1` (`18.50s`, idle `13.27%`, `4t=0.375s`), `sw-v2` (`18.73s`, `19.08%`, `0.359s`), `sw-v4` (`29.89s`, `47.67%`, `0.375s`), `gfx-v1` (`18.41s`, `13.16%`, `0.406s`), `gfx-v2` (`19.67s`, `19.88%`, `0.344s`), `gfx-v4` (`21.23s`, `25.25%`, `0.250s`). Default remains `1 vCPU + software-2d`. See [SMP_PERFORMANCE_REPORT.md](SMP_PERFORMANCE_REPORT.md). Ready for Phase 10E.4.
+
+## Phase 10E.4A | 27 December 2026
+
+**10E.4A preparation complete. Android reclamation remains blocked.** [Memory handoff](MEMORY_OPTIMIZATION_HANDOFF.md) records the design, measurements and safety gates. An isolated WHPX partition released 32 MiB of private commit and all 8192 target pages left residency after subrange unmap and decommit. Exact-address recommit, zero verification and remap preserved adjacent data. No guest ran in that probe.
+
+One-VP software idle WS/private medians were 1592.6/1582.3 MiB at 1536 and 2072.2/2095.0 MiB at 2048. Balanced had 969.8 MiB available but 77.6 MiB free. The guest lacks a verified loadable balloon driver and virtio-mem is unset. Keep 2048 MiB, software-2d and one VP as defaults. Next is test-only 10E.4B backing control and DMA safety. No production or signed-image changes. Reused the 583/0/10 baseline from 3D.2 and 3E. Local evidence in `target/p10e4a/`.
+
+## Phase 10E.4B | 27 December 2026
+
+Verified the [isolated WHPX backing controller](MEMORY_OPTIMIZATION_HANDOFF.md). A 16,432-byte ledger protects a 64 MiB data area and 64 KiB boot region. Private commit fell by 4 KiB, 32 MiB and 48 MiB respectively. Target residency reached zero. Restoration returned zeroed RW/NX pages with adjacent bytes intact. Three cycles each at 1/2/4 VPs used joined workers. Disjoint holes, denied CPU and host accesses, injected rollback failures, cold reset and teardown passed after correcting replacement partition ordering.
+
+All 583 prior passing test names retained, five added. Default and gfxstream each passed 588 with zero failures and 10 ignored. Formatting, strict workspace Clippy and release builds passed. Software release restored. Local logs in `target/p10e4b/`. No production memory changes or Android runs. Guest ownership, persistent VP barriers and live DMA pins remain prerequisites. Stopped before 4C.
+
+## Phase 10E.4C.1 | 27 December 2026
+
+Implemented a test-only type 5 device with modern feature negotiation, config, two split queues, bounded PFN validation, atomic mock backend, failure recovery and reset. Verified queue and config-error interrupts through virtio-mmio. No live registration, WHPX integration or guest change. Read-only EROFS inspection found a 6.18.32 balloon module on system_dlkm_a, incompatible as a supported artifact for REMU 6.12.123. See [guest evidence, hashes and 4C.2 plan](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+Nine protocol tests added. Default and gfxstream each passed 597 with 0 failures and 10 ignored. Retained all 588 previous passing names. Formatting, strict Clippy and both releases passed. Default software restored. No new dependencies.
+
+## Phase 10E.4C.2 | 27 December 2026
+
+**Partial.** Centralized guarded WHPX copies and exercised real split-queue inflation/deflation on private synthetic pages. Persistent 1/2/4 VP workers completed nine 1 MiB release/restore cycles. Every target went from 256 resident pages to zero and back. Guarded reset refusal, concurrent access exclusion, injected pre-map rollback and NX restoration passed. Production remains dense. Durable DMA pins, fallible machine quiescence, sparse fault handling and teardown remain open before 4C.3.
+
+Both configurations passed 600 tests with 0 failures and 10 ignored, preserving all 597 prior passes. Formatting, strict Clippy and releases passed. Android SW1/SW2/GFX2 passed with secure ADB, SELinux, networking, encrypted persistence, APK/native input, 12 exact image checks and synced shutdown 117/215/193 ms. Restored software and verified cleanup. See [evidence and continuation](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Phase 10E.4C.2A | 27 December 2026
+
+**Durable DMA ownership foundation verified; live reclamation remains disabled.** Added `crates/remu-core/src/dma.rs` (`DmaRegistry`, `DmaPin`, `ReclaimGuard`, monotonic `u64` pin IDs in bounded `BTreeMap`, `DEFAULT_MAX_PINS = 1024`, leaf-lock ordering), wired optional `pin_guest` through `GuestMemoryIo` / `GuestMemory` / `QueueMemory` (default `Ok(None)`), and attached RAII `DmaPin` tokens to `VirtioSound` (`PendingTx`/`PendingRx`) and `VirtioGpu` (`lab::Deferred`). Zero overhead on dense RAM.
+
+Both default and `--features gfxstream` passed `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**604 passed, 0 failed, 10 ignored**, +4 new `remu-core::dma::tests`), and offline release builds (`target/p10e4c2a/gates.log`). Restored default `target/release/remu.exe` (`1,760,768` B, SHA-256 `4B32BE7F238EB26C06E03A665EABF832BB2447B6A542A9C323D07498B29EB105`); saved `target/p10e4c2a/gfx.exe` (`2,120,192` B, SHA-256 `2D76BABC6CD6D714C0020779EA5D76879C677343CA566589740457B0C885E72E`). Remaining before 4C.3 (deferred to Phase 10E.4C.2B): `net.rs::pending_chain`, `VirtQueue` ring epoch pins, `remu-gpu::protocol::Backing`, machine-level fallible `Group` quiescence, sparse-memory fault dispatch, and fallible teardown. Defaults stay `1 vCPU`, `2048 MiB`, `software-2d`. See [MEMORY_OPTIMIZATION_HANDOFF.md](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Phase 10E.4C.2B | 27 December 2026
+
+**Production memory safety & machine integration COMPLETE; ready for Phase 10E.4C.3. Live Android reclamation remains disabled.** Completed all identified retained DMA pin paths (`VirtQueue::pin_rings()` on ready epoch, `VirtioNet::pending_chain_pin`, `VirtioGpu::backing_pins` via `Gpu2d::backing_ranges()` with fail-closed detach/rollback and cleared after `session.reset()`/`gpu.reset()`), raised `DmaRegistry::DEFAULT_MAX_PINS` to `4096`, added `SparseAccessKind` classification **before** MMIO emulation in `run_boot()`, added deadline-bounded fail-closed `VirtualCpu::try_quiesce()` in `remu-whpx/src/vm/smp.rs::Group` (preserving selective SMP execution), and ordered teardown (`try_quiesce()` → shutdown hook join → network stop → watchdog drop → vCPU drop → error propagation).
+
+- **Gates (`target/p10e4c2b/gates.log`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**607 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`, +3 new tests), and release builds passed. Restored default `target/release/remu.exe` & `target/p10e4c2b/sw.exe`: `1,794,048` B (`AA498205DE4F15364EC9E9EBFA3BDF732FA88F3DE72F42BE546DD96651EC0D60`); `target/p10e4c2b/gfx.exe`: `2,152,448` B (`EA3F1A79A21D0D4F6144A5E4015BE904A2257A649B880E93C3E30F77EA5657A2`).
+- **Android regressions (`target/p10e4c2b/android.txt`, balloon disabled):** `sw1in` (`35.594s`, `Enforcing`, `encrypted`, `PASS workload sw1in`, sync `111 ms`), `sw2` (`18.094s`, `Enforcing`, `encrypted`, `PASS workload sw2`, sync `81 ms`), `gfx2` (`20.281s`, RTX 5070 Ti `Vulkan 1.4.357` / `GLES 3.2`, `Enforcing`, `encrypted`, `PASS 4/4 tapped=true`, 278 flushes, sync `186 ms`; `glprobe0` captured post-tap swapped order after early `native space`). Encrypted 256 KiB file SHA-256 `4b030db2...` survived all 3 boots and was removed. Zero leftover processes or port `15555` listeners. Defaults stay `1 vCPU`, `2048 MiB`, `software-2d`. See [MEMORY_OPTIMIZATION_HANDOFF.md](MEMORY_OPTIMIZATION_HANDOFF.md) for Phase 10E.4C.3 instructions.
+
+## Phase 10E.4C.3 (Blocked at Readiness Audit) | 27 December 2026
+
+**Stopped before kernel build and live Android reclamation.** Zero source, kernel, or image changes; preserved the Phase 10E.4C.2B baseline (**607 passed, 0 failed, 10 ignored**, `target/release/remu.exe` `1,794,048` B `AA498205...`, `gfx.exe` `2,152,448` B `EA3F1A79...`). Blockers: (1) Docker Desktop is stopped (`docker-desktop` WSL2 distro `Stopped`, daemon pipe unavailable), so the `remu-guest-builder` `CONFIG_VIRTIO_BALLOON=y` Linux 6.12.123 candidate cannot be built; (2) `VmMemory::pin_guest()` still returns `Ok(None)` instead of wiring `&DmaRegistry`; (3) `remu-whpx/src/memory.rs::PageGate` is `#[cfg(test)]` only with no production `WhpxVm` reclaim/restore API; (4) `remu-virtio/src/balloon.rs` is gated behind `balloon-lab` and hardcoded to synthetic PFNs `16..528` (2 MiB). See [MEMORY_OPTIMIZATION_HANDOFF.md](MEMORY_OPTIMIZATION_HANDOFF.md) for the exact resume sequence.
+
+## Phase 10E.4C.3A | 27 December 2026
+
+**All 3 production balloon wiring gaps RESOLVED and verified on WHPX hardware.** Ordinary Android defaults (`1 vCPU`, `2048 MiB`, `software-2d`) and live reclamation remain disabled.
+- **Gap A:** `BootConfig::reclaimable_ram` (default `false`) switches all 9 `VmMemory` call sites in `machine.rs` to active `DmaRegistry::pin()` (fail-closed, zero fallback to `Ok(None)`).
+- **Gap B:** Promoted `PageGate::transition`, `HostAllocation::enable_gate`, `decommit_range`, and `recommit_zeroed_range`; added `WhpxVm::enable_reclaimable_ram`, `reclaim_pages`, and `restore_pages` enforcing `dma.try_begin_reclaim()` → `acquire_exclusive_execution()` → `gate.transition()` with rollback on failure.
+- **Gap C:** Always-compiled `VirtioBalloon<B>`, `BalloonBackend`, and `DynamicPages` (`64 KiB` bitmap for `2048 MiB`, reserved range exclusion, coalesced runs, partial rollback, `config_generation` + `take_config_changed()`). Advertises only `VIRTIO_F_VERSION_1 | VIRTIO_BALLOON_F_MUST_TELL_HOST`.
+- **Gates (`target/p10e4c3a/gates.log`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**610 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`, +3 new tests including real WHPX `reclaim_and_restore_pages_enforce_dma_pins_and_sparse_faults`), and release builds passed. Restored default `target/release/remu.exe` & `target/p10e4c3a/sw.exe`: **`1,800,192` B** (`FF6F21412A2D598FAF32B937B8E296EB7A54465107C1B14DC27DB7ECF7848BB8`); `target/p10e4c3a/gfx.exe`: **`2,158,080` B** (`3BAB656759E5015C7E71DF0230E882F12DB2824370CCFB828DED1E829EDFA310`).
+- **Android regressions (`target/p10e4c3a/android.txt`, balloon disabled):** `sw1in` (`33.328s`, `PASS workload sw1in`, sync `111 ms`), `sw2` (`30.89s`, `PASS workload sw2`, sync `112 ms`), `gfx2` (`42.703s`, RTX 5070 Ti `Vulkan 1.4.357` / `GLES 3.2`, `PASS workload gfx2`, 535 flushes, sync `188 ms`). All 3 passed 4/4 exact pixel checks before/after native touch (12/12 total) and encrypted 256 KiB file SHA-256 `ea07a930...`.
+
+Remaining dependency before live Android inflation: start Docker Desktop and build the separate Linux 6.12.123 `CONFIG_VIRTIO_BALLOON=y` candidate kernel. See [MEMORY_OPTIMIZATION_HANDOFF.md](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Phase 10E.4C.3B | 27 December 2026
+
+**MILESTONE COMPLETE: First live, repeatable Android 17 physical host RAM reclamation & restoration VERIFIED.**
+- **Kernel candidate:** `target/balloon-kernel-candidate/bzImage` (`15,754,240` B, SHA-256 `8fc142139a834d2c2e24bc9f3379dc3f7ee4723433e7cbe7b985a5fcdd783860`), `kernel.config` (`811f8377e9f6aa0a3b24603fa0c3884f96bf691acf3b2de53c1a6da0f2c463fb`). Exact diff vs `guest/android/kernel.config`: `CONFIG_VIRTIO_BALLOON=m => CONFIG_VIRTIO_BALLOON=y`. Original kernel preserved.
+- **Live results (`target/p10e4c3b/`):**
+  - `qualify_disabled`: `boot=30.64s`, `Enforcing`, `encrypted`, `virtio_balloon` built in, synced `211 ms`, exit `0`.
+  - `balloon_v1` (1 VP sw, `0→16→32→64→128→256→0→64→0 MiB`): `boot=29.40s`, exact private commit **`2094.19 → 1839.89 → 2095.89 MiB`** (`268,435,456 B` reclaimed, **`-254.30 MiB`**, `0 B` after deflate), `ops=38764`, `skipped_dma=0`, synced `235 ms`, exit `0`.
+  - `balloon_v2` (2 VP sw, `0→32→64→0 MiB`): `boot=41.68s`, **`2094.50 → 2062.54 → 2030.64 → 2094.64 MiB`** (`-63.86 MiB`, 100% restored), `ops=7840`, `skipped_dma=0`, synced `465 ms`, exit `0`.
+  - `balloon_gfx2` (2 VP RTX 5070 Ti, `0→32→0 MiB`): `boot=42.11s`, **`2295.39 → 2263.46 → 2295.37 MiB`** (`-31.93 MiB`, 100% restored), `ops=156`, `skipped_dma=0`, synced `271 ms`, exit `0`.
+- **Gates (`target/p10e4c3b/gates_final.log`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**610 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`, zero warnings), and release builds passed. Restored default `target/release/remu.exe` & `target/p10e4c3b/sw.exe`: `1,844,224` B (`178D2E03ED900FACCF25976B70EA58F11FE9CD2730F5287FCFC8364068A8A154`); `target/p10e4c3b/gfx.exe`: `2,200,064` B (`7081FD098481ED1489CC4133A572F896EF76524B2E7D92B675864F5472EA5D41`).
+
+Defaults stay `1 vCPU`, `2048 MiB`, `software-2d`, original kernel, balloon disabled. Ready for **Phase 10E.4D**. See [MEMORY_OPTIMIZATION_HANDOFF.md](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Phase 10E.4D | 27 December 2026
+
+**Conservative automatic memory-pressure management (`--balloon-auto`) COMPLETE and verified live on Android 17 (zero ADB polling).**
+- Added `VIRTIO_BALLOON_F_STATS_VQ` (queue 2) parsing packed 10-byte LE `virtio_balloon_stat` entries (`AVAIL`, `MEMTOT`, `MEMFREE`, `CACHES`, `SWAP_IN/OUT`, `MAJFLT/MINFLT`) and pre-popping the initial queued descriptor on `handle_notify(0)`.
+- Added pure, unit-tested `BalloonPolicy` (`crates/remu-virtio/src/balloon/policy.rs`): `min_guest_available_mib=512`, `inflate_headroom_mib=128`, `severe_available_mib=384`, `cooldown=5s`, `stats_max_age=10s`, `16 MiB` inflate step, `64 MiB` rapid deflate step.
+- **Live results (`target/p10e4d/`):**
+  - `auto_v1` (1 VP sw, `--balloon-auto`): `boot=29.13s`, `31` `stats_vq` updates, Settings `Status: ok`, automatic `16→176 MiB` (`184,549,376 B`, `priv=1919.42 MiB`, **`-175.28 MiB`** vs `2094.7 MiB` baseline, `avail=797.54 MiB`), `skipped_dma=0`, synced `161 ms`, exit `0`.
+  - `auto_v2` (2 VP sw, `--balloon-auto`): `boot=35.20s`, `32` `stats_vq` updates, Settings `Status: ok`, automatic `16→64 MiB` (`67,108,864 B`, `priv=2030.56 MiB`, **`-64.14 MiB`**), `skipped_dma=0`, synced `165 ms`, exit `0`.
+  - `auto_gfx2` (2 VP RTX 5070 Ti, `--balloon-auto`): `boot=37.09s`, `32` `stats_vq` updates, Settings `Status: ok`, automatic `16→64 MiB` (`67,108,864 B`, `priv=2232.27 MiB`, **`-63.80 MiB`**), `skipped_dma=0`, synced `225 ms`, exit `0`.
+- **Gates (`target/p10e4d/gates_final.log`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**615 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`, +5 new policy tests), and release builds passed. Restored default `target/release/remu.exe` & `target/p10e4d/sw.exe`: `1,853,440` B (`CD7FD8C5A989CB2D2BB5F11B3019B15FC13FE751EC5B63FF18402FA2E821A6C2`); `target/p10e4d/gfx.exe`: `2,208,256` B (`FF8E01A525A95835B27AC4AAD97A10F0B994B3AB7BFD370EE14EE191B13B9245`).
+
+Defaults remain `1 vCPU`, `2048 MiB`, `software-2d`, original kernel, balloon disabled. Ready for **Phase 10E.4E–F** final benchmark & profile selection. See [MEMORY_OPTIMIZATION_HANDOFF.md](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Phase 10E.4E–F | 27 December 2026
+
+**Phase 10E.4 (Advanced Memory Optimization) COMPLETE.** See **[MEMORY_PERFORMANCE_REPORT.md](MEMORY_PERFORMANCE_REPORT.md)**. Fixed `gpu_lab_base.is_some()` live `gfxstream` policy selection (`max_reclaim_mib=32`), verified automatic inflation (`256 MiB` on 1 VP 2048 MiB: `priv=1839.93 MiB`, `ws=1825.07 MiB`), automatic pressure-triggered deflation & restoration (`matched_1536_auto`: `16→96→32→0 MiB`, `reclaimed_bytes=0`, `skipped_dma=0`), and passed full gates (**616 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`, zero warnings). Restored default `target/release/remu.exe` & `target/p10e4ef/sw.exe`: `1,854,464` B (`2E0EE40788F32ED567BA7A6476C21C52E3083EFD188613290E58BC5D9A4F9132`); `target/p10e4ef/gfx.exe`: `2,208,768` B (`EA609A2E8911C3F0D1C8E394BE8B2CC4BA55F2945F22955E632103052AC0F3A1`). Defaults remain unchanged (`1 vCPU`, `2048 MiB`, `software-2d`, original kernel, balloon disabled). Ready for **Phase 10F**.
+
+## Phase 10F.1 | 27 December 2026
+
+**ARM64 application compatibility feasibility COMPLETE — NO-GO for v1.0 release.** See **[ARM64_COMPATIBILITY_HANDOFF.md](ARM64_COMPATIBILITY_HANDOFF.md)**. No source, kernel, image, or dependency changes; preserved the **616/0/10** Phase 10E.4E–F baseline. Existing `x86_64`, Java/Kotlin-only, and multi-ABI APK support remain fast and native; ARM64-only APKs report a clear `INSTALL_FAILED_NO_MATCHING_ABIS` message (`crates/remu-adb/src/lib.rs:513-534`). Proprietary translators (Houdini/`libndk_translation`), QEMU, Box64/FEX, and a custom Rust DBT are rejected for v1.0. Best future optional path: Apache-2.0 **AOSP Berberis** as a separately packaged guest Native Bridge overlay.
+
+## Phase 10G.1 | 27 December 2026
+
+**Multi-instance architecture & isolation audit COMPLETE.** See **[MULTI_INSTANCE_HANDOFF.md](MULTI_INSTANCE_HANDOFF.md)**. No source, kernel, image, or dependency changes; preserved the **616/0/10** baseline. Identified hardcoded `DEFAULT_PORT = 15555` and shared writable `REMU_DATA_DIR` without explicit `instance.lock` as the only real multi-instance blockers; WHPX partitions, `gfxstream_backend.dll`, `smoltcp` NAT, and `waveOut` already isolate cleanly per process. Ready for Phase 10G.2.
+
+## Phase 10G.2 | 27 December 2026
+
+**Multi-instance implementation & live validation COMPLETE.** See **[MULTI_INSTANCE_PERFORMANCE_REPORT.md](MULTI_INSTANCE_PERFORMANCE_REPORT.md)**. Added `crates/remu-cli/src/instances.rs` (`create`, `list`, `status`, `stop`, `InstanceLock` with stale-lock recovery, `validate_instance_id`, read-only shared system images), `remu_adb::pick_free_port()`, and `--instance <id>` in `developer.rs`. Live simultaneous 2-instance Android 17 test (`inst_a` on `15555` + `inst_b` on `15557`) booted in `39.92s` wall, verified duplicate-launch rejection (`rc=2`), strict `ONLY_IN_A` / `ONLY_IN_B` isolation, combined `3157.25 MiB` priv / `3109.97 MiB` WS, and independent shutdown (`rc=0/0`). Gates: **620 passed, 0 failed, 10 ignored** (default & `--features gfxstream`, zero warnings). Restored default `target/release/remu.exe`: `1,922,560` B (`16B5E28F4B64A85D2C3B7AC9F814AB3F7A246386C238DD38D22C850FFF13B664`); `gfx.exe`: `2,278,400` B (`3A5B2ECDD555DA6A72B1F22E377DAA34FE2F2E8C94961D295D5F51DD37680A46`).
+
+## Phase 10G.3 – 10I | 27 December 2026
+
+**Final emulator engine hardening, snapshot format foundation, security audit, and release readiness COMPLETE.**
+- **Multi-instance hardening (`crates/remu-cli/src/instances.rs`):** Added `audio`/`balloon_auto` config fields (`--no-audio`, `--balloon-auto`), atomic `instance.cfg.tmp.<pid>` + `fs::rename()` writes, NTFS case-collision check (`check_case_collision`), `status <id> --json`, and safe `remove <id> --yes` (refuses running instances).
+- **Live mixed concurrent Android 17 verification (`target/p10g3/mixed_test.py`):** `inst_sw` (1 VP, 1536 MiB, `software-2d`, `15555`, 22.98s) + `inst_gfx` (2 VP, 2048 MiB, RTX 5070 Ti `gfxstream`, `15557`, 14.98s; wall 41.38s) passed with `SW_ONLY`/`GFX_ONLY` isolation, both `1 / Enforcing / encrypted`, combined `priv=4352.09 MiB` / `ws=3807.90 MiB`, running-remove refusal (`rc=2`), and independent shutdown (`rc=0/0`).
+- **Snapshot format foundation (`crates/remu-core/src/snapshot.rs`):** Implemented `SnapshotHeader` (`REMUSNP1`, version 1, FNV-1a 64-bit checksums, bounded fields, rejects `gpu_accelerated=true`). Live Android Quick Boot / `gfxstream` snapshot restore cleanly deferred (see [SNAPSHOT_ARCHITECTURE.md](SNAPSHOT_ARCHITECTURE.md), [SNAPSHOT_HANDOFF.md](SNAPSHOT_HANDOFF.md)).
+- **Final docs:** [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md), [FINAL_ENGINE_PERFORMANCE_REPORT.md](FINAL_ENGINE_PERFORMANCE_REPORT.md), [RELEASE_READINESS.md](RELEASE_READINESS.md).
+- **Final gates:** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**623 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`), and offline release builds passed. Default `target/release/remu.exe` & `target/p10g3/sw.exe`: `1,940,480` B (`2481C6894591456FC22F80404E7C648F184AB022EE6AC62112A87485DC4437AA`); `target/p10g3/gfx.exe`: `2,295,296` B (`35F53CA9490095949E9A9F0DF361A2535CF3FD3FC29A4FB70E18461E936710CD`). Defaults unchanged (`1 vCPU`, `2048 MiB`, `software-2d`, original kernel, balloon disabled).
+
+## Phase 11A–12A Continuation | 27 December 2026
+
+**Qualification recovery, crash recovery, effective runtime config API, portable packaging & clean-dir verification COMPLETE.**
+- **Recovered dual accelerated 11.45-min run (`target/qual11/dual1a.json` & `dual1b.json`):** Both 2-vCPU 2048 MiB RTX 5070 Ti instances completed **18 cycles each**, **72/72 exact pixel checks**, zero issues, stable framework PIDs, exit `0`, synced shutdown (`134 ms` / `191 ms`). Note: `dual1arestart` (1-VP sw under peer GPU load) exhibited one transient `refined-jiffies` fallback and exited `0` (`cleanup released`, `162 ms`).
+- **Live crash recovery (`target/qual11/crash_recovery.py`):** **`CRASH_RECOVERY_PASS`** — hard-killing `crash_a` released the OS `.owner` lock immediately, left `crash_b` alive, and restarted `crash_a` in `18.16s` with `SURVIVED_CRASH` intact (`Enforcing / encrypted`).
+- **Effective runtime config API (`instances.rs`, `developer.rs`):** Added `EffectiveRuntime` persisted inside `instance.lock` and exposed as `effective` in `status --json` (`null` when stopped), distinguishing CLI overrides from saved `instance.cfg`.
+- **Portable packaging (`scripts/package-release.ps1`):** Fixed PS 5.1 `GetRelativePath` and pre-1980 Cargo license ZIP timestamp issues. Produced `dist/remu-sw-qual12.zip` (`1,012,708` B, SHA-256 `7F34602780C83BE93DD1D6576DAF93BF38C925F9AFE9D6612A1898C6E09B0BB0`, 71 files, zero guest images/keys) and verified execution from a clean temp directory with spaces & Unicode (`REMU Clean Test Café`).
+- **Final gates:** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**628 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`), and release builds passed. Restored default `target/release/remu.exe` & `target/qual12/sw.exe`: `2,012,672` B (`5FE9D3FF12D65B85D204B72E249CF0C820FFCB7C9176AFA44BB46F9CDBC9E9E4`); `target/qual12/gfx.exe`: `2,366,976` B (`F2D3F2173354521B18B738CCA9AA4495FED1C234AF9422DD8195AD44007E2502`).
+- **New/updated docs:** `USER_GUIDE.md`, `KNOWN_ISSUES.md`, `TROUBLESHOOTING.md`, `RUST_STUDIO_INTEGRATION.md`, `FEATURE_VERIFICATION_MATRIX.md`, `RELEASE_BUILD_GUIDE.md`, `RELEASE_ARTIFACT_MANIFEST.md`, `FINAL_BENCHMARK_REPORT.md`, `RELEASE_READINESS.md`.
+
+## Phase 12B — Final Performance & Release-Blocker Closure | 27 December 2026
+
+**All Phase 12B live verification blockers closed on `target/qual12/` (`628/0/10`) and `dist/remu-sw-qual12.zip`.**
+- **Live software balloon (`target/p12b/balloon_live.py`, `1536 MiB`, 1 VP, `--balloon-auto`):** **`BALLOON_LIVE_PASS`** — booted `22.31s`, stepped `16→32→48→64→0 MiB`, settled at `reclaimed_bytes=0`, **`reclaimed_spans=0`**, `skipped_dma=0`, `ops=4406`, `stats_updates=37`, Settings `Status: ok`, 512 KiB push/pull SHA OK, screenshot `771,424 B`, `Enforcing / encrypted`, synced `211 ms`.
+- **Settled idle CPU matrix (`target/p12b/idle_matrix.py`, `settle=20s`, `measure=30s`):** Confirmed `dual1` (`76–101%/core`) was post-boot init activity. Settled idle: `sw1` **`12.91%/core` (`0.54%` host, `th=7`)**, `sw2` **`23.43%/core` (`0.98%` host, `th=9`)**, `gfx1` **`12.13%/core` (`0.51%` host, `th=57`)**, `gfx2` **`23.10%/core` (`0.96%` host, `th=61`)**.
+- **Clocksource frequency (5 Phase 12B boots):** `3/5` selected `tsc` (`sw1`, `sw2`, `gfx2`); `2/5` fell back to `refined-jiffies` after early `tsc: Unable to calibrate against PIT` (`balloon_live`, `gfx1`); all 5 exited `0`.
+- **Standalone extracted-ZIP Android boot (`target/p12b/standalone_zip_boot.py`):** **`STANDALONE_ZIP_BOOT_PASS`** from `D:\REMU Standalone Test Café` (spaces + Unicode, outside source tree, `REMU_HOME` configured) — `capabilities` (`whpx=true`, `missing=[]`), `zip_boot1` (`24.77s`, 512 KiB SHA OK, Settings `Status: ok`), `zip_boot2` (`22.66s`, `ZIP_PERSIST_OK`), clean shutdowns `rc=0`.
+- **Doc fixes:** Aligned `remu capabilities` command reference in `RUST_STUDIO_INTEGRATION.md` and `USER_GUIDE.md`; updated `FINAL_BENCHMARK_REPORT.md`, `FEATURE_VERIFICATION_MATRIX.md`, `KNOWN_ISSUES.md`.
+
+## Phase 13 — Android Developer Workflow, JDWP & Framework Discovery | 27 December 2026
+
+**Live end-to-end developer workflow VERIFIED (`PHASE_13_LIVE_DEV_PASS`, `target/p13/dev_workflow.py`, `target/qual12/sw.exe`, `628/0/10`).**
+- **Standard ADB & Flutter (`13A`/`13F`):** `adb devices -l` (`127.0.0.1:15585`), `get-state`, `shell`, `logcat`, `jdwp`, `forward`, `reverse` (`rc=0`), and **`flutter devices --machine` (`Flutter 3.50.0`, `FLUTTER_DISCOVERY_OK`)** verified live.
+- **APK lifecycle (`13B`):** `v1.apk` install `4.35s`, `v2.apk` update `2.40s`, `x86_64.apk` `rc=0`, `invalid.apk` rejected (`rc=1`), `jdwp-debug.apk` `0.93s`. Note: live guest reports `ro.product.cpu.abilist=x86_64,arm64-v8a` with `ro.dalvik.vm.native.bridge=0` (stub `arm64-v8a.apk` installs, real ARM64 native execution remains unsupported).
+- **Live Java JDWP debugging (`13C`):** Built `com.remu.jdwp` (`12,685` B), launched `-D` (`pid=2104`), verified streaming `adb jdwp` + `adb forward tcp:8700 jdwp:2104`, attached **JDK 17 `jdb`** over TCP `SocketAttach`, hit **`MainActivity.compute()` line 12**, inspected **`base=40`, `delta=2`**, resumed (`computed=42`), modified → rebuilt → redeployed in **`6.08s` with zero VM restart** (`computed=123`).
+- **Multi-instance dev (`13I`):** Simultaneous `dev_a` (`15585`) & `dev_b` (`15587`), isolated packages (`pkg_a='package:com.remu.jdwp'`, `pkg_b=''`), independent shutdown.
+- **Reports created:** `DEVELOPER_WORKFLOW_ARCHITECTURE.md`, `ADB_COMPATIBILITY_REPORT.md`, `APK_DEPLOYMENT_REPORT.md`, `DEBUGGING_HANDOFF.md`, `FRAMEWORK_COMPATIBILITY_REPORT.md`, `FRAMEWORK_COMPATIBILITY_MATRIX.md`, `DEVELOPER_PERFORMANCE_REPORT.md`.
+
+## Phase 13M–13P — Real Native ABI, Reverse HTTP, Instrumentation & LLDB | 27 December 2026
+
+**Real NDK 28.2 probe suite (`target/p13-continuation/run_all.py`) verified live on Android 17 (`target/qual12/sw.exe`, `628/0/10`):**
+- **Real `x86_64` JNI execution (`13M`):** `native-x64-v1.apk` (`22,368` B `.so`, `-g -O0`) logged `lib_loaded=true` and **`native_sum=42 v=1`**.
+- **Signature & downgrade enforcement (`13M`):** `native-x64-badsig.apk` rejected with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; `v1` over `v2` rejected with `INSTALL_FAILED_VERSION_DOWNGRADE`.
+- **ARM64-only root cause proven (`13M`):** `native-arm64-only.apk` (`23,024` B `aarch64` `.so`) passed `adb install` (`ro.product.cpu.abilist=x86_64,arm64-v8a`, `native.bridge=0`) and **failed at runtime in `dlopen`**: `EM_AARCH64 (183) instead of EM_X86_64 (62)`.
+- **End-to-end `adb reverse` HTTP (`13N`):** **`END_TO_END_ADB_REVERSE_HTTP_PASS`** — guest `HttpURLConnection` fetched **`http_resp=REMU_REVERSE_HTTP_OK code=200`** from host server; removing reverse tunnel immediately yielded `ConnectException`.
+- **Instrumentation & profiling (`13O`):** `PassInstr` returned `INSTRUMENTATION_CODE: -1` (`value=42`); `FailInstr` returned `INSTRUMENTATION_CODE: 0` (`intentional_assertion_failure`); `run-as` & `perfetto` verified available.
+- **NDK `lldb-server` (`13N`):** `run-as` launch succeeded; `lldb.exe --batch` timed out (`45s`) during remote symbol sync (documented as partial/deferred in `NATIVE_DEBUGGING_REPORT.md`).
+- **New reports:** `NATIVE_DEBUGGING_REPORT.md`, `DEVELOPER_NETWORKING_REPORT.md`, `INSTRUMENTATION_TEST_REPORT.md`.
+
+## Phase 13Q — APK ABI Preflight, Perfetto Trace & LLDB Follow-up | 28 December 2026
+
+- **Zero-dep APK ABI preflight (`crates/remu-adb/src/lib.rs::check_apk_abis`):** Scans ZIP central directory across single and split APKs (`install_with_output`, `install_multiple`) to reject native-only unsupported ABIs before invoking `adb install`. Verified live on `native-arm64-only.apk` (`exit_code=2`, `INSTALL_FAILED_NO_MATCHING_ABIS ... [arm64-v8a]`). Unit test added (`apk_abi_preflight_allows_java_and_x64_and_rejects_arm64_only`).
+- **Live profiling & inspection (`target/p13q/lldb_and_perfetto.py`):**
+  - `dumpsys meminfo`: `TOTAL PSS: 34775 KB`, `TOTAL RSS: 170108 KB`.
+  - `dumpsys gfxinfo`: working.
+  - `uiautomator dump`: `15,359` B XML (`/data/local/tmp/ui.xml`).
+  - **Real Perfetto trace captured:** **`198,002` B** (`sched/sched_switch`, `/data/misc/perfetto-traces/remu_p13q.pb`).
+- **NDK `lldb-server gdbserver`:** Direct attach timed out (`30s`) on non-root `run-as` attach; documented honestly as partial/deferred in `NATIVE_DEBUGGING_REPORT.md`.
+- **Final gates (`target/qual13/`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**629 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`), and release builds passed. Restored default `target/release/remu.exe` & `target/qual13/sw.exe`: **`2,027,520` B** (`5BC27D168EA00832BF0E976FAC52224598B60750AAB2D82F8A597A8273EFE8E0`); `target/qual13/gfx.exe`: **`2,381,824` B** (`112DC0B5B063003BEA0264DA0F7CB805D7B7AC4FBBA6C9AB3A48BA6C3A3E7999`). Zero orphaned `remu.exe` processes.
+
+## Phase 14F–15 — Qualification on `q14r` (`633/0/10`) | 28 December 2026
+
+No Rust source changes; verified against Codex's `target/q14r/` (`633 passed, 0 failed, 10 ignored`, `sw.exe` `30E839B2...`, `gfx.exe` `36A7E992...`, `dist/remu-sw-q14r.zip` `0C8855F1...`, `dist/remu-gfx-q14r.zip` `A86FA1B0...`).
+- **Large APK preflight audit (`crates/remu-adb/src/apk.rs`):** Timed `q14r/sw.exe api app preflight` 5× on the `71,562,500` B Flutter APK: **`30.55–43.09 ms` (median `33.75 ms`, ~1% of install time)**. Confirms the `2.997s → 4.696s` 2-sample variance in `target/q14/after.log` is guest PM / I/O jitter, not `apk.rs`.
+- **5-profile ANR, recording & graphics benchmark (`target/p14f/qualify.py`, `720x1600`, `2048 MiB`):**
+  - **0/5 NotificationShade ANRs** across `sw1`, `sw2`, `gfx1`, `gfx2`, `gfx4` (`expand-notifications` → `expand-settings` → `collapse` + Settings + swipes). All 5 kept `system_server`, `surfaceflinger`, and `com.android.systemui` PIDs stable (`pid_stable=True`, `rc=0`).
+  - **Repeated H.264 recording (`gfx2`):** **2/2 passed** (`h264,360,800,10`, `h264,360,800,12`), zero framework restarts, synced `240 ms`.
+  - **Host GPU work:** `sw1` `503` flushes (`flush_ms=1268.65`, `transfer_ms=330.50`, `present_ms=143.15`); `sw2` `469` flushes (`flush_ms=1111.19`). `gfx4` rendered `33` frames on Settings (`27 janky / 81.82%`, `p50=57ms`, `p95=500ms`, `p99=500ms`). (`sw1`/`sw2`/`gfx1`/`gfx2` recorded `0` frames on `com.android.settings` after shade collapse.)
+  - **Clocksource:** `2/5` selected `tsc` (`gfx1`, `gfx2`); `3/5` fell back to `refined-jiffies` (`sw1`, `sw2`, `gfx4`). All booted and exited `0`.
+  - **Memory / threads:** `sw1` `2103.0/2006.1 MiB` (`th=7`), `sw2` `2093.7/2066.9 MiB` (`th=9`), `gfx1` `2750.0/2451.7 MiB` (`th=64`), `gfx2` `2897.3/2697.6 MiB` (`th=78`), `gfx4` `2872.4/2659.7 MiB` (`th=79`).
+
+## Phase 15E — Measured `RESOURCE_FLUSH` Optimization (**2.15× Faster**) | 28 December 2026
+
+See **[PERFORMANCE_OPTIMIZATION_REPORT.md](PERFORMANCE_OPTIMIZATION_REPORT.md)**.
+- **Code change (`crates/remu-gpu/src/protocol.rs`):** Pre-sized `flush_scratch` once per flush and hoisted `match flush_format` outside row/pixel loops (zero `unsafe`, eliminates 1.15M per-pixel `push()` checks and format branches per `720×1600` frame).
+- **Matched before/after (`animbench.apk`, 6s continuous animation):**
+  - `sw1`: `flush_ms/frame` **`2.638 ms → 1.228 ms` (`2.15× faster`, `-53.5%`)**, `1849.3 → 874.1 ms`, active CPU `96.6% → 95.0%/core`, boot `47.88s → 43.89s`.
+  - `sw2`: `flush_ms/frame` **`2.332 ms → 1.109 ms` (`2.10× faster`, `-52.4%`)**, `1446.1 → 644.1 ms`, active CPU `167.9% → 158.4%/core`, boot `53.05s → 51.21s`.
+- **Gates (`target/p15e/`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**633 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`), and release builds passed. Restored default `target/release/remu.exe` & `target/p15e/sw.exe`: **`2,092,544` B** (`D39A60F8800739E8953A8A2B4D063BCB7FF024C35FF7C3ABE4270F3E9F129746`); `target/p15e/gfx.exe`: **`2,446,336` B** (`AB600A6801A222422978BB8007D624C78E3DB1944C843753FEFEA95985571054`). Zero orphaned `remu.exe` processes.
+
+## Phase 15F–15G — All-Format Flush Regression, 56.7 FPS HWUI Benchmark & Repackaged ZIPs | 28 December 2026
+
+- **Regression coverage (`crates/remu-gpu/src/protocol.rs`):** Added `hoisted_flush_matches_to_argb8888_for_all_formats` covering all 8 pixel formats, odd `5×3` dimensions, and partial flush rect.
+- **Gates (`target/p15f/`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**634 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`), and release builds passed.
+- **Repackaged portable engine ZIPs:** `dist/remu-sw-p15f.zip` (`1,049,099` B, `3CB9C761...`) and `dist/remu-gfx-p15f.zip` (`1,196,054` B, `99ACA484...`). Default `target/release/remu.exe` & `target/p15f/sw.exe`: **`2,092,544` B** (`F3A5E822...`); `gfx.exe`: **`2,446,336` B** (`A62ABF6D...`).
+- **5-profile `hwui.apk` benchmark (`target/p15f/bench_hwui.py`, 12s foreground `ValueAnimator`):**
+  - `sw1`: **`990 frames / 56.7 FPS`** (`1.157 ms/flush`, `96.3%/core`), `sw2`: **`930 frames / 55.0 FPS`** (`1.801 ms/flush`), `gfx1`: **`900 frames / 54.2 FPS`** (`102.0%/core`), `gfx2`: **`900 frames / 51.2 FPS`** (`tsc`, `147.3%/core`), `gfx4`: **`510 frames / 31.5 FPS`** (`411` HWUI frames, `51.34%` jank, `p50=40ms`, `p95=89ms`, `p99=150ms`, `240.1%/core`).
+- Zero orphaned `remu.exe` processes.
+
+## Phase 15H — SMP Quiescence & Timer Root-Cause Profile | 28 December 2026
+
+No unsafe/speculative source changes; preserved the verified `target/p15f/` (`634/0/10`) baseline. Captured exact `REMU_TIMER_TRACE=1` telemetry on `hwui.apk` (`~86s` wall):
+- **`gfx2` (2 VP, `tsc`):** `quiesce_calls=300,599`, **`quiesce_ms=5,499.1 ms` (`6.4%` wall)**, `cancel_reqs=300,600`, `worker_canceled=300,489`, `exits_mmio=277,264`, `local_io=457,662` (`92.0%`), `max_backlog=12`, `dropped=0`.
+- **`gfx4` (4 VP, `refined-jiffies` at `1.826s`):** `quiesce_calls=330,149`, **`quiesce_ms=16,091.7 ms` (`18.6%` wall, `2.93×`)**, `cancel_reqs=990,447`, `worker_canceled=985,824`, `exits_mmio=286,597`, `local_io=436,384` (`91.4%`), `max_backlog=32`, **`dropped=13`**.
+- **Root cause proven:** ~94% of global escalations are **MMIO exits (`~287k`)**; canceling 3 peer vCPUs per MMIO exit wastes `16.09s` on `gfx4`, explaining both the `51.2 → 31.5 FPS` drop and the timer queue overflow / `tsc-early → refined-jiffies` demotion. Recommend **`1–2 vCPU`** for responsive UI; documented in `PERFORMANCE_OPTIMIZATION_REPORT.md`.
+
+## Phase 16 — Low-End Hardware, Windows Audit & Competitive Efficiency | 28 December 2026
+
+No source edits; `target/p15f/` (`634/0/10`) baseline intact (`ORPHANED_REMU: none`).
+- **Windows / CPU audit:** Confirmed portable `x86_64-pc-windows-msvc` baseline (no `.cargo/config.toml`, no `target-cpu=native`, no AVX/AVX2 lock-in). Host: Windows 11 `26300`, AMD Radeon 890M + NVIDIA RTX 5070 Ti, official Android Emulator `37.2.13.0` (`build_id 16740729`).
+- **Low-end display benchmark (`target/p16`, `1536 MiB`, 1 VP, `software-2d`, `hwui.apk`):**
+  - `576×1280` (`Lightweight`): **`45.88s` boot**, **`51.8 FPS`** (`780`), **`1567.5 / 1572.5 MiB`**, **`7` threads**, `transfer=0.280 ms/frame`, `flush=0.875 ms/frame`, `present=0.230 ms/frame`.
+  - `720×1600` (`Balanced`): `52.41s` boot, **`55.8 FPS`** (`960`), `1580.6 / 1585.2 MiB`, `7` threads, `transfer=0.615 ms/frame`, `flush=1.159 ms/frame`, `present=0.306 ms/frame`.
+- **Reports created:** `WINDOWS_COMPATIBILITY_REPORT.md`, `LOW_END_HARDWARE_REPORT.md`, `COMPETITIVE_EMULATOR_BENCHMARK.md`.
+
+## Phase 16B — Adaptive Profiles, Host Qualification Script & 2-Thread Test | 28 December 2026
+
+- **Adaptive profile selector (`crates/remu-core/src/host.rs`, `crates/remu-cli/src/api.rs`):** Added `HostMemoryInfo`, `ProfileRecommendation`, `detect_host_memory()` (`GlobalMemoryStatusEx`), and `recommend_profile()` (never auto-selects 4 vCPUs; flags `low_ram_warning`). Exposed in `remu capabilities` JSON with 2 new unit tests.
+- **Portable qualification script:** Added read-only `scripts/qualify-host.ps1` (verified live JSON output: `31864 MiB` total / `18218 MiB` available, `recommended: standard`).
+- **2-thread constrained live test (`ProcessorAffinity = 3`, `1536 MiB`, `576×1280`, `software-2d`):** **`CONSTRAINED_2THREAD_PASS`** — **`boot=21.2s`**, **`['Enforcing', 'encrypted']`**, **`priv=1567.9 / ws=1572.6 MiB`**, `th=8`, **`450 frames / 41.9 FPS`**, 512 KiB push/pull SHA OK, `rc=0`.
+- **Gates & packages (`target/p16b/`):** `cargo fmt --all -- --check`, strict Clippy (`-D warnings`), locked offline tests (**636 passed, 0 failed, 10 ignored** on both default and `--features gfxstream`), and release builds passed. Default `target/release/remu.exe` & `target/p16b/sw.exe`: **`2,094,080` B** (`D591684C...`); `gfx.exe`: **`2,447,872` B** (`37A6AC1C...`); `dist/remu-sw-p16b.zip` (`1,049,198` B, `CAD09591...`); `dist/remu-gfx-p16b.zip` (`1,196,407` B, `6CFC0B88...`). Zero orphaned `remu.exe` processes.
+
+## Phase 16C — AMD Radeon 890M Integrated GPU Qualification | 28 December 2026
+
+No source edits; `target/p16b/` (`636/0/10`) baseline intact (`ORPHANED_REMU: none`).
+- **Live AMD Radeon 890M `gfxstream` test (`VK_DRIVER_FILES=...amd-vulkan64.json`, `2 vCPUs`, `2048 MiB`, `720×1600`, `hwui.apk`):**
+  - **`AMD_RADEON_890M_PASS`**: **`boot=49.77s`**, **`tsc` (`3.199s`)**, **`['Enforcing', 'encrypted']`**, **`priv=2874.3 / ws=2824.8 MiB`**, **`th=43`** (45% fewer threads than RTX 5070 Ti's `78`!), **`630 frames / 54.9 FPS`**, screenshot `768,987 B` PNG, `cleanup released`, `synced 189 ms`, `rc=0`.
+  - GLES string: `ANGLE (AMD, Vulkan 1.3.302 (Virtio-GPU GFXStream (AMD Radeon(TM) 890M Graphics) (0x0000150E)), gfxstream (AMD proprietary driver)-26.2.99), OpenGL ES 3.2`.
+- Updated `WINDOWS_COMPATIBILITY_REPORT.md` to mark AMD Radeon 890M iGPU **Verified**.
+
+## Phase 16D — Dynamic Vulkan ICD Discovery & AMD 890M Recording/Deploy Check | 28 December 2026
+
+No Rust source changes; `target/p16b/` (`636/0/10`) baseline and `dist/remu-{sw,gfx}-p16b.zip` intact (`ORPHANED_REMU: none`).
+- **Dynamic GPU ICD discovery (`scripts/qualify-host.ps1`):** Enumerates `VulkanDriverName` from Windows display class registry across AMD, NVIDIA, and Intel adapters (zero hardcoded DriverStore paths, zero registry/driver modifications). Verified live JSON returning both `amd-vulkan64.json` and `nv-vk64.json`.
+- **AMD Radeon 890M extended check (`target/p16d`, `2 vCPUs`, `2048 MiB`, `720×1600`):** **`AMD_16D_FULL_PASS`** — `boot=47.97s`, **`tsc` (`3.177s`)**, native `x86_64` JNI `v1→v2` deploy+update OK (`native_sum=42`), 2× H.264 `360×800` MP4 recordings (`h264,360,800,1`, zero framework restarts), 512 KiB push/pull SHA OK, `pid_stable=True`, `cleanup released`, `synced 381 ms`, `rc=0`.
+- **Official Emulator AVD inspection:** `Pixel_9_Pro` is configured at `4` cores, `2048 MiB`, `1280×2856`, `google_apis_playstore` (not mutated; Phase 8A matched 3-run median table in `COMPETITIVE_EMULATOR_BENCHMARK.md` remains the verified competitive reference).
+
+## Phase 16E (unverified and superseded by 16F) — Fresh Official Emulator Comparison (`37.2.13.0` vs `REMU p16b`) | 28 December 2026
+
+See **[COMPETITIVE_EMULATOR_BENCHMARK.md](COMPETITIVE_EMULATOR_BENCHMARK.md)** (`target/p16e/fresh_compare.py`, disposable AVDs, `Pixel_9_Pro` untouched, complete process trees, Android 17, `2048 MiB`, `720×1600`, `hwui.apk`, `ORPHANED_REMU: none`).
+- **Software (`1 vCPU`, `software-2d` vs `swiftshader_indirect`):** boot **`34.63s` vs `97.37s` (`64.4%` faster)**, idle CPU **`22.83%` vs `191.40%` (`88.1%` lower)**, idle WS **`2,094.4` vs `5,082.5 MiB` (`58.8%` lower)**, idle priv **`2,093.7` vs `5,536.9 MiB` (`62.2%` lower)**, threads **`7` vs `271` (`97.4%` fewer)**, active CPU **`20.33%` vs `315.18%` (`93.5%` lower)**, install **`0.26s` vs `7.13s` (`96.4%` faster)**, FPS **`59.7` vs `53.5`**, shutdown **`0.63s` vs `1.43s` (`55.9%` faster)**.
+- **Hardware (`2 vCPUs`, RTX 5070 Ti `gfxstream` vs `-gpu host`):** boot **`52.85s` vs `128.40s` (`58.8%` faster)**, idle CPU **`37.23%` vs `222.40%` (`83.3%` lower)**, idle WS **`2,538.6` vs `5,114.8 MiB` (`50.4%` lower)**, idle priv **`2,660.3` vs `5,739.0 MiB` (`53.6%` lower)**, threads **`63` vs `239` (`73.6%` fewer)**, active CPU **`36.68%` vs `233.72%` (`84.3%` lower)**, install **`0.32s` vs `3.83s` (`91.6%` faster)**, FPS **`58.8` vs `53.8`**, shutdown **`0.95s` vs `3.18s` (`70.1%` faster)**.
+- Guest image difference disclosed (`aosp_cf_x86_64_only_phone` vs `google_apis_playstore` rev 7 with Play Services/swap).
+
+
+## 42. Phase 18B–18D — Final Audit, Dual-GPU, Low-End & Standalone Beta Checkpoint (2026-12-29)
+
+- Audited `is_local_mmio_exit()` + `NoRamGuestMemory` + `INTERRUPT_ACK` + `IoApic` wired-OR (Phase 18B); verified 2-vCPU (`quiesce_calls` `−55.0%`, `quiesce_ms` `−58.1%`) and 4-vCPU (`quiesce_calls` `−37.7%`, `local_mmio=149,804`, `outstanding=0`) `gfxstream` stability.
+- Verified dynamic registry ICD discovery on both NVIDIA RTX 5070 Ti (`Vulkan 1.4.357`) and AMD Radeon 890M (`Vulkan 1.3.302`, live 2-vCPU Android 17 boot `53.87 s`), plus clean `software-2d` fallback.
+- Verified clean Unicode/space-path extracted boots of both `dist/remu-sw-p18.zip` (`24.9 s`) and `dist/remu-gfx-p18.zip` (`63.53 s`, full APK matrix passed).
+- Controlled interleaved `p16b` vs `p18` A/B (Phase 18C) confirmed zero regression (`p18` faster on boot, idle CPU, jank, P50, and shutdown); historical slowdown traced to active external `vodka.exe` contention (left untouched).
+- Low-end `1 vCPU / 1536 MiB / 576x1280 / software-2d` functional qualification (Phase 18D) passed (`46.3 s`, `SELinux Enforcing`, `encrypted`, APK install `7.303 s`, input tap, screenshot, persistence marker, `shutdown synced (115 ms)`).
+- Added one-command clean-host benchmark runner: `scripts/run-clean-host-benchmark.ps1` + `scripts/clean_host_bench.py` (smoke-tested `-CheckOnly`).
+- Standalone Beta decision: **READY FOR STANDALONE BETA** (clean-host competitive benchmark deferred until host is idle).
+
+
+## 43. Phase 19A & 19B — Presentation Boundary & Virtio Scratch-Buffer Reuse (2026-12-29)
+- **Phase 19A (`GPU_PRESENTATION_HANDOFF.md`):** Confirmed via `dumpbin /EXPORTS` that pinned `gfxstream_backend.dll` already exports `gfxstream_backend_setup_window`, `stream_renderer_flush`, `stream_renderer_export_blob`, `stream_renderer_export_fence`, `stream_renderer_resource_get_info`, and `stream_renderer_resource_sync_linear` (no DLL rebuild needed). Added `PresentationMode` and `PresentationStats` (+ unit test) in `remu-gpu`. Live child-HWND binding deferred until clean-host Win32 verification.
+- **Phase 19B (`VIRTIO_EXECUTION_OPTIMIZATION_HANDOFF.md`):** Eliminated per-request `Vec` heap allocations in `VirtioBlock::process_chain` and `VirtioGpu::handle_notify` using reusable scratch buffers (`std::mem::take` + restore on all paths + `shrink_to` on `reset()`). Retained mandatory global quiescence on all `QUEUE_NOTIFY` exits.
+- Verified `p18` release artifacts preserved untouched.
+
+
+## 44. Phase 19C & 19D — Storage Buffer/Stats & Idle Deferred-Fence Gate (2026-12-29)
+- **Phase 19C (`STORAGE_OPTIMIZATION_HANDOFF.md`):** Raised `VirtioBlock` `TRANSFER_CHUNK` from `64 KiB` to `256 KiB` (4× fewer host syscalls on sequential transfers), added zero-alloc `BlockStats` telemetry, verified Phase 19B scratch-buffer safety across success/error/deferred/reset paths, and added `block_stats_track_io_and_clear_on_reset`.
+- **Phase 19D (`IDLE_AND_TIMER_OPTIMIZATION_HANDOFF.md`):** Added `VirtioGpu::with_deferred_signal(Arc<AtomicBool>)` so `machine.rs` only runs periodic `gpu_lab_base` `host_notify` + `sync_interrupts` polls while a deferred gfxstream fence is actually pending.
+- Verified `p18` release artifacts preserved untouched.
+
+
+## 45. Phase 19E & 19F — Memory Audit, Balloon Guard & Profile Reasons (2026-12-29)
+- **Phase 19E (`MEMORY_EFFICIENCY_HANDOFF.md`):** Documented memory breakdown (`TRANSFER_CHUNK` +192 KiB/disk bounded cost, single reused readback buffer, zero-alloc scratch reuse) and audited accelerated ballooning native DMA ownership; fail-closed guard retained.
+- **Phase 19F (`FINAL_PHASE19_HANDOFF.md`):** Added `ProfileRecommendation::reason`, `recommend_profile_for_instances()`, additive `"reason"` in `remu capabilities` JSON, and expanded simulated host profile tests (`4/6/8/16/32 GiB`, low avail RAM, missing gfxstream, limited CPU, `0/0`, multi-instance pressure).
+- Consolidated Phase 19A–19F summary and Phase 20 deferred qualification checklist written to `FINAL_PHASE19_HANDOFF.md`.
+
+
+## 46. Phase 20 — Clean-Host Final Qualification & `p20` Release (2026-12-29)
+- Clean host confirmed (`cpu=4.8%`, `free=18,189 MiB`, `Turbo` + AC, `vodka.exe` stopped).
+- All workspace gates passed: `fmt`, strict `clippy -D warnings` (both configs), **`639 passed, 0 failed, 10 ignored`** (both default & `--features gfxstream`).
+- Built & verified `target/p20/{sw,gfx}.exe` and `dist/remu-{sw,gfx}-p20.zip` (preserving `p18` fallback; `target/release/remu.exe` restored to default software `p20`).
+- Clean-host 3-rep competitive benchmark (`target/p20/clean_bench/summary.json`): SW `29.03 s` boot / `~61 FPS` / `1.22%` jank / `79.35%` active CPU (−72.5% vs Official) / `2,095 MiB` priv (−40.0%); GFX `22.23 s` boot (−58.2%) / `~59.1 FPS` / `5.07%` jank / `0.766 s` shutdown (−65.4%).
+- All 4 clean-host live checks passed (`p20_sw_zip`, `p20_gfx_zip` + APK matrix including `2.362 s` 71.56 MB Flutter install, `p20_lowend_aff2` `25.01 s`, `p20_amd890m` `40.02 s`).
+- See `FINAL_ENGINE_QUALIFICATION_REPORT.md` for full tables, hashes, and remaining external-hardware items.

@@ -1,0 +1,3668 @@
+{
+ "started": "2026-12-31 18:40:21",
+ "sections": {
+  "env": {
+   "os": "Windows-11-10.0.26300-SP0",
+   "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+   "logical_cpus": 12,
+   "ram_gb": 15.3,
+   "mem_load_pct": 93,
+   "hostname": "Subxd",
+   "python": "3.15.0rc1",
+   "binaries": {
+    "rust-studio": {
+     "path": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\target\\release\\rust-studio.exe",
+     "bytes": 28709376,
+     "mtime": "2026-12-30 21:30:56",
+     "sha256_16": "43c82f82557f0cb2"
+    },
+    "rstudio": {
+     "path": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\target\\release\\rstudio.exe",
+     "bytes": 10249728,
+     "mtime": "2026-12-30 22:58:14",
+     "sha256_16": "1d735f0f9943936d"
+    },
+    "remu": {
+     "path": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\remu\\target\\release\\remu.exe",
+     "bytes": 2201600,
+     "mtime": "2026-12-30 22:55:00",
+     "sha256_16": "8546898d8b4afc57"
+    },
+    "android-studio": {
+     "path": "D:\\MISC INSTALLS\\Android Studio\\bin\\studio64.exe",
+     "bytes": 710296,
+     "mtime": "2026-11-20 15:26:08",
+     "sha256_16": "f62b29418d9fbebb"
+    }
+   },
+   "newest_src": [
+    {
+     "path": "src\\mcp\\tools_plugin.rs",
+     "mtime": "2026-12-31 18:38:53"
+    },
+    {
+     "path": "src\\pluginsdk.rs",
+     "mtime": "2026-12-31 18:38:53"
+    },
+    {
+     "path": "src\\gui.rs",
+     "mtime": "2026-12-31 18:38:43"
+    }
+   ],
+   "git_head": "75cd610",
+   "git_dirty_count": 198,
+   "which_kotlin-language-server": null,
+   "which_jdtls": null,
+   "which_clangd": null,
+   "which_gradle": null,
+   "which_java": "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot\\bin\\java.EXE",
+   "which_node": "C:\\Program Files\\nodejs\\node.EXE",
+   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+   "adb_devices": "List of devices attached\n\n",
+   "avds": "Pixel_API\n",
+   "processes_running": "3",
+   "_secs": 2.51
+  },
+  "cli": {
+   "inspect_fixture": [
+    {
+     "ms": 30.9,
+     "rc": 0,
+     "stdout_tail": ":540,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\\\\products\\\\client\\\\src\\\\main\\\\res\\\\values\\\\strings.xml\",\"line\":541,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\\\\products\\\\client\\\\src\\\\main\\\\res\\\\values\\\\strings.xml\",\"line\":542,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"}],\"project\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\"}\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 38.7,
+     "rc": 0,
+     "stdout_tail": ":540,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\\\\products\\\\client\\\\src\\\\main\\\\res\\\\values\\\\strings.xml\",\"line\":541,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\\\\products\\\\client\\\\src\\\\main\\\\res\\\\values\\\\strings.xml\",\"line\":542,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"}],\"project\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\"}\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 28.6,
+     "rc": 0,
+     "stdout_tail": ":540,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\\\\products\\\\client\\\\src\\\\main\\\\res\\\\values\\\\strings.xml\",\"line\":541,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\\\\products\\\\client\\\\src\\\\main\\\\res\\\\values\\\\strings.xml\",\"line\":542,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"}],\"project\":\"D:\\\\PROJECTS\\\\ANDROID STUDIO RUST PORT\\\\fixtures\\\\variants-app\"}\n",
+     "stderr_tail": ""
+    }
+   ],
+   "open_fixture": [
+    {
+     "ms": 3507.6,
+     "rc": 0,
+     "stdout_tail": "ures\\\\variants-app\",\"variants\":[{\"applicationId\":\"com.example.variants.free\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"freeDebug\",\"task\":\":mobile:assembleFreeDebug\"},{\"applicationId\":\"com.example.variants.free\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"freeRelease\",\"task\":\":mobile:assembleFreeRelease\"},{\"applicationId\":\"com.example.variants.pro\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"proDebug\",\"task\":\":mobile:assembleProDebug\"},{\"applicationId\":\"com.example.variants.pro\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"proRelease\",\"task\":\":mobile:assembleProRelease\"}]}\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 3583.3,
+     "rc": 0,
+     "stdout_tail": "ures\\\\variants-app\",\"variants\":[{\"applicationId\":\"com.example.variants.free\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"freeDebug\",\"task\":\":mobile:assembleFreeDebug\"},{\"applicationId\":\"com.example.variants.free\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"freeRelease\",\"task\":\":mobile:assembleFreeRelease\"},{\"applicationId\":\"com.example.variants.pro\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"proDebug\",\"task\":\":mobile:assembleProDebug\"},{\"applicationId\":\"com.example.variants.pro\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"proRelease\",\"task\":\":mobile:assembleProRelease\"}]}\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 3356.7,
+     "rc": 0,
+     "stdout_tail": "ures\\\\variants-app\",\"variants\":[{\"applicationId\":\"com.example.variants.free\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"freeDebug\",\"task\":\":mobile:assembleFreeDebug\"},{\"applicationId\":\"com.example.variants.free\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"freeRelease\",\"task\":\":mobile:assembleFreeRelease\"},{\"applicationId\":\"com.example.variants.pro\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"proDebug\",\"task\":\":mobile:assembleProDebug\"},{\"applicationId\":\"com.example.variants.pro\",\"module\":\"mobile\",\"modulePath\":\":mobile\",\"name\":\"proRelease\",\"task\":\":mobile:assembleProRelease\"}]}\n",
+     "stderr_tail": ""
+    }
+   ],
+   "help": [
+    {
+     "ms": 17.5,
+     "rc": 0,
+     "stdout_tail": "ice <SERIAL>   Required when more than one authorized device is attached\n    --adb <PATH>        Override adb.exe (default: SDK from ANDROID_HOME/LOCALAPPDATA, then PATH)\n    --offline           Pass --offline to Gradle\n    --rerun             Pass --rerun-tasks to Gradle\n    --json              Machine-readable output\n    --module <PATH>     Gradle path for dependencies (default: first app module)\n\nEXIT CODES:\n    0  the command completed\n    1  a step failed (the run stops at the failing step)\n    2  bad usage\n    3  the command needs an environment that is not available (device, dump file)\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 16.6,
+     "rc": 0,
+     "stdout_tail": "ice <SERIAL>   Required when more than one authorized device is attached\n    --adb <PATH>        Override adb.exe (default: SDK from ANDROID_HOME/LOCALAPPDATA, then PATH)\n    --offline           Pass --offline to Gradle\n    --rerun             Pass --rerun-tasks to Gradle\n    --json              Machine-readable output\n    --module <PATH>     Gradle path for dependencies (default: first app module)\n\nEXIT CODES:\n    0  the command completed\n    1  a step failed (the run stops at the failing step)\n    2  bad usage\n    3  the command needs an environment that is not available (device, dump file)\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 14.9,
+     "rc": 0,
+     "stdout_tail": "ice <SERIAL>   Required when more than one authorized device is attached\n    --adb <PATH>        Override adb.exe (default: SDK from ANDROID_HOME/LOCALAPPDATA, then PATH)\n    --offline           Pass --offline to Gradle\n    --rerun             Pass --rerun-tasks to Gradle\n    --json              Machine-readable output\n    --module <PATH>     Gradle path for dependencies (default: first app module)\n\nEXIT CODES:\n    0  the command completed\n    1  a step failed (the run stops at the failing step)\n    2  bad usage\n    3  the command needs an environment that is not available (device, dump file)\n",
+     "stderr_tail": ""
+    }
+   ],
+   "_secs": 10.61
+  },
+  "mcp": {
+   "startup_ms": 8.6,
+   "calls": {
+    "workspace_open": {
+     "samples_ms": [
+      12.5,
+      0.8,
+      0.9
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 0.9,
+      "resp": {
+       "id": 5,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "workspace ws1 opened: C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project (android-gradle)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "created": false,
+         "document_count": 0,
+         "documents": [],
+         "kind": "android-gradle",
+         "live_session": false,
+         "project": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+         "root": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "workspace_status": {
+     "samples_ms": [
+      0.6,
+      0.6,
+      0.6
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 0.6,
+      "resp": {
+       "id": 8,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "workspace ws1: C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project (android-gradle)\ndocuments: 0 open, 0 unsaved, 0 live\ngradle model: not synced\njobs: 0 listed, 0 running\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "dirty_documents": 0,
+         "document_count": 0,
+         "documents": [],
+         "file_cache_entries": null,
+         "jobs": [],
+         "kind": "android-gradle",
+         "live_session": null,
+         "opened_ms": 1798722854260,
+         "project": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+         "root": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+         "running_jobs": 0,
+         "sync_ms": null,
+         "synced": false,
+         "variants": null,
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "read_source": {
+     "samples_ms": [
+      13.1,
+      0.9,
+      1.4
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 1.4,
+      "resp": {
+       "id": 11,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Widget.kt:4 (lines 3-5 of 5)\n3: class Widget {\n4:     fun render() = \"hi\"\n5: }\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "end_line": 5,
+         "line": 4,
+         "lines": [
+          {
+           "line": 3,
+           "text": "class Widget {"
+          },
+          {
+           "line": 4,
+           "text": "    fun render() = \"hi\""
+          },
+          {
+           "line": 5,
+           "text": "}"
+          }
+         ],
+         "path": "app/src/main/java/demo/Widget.kt",
+         "source": "disk-or-buffer",
+         "start_line": 3,
+         "total_lines": 5
+        }
+       }
+      }
+     }
+    },
+    "document_symbols": {
+     "samples_ms": [
+      2.3,
+      1.0,
+      0.8
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 0.8,
+      "resp": {
+       "id": 14,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "C Widget (line 3)\n  M render() (line 4)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "count": 2,
+         "language": null,
+         "path": "app/src/main/java/demo/Widget.kt",
+         "source": "structure",
+         "symbols": [
+          {
+           "depth": 0,
+           "kind": "class",
+           "line": 3,
+           "name": "Widget"
+          },
+          {
+           "depth": 1,
+           "kind": "method",
+           "line": 4,
+           "name": "render()"
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    "find_symbol": {
+     "samples_ms": [
+      29.7,
+      1.3,
+      3.1
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 3.1,
+      "resp": {
+       "id": 17,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "Widget [class] C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt:3\nrender [fun] C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt:4\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "matches": [
+          {
+           "kind": "class",
+           "line": 3,
+           "name": "Widget",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt"
+          },
+          {
+           "kind": "fun",
+           "line": 4,
+           "name": "render",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt"
+          }
+         ],
+         "query": "Widget",
+         "source": "project_index",
+         "total": 2,
+         "truncated": false
+        }
+       }
+      }
+     }
+    },
+    "workspace_symbols": {
+     "samples_ms": [
+      1.3,
+      1.3,
+      1.2
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 1.2,
+      "resp": {
+       "id": 20,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "Widget [class] C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt:3\nrender [fun] C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt:4\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "query": "Widget",
+         "source": "project_index",
+         "symbols": [
+          {
+           "kind": "class",
+           "line": 3,
+           "name": "Widget",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt"
+          },
+          {
+           "kind": "fun",
+           "line": 4,
+           "name": "render",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt"
+          }
+         ],
+         "total": 2,
+         "truncated": false
+        }
+       }
+      }
+     }
+    },
+    "find_in_files": {
+     "samples_ms": [
+      24.6,
+      3.9,
+      2.5
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 2.5,
+      "resp": {
+       "id": 23,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Widget.kt:3:7: class Widget {\n1 match(es) in 1 file(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "case_sensitive": false,
+         "files": [
+          {
+           "matches": [
+            {
+             "column": 7,
+             "length": 6,
+             "line": 3,
+             "preview": "class Widget {"
+            }
+           ],
+           "path": "app/src/main/java/demo/Widget.kt"
+          }
+         ],
+         "query": "Widget",
+         "total_matches": 1,
+         "truncated": false,
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "search_files": {
+     "samples_ms": [
+      2.3,
+      0.3,
+      0.2
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 0.2,
+      "resp": {
+       "id": 26,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Widget.kt\n1 file(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "count": 1,
+         "files": [
+          "app/src/main/java/demo/Widget.kt"
+         ],
+         "truncated": false,
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "get_diagnostics": {
+     "samples_ms": [
+      23.9,
+      8.5,
+      9.8
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 9.8,
+      "resp": {
+       "id": 29,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Smelly.kt:1:1: info [inspection:trailing-whitespace] Trailing whitespace\napp/src/main/java/demo/Smelly.kt:1:1: info [rstudio-inspection] Trailing whitespace\napp/src/main/java/demo/Smelly.kt:2:1: hint [inspection:todo-comment] TODO marker\napp/src/main/java/demo/Smelly.kt:2:1: hint [rstudio-inspection] TODO marker\n4 diagnostic(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "count": 4,
+         "diagnostics": [
+          {
+           "column": 1,
+           "end_column": 18,
+           "end_line": 1,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 1,
+           "message": "Trailing whitespace",
+           "severity": "info",
+           "source": "inspection:trailing-whitespace"
+          },
+          {
+           "column": 1,
+           "end_column": 18,
+           "end_line": 1,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 1,
+           "message": "Trailing whitespace",
+           "severity": "info",
+           "source": "rstudio-inspection"
+          },
+          {
+           "column": 1,
+           "end_column": 19,
+           "end_line": 2,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 2,
+           "message": "TODO marker",
+           "severity": "hint",
+           "source": "inspection:todo-comment"
+          },
+          {
+           "column": 1,
+           "end_column": 19,
+           "end_line": 2,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 2,
+           "message": "TODO marker",
+           "severity": "hint",
+           "source": "rstudio-inspection"
+          }
+         ],
+         "lsp": {
+          "available": false,
+          "diagnostic_count": 0,
+          "language": null,
+          "published": false,
+          "reason": "kotlin-lsp not found; set RUSTUDIO_KOTLIN_LSP to the server binary or install directory"
+         },
+         "path": "app/src/main/java/demo/Smelly.kt"
+        }
+       }
+      }
+     }
+    },
+    "format_document_json": {
+     "samples_ms": [
+      3.3,
+      10.5,
+      1.5
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 1.5,
+      "resp": {
+       "id": 32,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "data.json is already formatted (jsonformat)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "available": true,
+         "bytes_after": 64,
+         "bytes_before": 64,
+         "changed": false,
+         "formatter": "jsonformat",
+         "lsp_note": null,
+         "path": "data.json",
+         "source": "builtin",
+         "updated_document": null,
+         "written_file": false
+        }
+       }
+      }
+     }
+    },
+    "editor_open": {
+     "samples_ms": [
+      3.2,
+      0.7,
+      1.9
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 1.9,
+      "resp": {
+       "id": 35,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "opened document doc1 (app/src/main/java/demo/Widget.kt), version 0, 5 line(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "created": true,
+         "document": {
+          "absolute_path": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project/app/src/main/java/demo/Widget.kt",
+          "dirty": false,
+          "document_id": "doc1",
+          "encoding": "UTF-8",
+          "language": "kotlin",
+          "line_count": 5,
+          "live": false,
+          "path": "app/src/main/java/demo/Widget.kt",
+          "version": 0
+         },
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "device_list": {
+     "samples_ms": [
+      583.4,
+      237.6,
+      232.5
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 232.5,
+      "resp": {
+       "id": 38,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "0 device(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "adb": "C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+         "available": true,
+         "awaiting_approval": [],
+         "count": 0,
+         "devices": []
+        }
+       }
+      }
+     }
+    },
+    "emulator_list": {
+     "samples_ms": [
+      167.4,
+      141.9,
+      131.0
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 131.0,
+      "resp": {
+       "id": 41,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "1 AVD(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe (home C:/Users/ADMIN/.android/avd)\nPixel_API\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "available": true,
+         "avd_home": "C:/Users/ADMIN/.android/avd",
+         "avds": [
+          {
+           "abi": "x86_64",
+           "device": "pixel_10a",
+           "name": "Pixel_API",
+           "path": "C:/Users/ADMIN/.android/avd/Pixel_API.avd",
+           "ram_mb": 3300,
+           "running": false,
+           "running_serial": null,
+           "target": ""
+          }
+         ],
+         "count": 1,
+         "emulator": "C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe"
+        }
+       }
+      }
+     }
+    },
+    "job_list": {
+     "samples_ms": [
+      0.3,
+      0.2,
+      0.2
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 0.2,
+      "resp": {
+       "id": 44,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "no jobs\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "count": 0,
+         "jobs": [],
+         "running": 0
+        }
+       }
+      }
+     }
+    },
+    "list_plugins": {
+     "samples_ms": [
+      8.3,
+      1.4,
+      1.1
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 1.1,
+      "resp": {
+       "id": 47,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "plugin directory: C:\\Users\\ADMIN\\AppData\\Roaming\\RustStudio\\plugins\ninstalled: 1 plugin(s): 1 enabled, 0 disabled\ndart-flutter 0.1.0 enabled\nregistry: 1 plugin(s), 1 server(s), 0 error(s)\nplugin dart-flutter - Dart & Flutter 0.1.0 (enabled):\n  lsp dart: dart language-server --protocol=lsp\n  dap dart: flutter debug-adapter\n  run flutter (\"Flutter Run\") requires [device]: flutter run -d {device}\n  template flutter_app (\"Flutter App\"): flutter create --org {org} {name}\n  toolwindow devtools (\"Flutter DevTools\") requires [vm_service]: dart devtools --no-launch-browser --machine {vm_service}\n  toolwindow pub_get (\"Flutter Pub Get\") requires [project]: flutter pub get\n  toolwindow pub_upgrade (\"Flutter Pub Upgrade\") requires [project]: flutter pub upgrade\n  toolwindow analyze (\"Flutter Analyze\") requires [project]: flutter analyze\n  toolwindow doctor (\"Flutter Doctor\"): flutter doctor\n  filetype .dart -> dart\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "installed": [
+          {
+           "api": 305,
+           "capabilities": [
+            "spawn",
+            "project-read",
+            "project-write"
+           ],
+           "contributions": {
+            "commands": 0,
+            "dap": [
+             {
+              "command": "flutter debug-adapter",
+              "language": "dart"
+             }
+            ],
+            "filetypes": 1,
+            "lsp": [
+             {
+              "command": "dart language-server --protocol=lsp",
+              "language": "dart"
+             }
+            ],
+            "runs": [
+             {
+              "command": "flutter run -d {device}",
+              "key": "flutter",
+              "label": "Flutter Run",
+              "requires": [
+               "device"
+              ]
+             }
+            ],
+            "templates": 1,
+            "toolwindows": 5
+           },
+           "dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins/dart-flutter",
+           "enabled": true,
+           "id": "dart-flutter",
+           "name": "Dart & Flutter",
+           "version": "0.1.0"
+          }
+         ],
+         "installed_count": 1,
+         "plugins_dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins",
+         "registry": "1 plugin(s), 1 server(s), 0 error(s)",
+         "registry_errors": []
+        }
+       }
+      }
+     }
+    },
+    "plugin_catalog": {
+     "samples_ms": [
+      4656.2,
+      4882.1,
+      3906.0
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 3906.0,
+      "resp": {
+       "id": 50,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "dart-flutter - Dart & Flutter (dart) [installed]: dart on PATH\npython-lsp - Python (python) [not installed]: rstudio-lang-lsp on PATH\ntypescript-lsp - TypeScript & JavaScript (typescript) [not installed]: rstudio-lang-lsp on PATH\ngopls - Go (go) [not installed]: rstudio-lang-lsp on PATH\nrust-analyzer - Rust (rust) [not installed]: rstudio-lang-lsp on PATH\nclangd - C/C++ (cpp) [not installed]: rstudio-lang-lsp on PATH\njava-lsp - Java (java) [not installed]: rstudio-lang-lsp on PATH\nkotlin-lsp - Kotlin (kotlin) [not installed]: rstudio-lang-lsp on PATH\nruby-lsp - Ruby (ruby) [not installed]: rstudio-lang-lsp on PATH\nphp-lsp - PHP (php) [not installed]: rstudio-lang-lsp on PATH\nswift-lsp - Swift (swift) [not installed]: rstudio-lang-lsp on PATH\ncsharp-lsp - C# (csharp) [not installed]: rstudio-lang-lsp on PATH\nlua-lsp - Lua (lua) [not installed]: rstudio-lang-lsp on PATH\nyaml-lsp - YAML (yaml) [not installed]: rstudio-lang-lsp on PATH\njson-lsp - JSON (json) [not installed]: rstudio-lang-lsp on PATH\nhtml-lsp - HTML (html) [not installed]: rstudio-lang-lsp on PATH\ncss-lsp - CSS (css) [not installed]: rstudio-lang-lsp on PATH\nshellscript-lsp - Shell (Bash) (shellscript) [not installed]: rstudio-lang-lsp on PATH\nsql-lsp - SQL (sql) [not installed]: rstudio-lang-lsp on PATH\ntoml-lsp - TOML (toml) [not installed]: rstudio-lang-lsp on PATH\nxml-lsp - XML (xml) [not installed]: rstudio-lang-lsp on PATH\nmarkdown-lsp - Markdown (markdown) [not installed]: rstudio-lang-lsp on PATH\ngraphql-lsp - GraphQL (graphql) [not installed]: rstudio-lang-lsp on PATH\nprotobuf-lsp - Protocol Buffers (proto) [not installed]: rstudio-lang-lsp on PATH\nterraform-lsp - Terraform (terraform) [not installed]: rstudio-lang-lsp on PATH\ndockerfile-lsp - Dockerfile (dockerfile) [not installed]: rstudio-lang-lsp on PATH\nktlint - ktlint (kotlin) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndetekt - detekt (kotlin) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncheckstyle - Checkstyle (java) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nplantuml - PlantUML (plantuml) [not installed]: plantuml missing - Install PlantUML and put plantuml on PATH (needs Java).\nsqlfluff - SQLFluff (sql) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nyamllint - yamllint (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nvue - Vue (vue) [not installed]: rstudio-lang-lsp on PATH\nsvelte - Svelte (svelte) [not installed]: rstudio-lang-lsp on PATH\nastro - Astro (astro) [not installed]: rstudio-lang-lsp on PATH\nscala-metals - Scala (Metals) (scala) [not installed]: rstudio-lang-lsp on PATH\nelixir-ls - Elixir (ElixirLS) (elixir) [not installed]: rstudio-lang-lsp on PATH\nhaskell-hls - Haskell (HLS) (haskell) [not installed]: rstudio-lang-lsp on PATH\nzig-zls - Zig (ZLS) (zig) [not installed]: rstudio-lang-lsp on PATH\nnix-nil - Nix (nil) (nix) [not installed]: rstudio-lang-lsp on PATH\nocaml-lsp - OCaml (ocaml-lsp) (ocaml) [not installed]: rstudio-lang-lsp on PATH\nfsharp-lsp - F# (FsAutoComplete) (fsharp) [not installed]: rstudio-lang-lsp on PATH\nclojure-lsp - Clojure (clojure-lsp) (clojure) [not installed]: rstudio-lang-lsp on PATH\nasm-lsp - Assembly (asm-lsp) (asm) [not installed]: rstudio-lang-lsp on PATH\ntexlab - LaTeX (texlab) (latex) [not installed]: rstudio-lang-lsp on PATH\ntinymist - Typst (tinymist) (typst) [not installed]: rstudio-lang-lsp on PATH\nprisma-lsp - Prisma (prisma) [not installed]: rstudio-lang-lsp on PATH\nfortls - Fortran (fortls) (fortran) [not installed]: rstudio-lang-lsp on PATH\ngleam-lsp - Gleam (gleam) [not installed]: rstudio-lang-lsp on PATH\nvim-lsp - Vimscript (vim) [not installed]: rstudio-lang-lsp on PATH\nsolidity-lsp - Solidity (solidity) [not installed]: rstudio-lang-lsp on PATH\nesbonio - reStructuredText (esbonio) (rst) [not installed]: rstudio-lang-lsp on PATH\ncmake-lsp - CMake (cmake) [not installed]: rstudio-lang-lsp on PATH\nr-lsp - R (r) [not installed]: rstudio-lang-lsp on PATH\nperl-lsp - Perl (Perl Navigator) (perl) [not installed]: rstudio-lang-lsp on PATH\nelm-lsp - Elm (elm) [not installed]: rstudio-lang-lsp on PATH\npurescript-lsp - PureScript (purescript) [not installed]: rstudio-lang-lsp on PATH\njsonnet-lsp - Jsonnet (jsonnet) [not installed]: rstudio-lang-lsp on PATH\ncue-lsp - CUE (cue) [not installed]: rstudio-lang-lsp on PATH\nrobotframework-lsp - Robot Framework (robotframework) [not installed]: rstudio-lang-lsp on PATH\nbicep-lsp - Bicep (bicep) [not installed]: rstudio-lang-lsp on PATH\nluau-lsp - Luau (luau) [not installed]: rstudio-lang-lsp on PATH\nvhdl-lsp - VHDL (vhdl) [not installed]: rstudio-lang-lsp on PATH\nverilog-lsp - Verilog / SystemVerilog (verilog) [not installed]: rstudio-lang-lsp on PATH\nerlang-ls - Erlang (erlang_ls) (erlang) [not installed]: rstudio-lang-lsp on PATH\nprettier - Prettier (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\neslint - ESLint (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nbiome - Biome (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\noxlint - oxlint (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nblack - Black (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nruff - Ruff (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nruff-format - Ruff Format (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nisort - isort (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nmypy - mypy (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nflake8 - Flake8 (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\npylint - Pylint (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\npyright - Pyright CLI (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nbandit - Bandit (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nrubocop - RuboCop (ruby) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncargo-fmt - cargo fmt (rust) [not installed]: cargo on PATH\ncargo-clippy - cargo clippy (rust) [not installed]: cargo on PATH\ntflint - TFLint (terraform) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nterraform-fmt - terraform fmt (terraform) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nvale - Vale (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncodespell - codespell (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ntypos - typos (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\neditorconfig-checker - EditorConfig Checker (editorconfig) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nbuf - Buf (proto) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nprotolint - protolint (proto) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nzig-fmt - zig fmt (zig) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncppcheck - Cppcheck (cpp) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nansible-lint - ansible-lint (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nhtmlhint - HTMLHint (html) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nphpcs - PHP_CodeSniffer (php) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nphpstan - PHPStan (php) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nscalafmt - scalafmt (scala) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndeno-lint - Deno Lint (typescript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndeno-fmt - Deno Format (typescript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ntsc - TypeScript (tsc) (typescript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ngitleaks - Gitleaks (secrets) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ntrivy-config - Trivy Config (infrastructure) [not installed]: trivy missing - Install Trivy (winget install AquaSecurity.Trivy) and put trivy on PATH.\nhadolint - hadolint (dockerfile) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\npmd - PMD (java) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndjlint - djLint (html) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nrstcheck - rstcheck (rst) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndoc8 - doc8 (rst) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nhelm-lint - Helm Lint (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nkubeconform - kubeconform (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncheckmake - checkmake (makefile) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nmarkdownlint-cli2 - markdownlint-cli2 (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncspell - CSpell (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nstylelint - Stylelint (css) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nmarkdown-link-check - markdown-link-check (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nspectral - Spectral (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\npytest - pytest (python) [not installed]: pytest on PATH\nvitest - Vitest (typescript) [not installed]: vitest missing - npm install -g vitest\njscpd - jscpd (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndepcheck - depcheck (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nclang-format - clang-format (cpp) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nmdformat - mdformat (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nvulture - Vulture (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nradon - Radon (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nyamale - Yamale (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nmkdocs - MkDocs (markdown) [not installed]: mkdocs missing - pip install mkdocs\npydocstyle - pydocstyle (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ngroovy-lsp - Groovy (groovy) [not installed]: rstudio-lang-lsp on PATH\nd-lsp - D (serve-d) (d) [not installed]: rstudio-lang-lsp on PATH\nada-lsp - Ada (ada) [not installed]: rstudio-lang-lsp on PATH\nnim-lsp - Nim (nim) [not installed]: rstudio-lang-lsp on PATH\nodin-lsp - Odin (odin) [not installed]: rstudio-lang-lsp on PATH\ndhall-lsp - Dhall (dhall) [not installed]: rstudio-lang-lsp on PATH\nracket-lsp - Racket (racket) [not installed]: rstudio-lang-lsp on PATH\ncairo-lsp - Cairo (cairo) [not installed]: rstudio-lang-lsp on PATH\npascal-lsp - Pascal (pascal) [not installed]: rstudio-lang-lsp on PATH\npuppet-lsp - Puppet (puppet) [not installed]: rstudio-lang-lsp on PATH\npowershell-lsp - PowerShell (powershell) [not installed]: rstudio-lang-lsp on PATH\nstarlark-lsp - Starlark / Bazel (starlark) [not installed]: rstudio-lang-lsp on PATH\nwgsl-lsp - WGSL (wgsl) [not installed]: rstudio-lang-lsp on PATH\nhaxe-lsp - Haxe (haxe) [not installed]: rstudio-lang-lsp on PATH\nfennel-lsp - Fennel (fennel) [not installed]: rstudio-lang-lsp on PATH\npycodestyle - pycodestyle (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\npyflakes - pyflakes (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nautoflake - autoflake (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nxenon - Xenon (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ninterrogate - interrogate (python) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nsphinx-build - Sphinx (python) [not installed]: sphinx-build missing - pip install sphinx\nrobot-framework - Robot Framework Runner (robotframework) [not installed]: robot missing - pip install robotframework\nbehave - Behave (python) [not installed]: behave missing - pip install behave\nstandard - StandardJS (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nxo - XO (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\njest - Jest (javascript) [not installed]: jest missing - npm install -g jest\nmocha - Mocha (javascript) [not installed]: mocha missing - npm install -g mocha\nhtml-validate - html-validate (html) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ndprint - dprint (typescript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nsvelte-check - svelte-check (svelte) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nvue-tsc - vue-tsc (vue) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nnpm-audit - npm audit (javascript) [not installed]: npm on PATH\nmadge - Madge (javascript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nspotbugs - SpotBugs (java) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ngoogle-java-format - google-java-format (java) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nktfmt - ktfmt (kotlin) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncargo-deny - cargo deny (rust) [not installed]: cargo on PATH\ncargo-audit - cargo audit (rust) [not installed]: cargo on PATH\ncargo-nextest - cargo nextest (rust) [not installed]: cargo on PATH\ngolangci-lint - golangci-lint (go) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nstaticcheck - staticcheck (go) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ngofmt - gofmt (go) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ngo-vet - go vet (go) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ngo-test - go test (go) [not installed]: go missing - Install Go and put go on PATH.\nshellcheck - ShellCheck (shellscript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nshfmt - shfmt (shellscript) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nclang-tidy - clang-tidy (cpp) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ncpplint - cpplint (cpp) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nctest - CTest (cpp) [not installed]: ctest missing - Install CMake and put ctest on PATH.\ncheckov - Checkov (infrastructure) [not installed]: checkov missing - pip install checkov\nkube-linter - kube-linter (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nyamlfmt - yamlfmt (yaml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ntrufflehog - TruffleHog (secrets) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nsemgrep - Semgrep (infrastructure) [not installed]: semgrep missing - pip install semgrep\nalex - Alex (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\ntextlint - textlint (markdown) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nasciidoctor - Asciidoctor (asciidoc) [not installed]: asciidoctor missing - gem install asciidoctor\nmermaid-cli - Mermaid CLI (mermaid) [not installed]: mmdc missing - npm install -g @mermaid-js/mermaid-cli\ngraphviz - Graphviz (graphviz) [not installed]: dot missing - Install Graphviz and put dot on PATH.\nd2 - D2 (d2) [not installed]: d2 missing - Install D2 from terrastruct.com and put d2 on PATH.\nmdbook - mdBook (markdown) [not installed]: mdbook missing - cargo install mdbook --locked\nhugo - Hugo (markdown) [not installed]: hugo missing - winget install Gohugoio.Hugo\nchktex - ChkTeX (latex) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nstatix - Statix (nix) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nphp-cs-fixer - PHP CS Fixer (php) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nphpunit - PHPUnit (php) [not installed]: phpunit missing - Install PHPUnit and put phpunit on PATH.\nrspec - RSpec (ruby) [not installed]: rspec missing - gem install rspec\nhlint - HLint (haskell) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\normolu - Ormolu (haskell) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nclj-kondo - clj-kondo (clojure) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nluacheck - Luacheck (lua) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nstylua - StyLua (lua) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nsolhint - Solhint (solidity) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nperlcritic - Perl::Critic (perl) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nxmllint - xmllint (xml) [not installed]: rstudio-devtools missing - Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.\nrstudio-files - Native file languages and formatters (json) [not installed]: rstudio-files missing - Install the catalog bundle; the verified rstudio-files executable is copied into the Rust Studio tools folder.\nasciidoc-lsp - AsciiDoc (asciidoc) [not installed]: rstudio-lang-lsp on PATH\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "catalog": [
+          {
+           "hint": "Install the Flutter SDK and put dart and flutter on PATH.",
+           "id": "dart-flutter",
+           "installed": true,
+           "language": "dart",
+           "name": "Dart & Flutter",
+           "ready": true,
+           "server": "dart",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "python-lsp",
+           "installed": false,
+           "language": "python",
+           "name": "Python",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "typescript-lsp",
+           "installed": false,
+           "language": "typescript",
+           "name": "TypeScript & JavaScript",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "gopls",
+           "installed": false,
+           "language": "go",
+           "name": "Go",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "rust-analyzer",
+           "installed": false,
+           "language": "rust",
+           "name": "Rust",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "clangd",
+           "installed": false,
+           "language": "cpp",
+           "name": "C/C++",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "java-lsp",
+           "installed": false,
+           "language": "java",
+           "name": "Java",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "kotlin-lsp",
+           "installed": false,
+           "language": "kotlin",
+           "name": "Kotlin",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "ruby-lsp",
+           "installed": false,
+           "language": "ruby",
+           "name": "Ruby",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "php-lsp",
+           "installed": false,
+           "language": "php",
+           "name": "PHP",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "swift-lsp",
+           "installed": false,
+           "language": "swift",
+           "name": "Swift",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "csharp-lsp",
+           "installed": false,
+           "language": "csharp",
+           "name": "C#",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "lua-lsp",
+           "installed": false,
+           "language": "lua",
+           "name": "Lua",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "yaml-lsp",
+           "installed": false,
+           "language": "yaml",
+           "name": "YAML",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "json-lsp",
+           "installed": false,
+           "language": "json",
+           "name": "JSON",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "html-lsp",
+           "installed": false,
+           "language": "html",
+           "name": "HTML",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "css-lsp",
+           "installed": false,
+           "language": "css",
+           "name": "CSS",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "shellscript-lsp",
+           "installed": false,
+           "language": "shellscript",
+           "name": "Shell (Bash)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "sql-lsp",
+           "installed": false,
+           "language": "sql",
+           "name": "SQL",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "toml-lsp",
+           "installed": false,
+           "language": "toml",
+           "name": "TOML",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "xml-lsp",
+           "installed": false,
+           "language": "xml",
+           "name": "XML",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "markdown-lsp",
+           "installed": false,
+           "language": "markdown",
+           "name": "Markdown",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "graphql-lsp",
+           "installed": false,
+           "language": "graphql",
+           "name": "GraphQL",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "protobuf-lsp",
+           "installed": false,
+           "language": "proto",
+           "name": "Protocol Buffers",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "terraform-lsp",
+           "installed": false,
+           "language": "terraform",
+           "name": "Terraform",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "dockerfile-lsp",
+           "installed": false,
+           "language": "dockerfile",
+           "name": "Dockerfile",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "ktlint",
+           "installed": false,
+           "language": "kotlin",
+           "name": "ktlint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "detekt",
+           "installed": false,
+           "language": "kotlin",
+           "name": "detekt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "checkstyle",
+           "installed": false,
+           "language": "java",
+           "name": "Checkstyle",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install PlantUML and put plantuml on PATH (needs Java).",
+           "id": "plantuml",
+           "installed": false,
+           "language": "plantuml",
+           "name": "PlantUML",
+           "ready": false,
+           "server": "plantuml",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "sqlfluff",
+           "installed": false,
+           "language": "sql",
+           "name": "SQLFluff",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "yamllint",
+           "installed": false,
+           "language": "yaml",
+           "name": "yamllint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "vue",
+           "installed": false,
+           "language": "vue",
+           "name": "Vue",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "svelte",
+           "installed": false,
+           "language": "svelte",
+           "name": "Svelte",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "astro",
+           "installed": false,
+           "language": "astro",
+           "name": "Astro",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "scala-metals",
+           "installed": false,
+           "language": "scala",
+           "name": "Scala (Metals)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "elixir-ls",
+           "installed": false,
+           "language": "elixir",
+           "name": "Elixir (ElixirLS)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "haskell-hls",
+           "installed": false,
+           "language": "haskell",
+           "name": "Haskell (HLS)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "zig-zls",
+           "installed": false,
+           "language": "zig",
+           "name": "Zig (ZLS)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "nix-nil",
+           "installed": false,
+           "language": "nix",
+           "name": "Nix (nil)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "ocaml-lsp",
+           "installed": false,
+           "language": "ocaml",
+           "name": "OCaml (ocaml-lsp)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "fsharp-lsp",
+           "installed": false,
+           "language": "fsharp",
+           "name": "F# (FsAutoComplete)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "clojure-lsp",
+           "installed": false,
+           "language": "clojure",
+           "name": "Clojure (clojure-lsp)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "asm-lsp",
+           "installed": false,
+           "language": "asm",
+           "name": "Assembly (asm-lsp)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "texlab",
+           "installed": false,
+           "language": "latex",
+           "name": "LaTeX (texlab)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "tinymist",
+           "installed": false,
+           "language": "typst",
+           "name": "Typst (tinymist)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "prisma-lsp",
+           "installed": false,
+           "language": "prisma",
+           "name": "Prisma",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "fortls",
+           "installed": false,
+           "language": "fortran",
+           "name": "Fortran (fortls)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "gleam-lsp",
+           "installed": false,
+           "language": "gleam",
+           "name": "Gleam",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "vim-lsp",
+           "installed": false,
+           "language": "vim",
+           "name": "Vimscript",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "solidity-lsp",
+           "installed": false,
+           "language": "solidity",
+           "name": "Solidity",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "esbonio",
+           "installed": false,
+           "language": "rst",
+           "name": "reStructuredText (esbonio)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "cmake-lsp",
+           "installed": false,
+           "language": "cmake",
+           "name": "CMake",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "r-lsp",
+           "installed": false,
+           "language": "r",
+           "name": "R",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "perl-lsp",
+           "installed": false,
+           "language": "perl",
+           "name": "Perl (Perl Navigator)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "elm-lsp",
+           "installed": false,
+           "language": "elm",
+           "name": "Elm",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "purescript-lsp",
+           "installed": false,
+           "language": "purescript",
+           "name": "PureScript",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "jsonnet-lsp",
+           "installed": false,
+           "language": "jsonnet",
+           "name": "Jsonnet",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "cue-lsp",
+           "installed": false,
+           "language": "cue",
+           "name": "CUE",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "robotframework-lsp",
+           "installed": false,
+           "language": "robotframework",
+           "name": "Robot Framework",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "bicep-lsp",
+           "installed": false,
+           "language": "bicep",
+           "name": "Bicep",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "luau-lsp",
+           "installed": false,
+           "language": "luau",
+           "name": "Luau",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "vhdl-lsp",
+           "installed": false,
+           "language": "vhdl",
+           "name": "VHDL",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "verilog-lsp",
+           "installed": false,
+           "language": "verilog",
+           "name": "Verilog / SystemVerilog",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "erlang-ls",
+           "installed": false,
+           "language": "erlang",
+           "name": "Erlang (erlang_ls)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "prettier",
+           "installed": false,
+           "language": "javascript",
+           "name": "Prettier",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "eslint",
+           "installed": false,
+           "language": "javascript",
+           "name": "ESLint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "biome",
+           "installed": false,
+           "language": "javascript",
+           "name": "Biome",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "oxlint",
+           "installed": false,
+           "language": "javascript",
+           "name": "oxlint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "black",
+           "installed": false,
+           "language": "python",
+           "name": "Black",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "ruff",
+           "installed": false,
+           "language": "python",
+           "name": "Ruff",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "ruff-format",
+           "installed": false,
+           "language": "python",
+           "name": "Ruff Format",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "isort",
+           "installed": false,
+           "language": "python",
+           "name": "isort",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "mypy",
+           "installed": false,
+           "language": "python",
+           "name": "mypy",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "flake8",
+           "installed": false,
+           "language": "python",
+           "name": "Flake8",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "pylint",
+           "installed": false,
+           "language": "python",
+           "name": "Pylint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "pyright",
+           "installed": false,
+           "language": "python",
+           "name": "Pyright CLI",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "bandit",
+           "installed": false,
+           "language": "python",
+           "name": "Bandit",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "rubocop",
+           "installed": false,
+           "language": "ruby",
+           "name": "RuboCop",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "rustup component add rustfmt",
+           "id": "cargo-fmt",
+           "installed": false,
+           "language": "rust",
+           "name": "cargo fmt",
+           "ready": false,
+           "server": "cargo",
+           "server_available": true
+          },
+          {
+           "hint": "rustup component add clippy",
+           "id": "cargo-clippy",
+           "installed": false,
+           "language": "rust",
+           "name": "cargo clippy",
+           "ready": false,
+           "server": "cargo",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "tflint",
+           "installed": false,
+           "language": "terraform",
+           "name": "TFLint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "terraform-fmt",
+           "installed": false,
+           "language": "terraform",
+           "name": "terraform fmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "vale",
+           "installed": false,
+           "language": "markdown",
+           "name": "Vale",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "codespell",
+           "installed": false,
+           "language": "markdown",
+           "name": "codespell",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "typos",
+           "installed": false,
+           "language": "markdown",
+           "name": "typos",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "editorconfig-checker",
+           "installed": false,
+           "language": "editorconfig",
+           "name": "EditorConfig Checker",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "buf",
+           "installed": false,
+           "language": "proto",
+           "name": "Buf",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "protolint",
+           "installed": false,
+           "language": "proto",
+           "name": "protolint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "zig-fmt",
+           "installed": false,
+           "language": "zig",
+           "name": "zig fmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "cppcheck",
+           "installed": false,
+           "language": "cpp",
+           "name": "Cppcheck",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "ansible-lint",
+           "installed": false,
+           "language": "yaml",
+           "name": "ansible-lint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "htmlhint",
+           "installed": false,
+           "language": "html",
+           "name": "HTMLHint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "phpcs",
+           "installed": false,
+           "language": "php",
+           "name": "PHP_CodeSniffer",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "phpstan",
+           "installed": false,
+           "language": "php",
+           "name": "PHPStan",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "scalafmt",
+           "installed": false,
+           "language": "scala",
+           "name": "scalafmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "deno-lint",
+           "installed": false,
+           "language": "typescript",
+           "name": "Deno Lint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "deno-fmt",
+           "installed": false,
+           "language": "typescript",
+           "name": "Deno Format",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "tsc",
+           "installed": false,
+           "language": "typescript",
+           "name": "TypeScript (tsc)",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "gitleaks",
+           "installed": false,
+           "language": "secrets",
+           "name": "Gitleaks",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install Trivy (winget install AquaSecurity.Trivy) and put trivy on PATH.",
+           "id": "trivy-config",
+           "installed": false,
+           "language": "infrastructure",
+           "name": "Trivy Config",
+           "ready": false,
+           "server": "trivy",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "hadolint",
+           "installed": false,
+           "language": "dockerfile",
+           "name": "hadolint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "pmd",
+           "installed": false,
+           "language": "java",
+           "name": "PMD",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "djlint",
+           "installed": false,
+           "language": "html",
+           "name": "djLint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "rstcheck",
+           "installed": false,
+           "language": "rst",
+           "name": "rstcheck",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "doc8",
+           "installed": false,
+           "language": "rst",
+           "name": "doc8",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "helm-lint",
+           "installed": false,
+           "language": "yaml",
+           "name": "Helm Lint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "kubeconform",
+           "installed": false,
+           "language": "yaml",
+           "name": "kubeconform",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "checkmake",
+           "installed": false,
+           "language": "makefile",
+           "name": "checkmake",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "markdownlint-cli2",
+           "installed": false,
+           "language": "markdown",
+           "name": "markdownlint-cli2",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "cspell",
+           "installed": false,
+           "language": "markdown",
+           "name": "CSpell",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "stylelint",
+           "installed": false,
+           "language": "css",
+           "name": "Stylelint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "markdown-link-check",
+           "installed": false,
+           "language": "markdown",
+           "name": "markdown-link-check",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "spectral",
+           "installed": false,
+           "language": "yaml",
+           "name": "Spectral",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "pip install pytest",
+           "id": "pytest",
+           "installed": false,
+           "language": "python",
+           "name": "pytest",
+           "ready": false,
+           "server": "pytest",
+           "server_available": true
+          },
+          {
+           "hint": "npm install -g vitest",
+           "id": "vitest",
+           "installed": false,
+           "language": "typescript",
+           "name": "Vitest",
+           "ready": false,
+           "server": "vitest",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "jscpd",
+           "installed": false,
+           "language": "javascript",
+           "name": "jscpd",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "depcheck",
+           "installed": false,
+           "language": "javascript",
+           "name": "depcheck",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "clang-format",
+           "installed": false,
+           "language": "cpp",
+           "name": "clang-format",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "mdformat",
+           "installed": false,
+           "language": "markdown",
+           "name": "mdformat",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "vulture",
+           "installed": false,
+           "language": "python",
+           "name": "Vulture",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "radon",
+           "installed": false,
+           "language": "python",
+           "name": "Radon",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "yamale",
+           "installed": false,
+           "language": "yaml",
+           "name": "Yamale",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "pip install mkdocs",
+           "id": "mkdocs",
+           "installed": false,
+           "language": "markdown",
+           "name": "MkDocs",
+           "ready": false,
+           "server": "mkdocs",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "pydocstyle",
+           "installed": false,
+           "language": "python",
+           "name": "pydocstyle",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "groovy-lsp",
+           "installed": false,
+           "language": "groovy",
+           "name": "Groovy",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "d-lsp",
+           "installed": false,
+           "language": "d",
+           "name": "D (serve-d)",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "ada-lsp",
+           "installed": false,
+           "language": "ada",
+           "name": "Ada",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "nim-lsp",
+           "installed": false,
+           "language": "nim",
+           "name": "Nim",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "odin-lsp",
+           "installed": false,
+           "language": "odin",
+           "name": "Odin",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "dhall-lsp",
+           "installed": false,
+           "language": "dhall",
+           "name": "Dhall",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "racket-lsp",
+           "installed": false,
+           "language": "racket",
+           "name": "Racket",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "cairo-lsp",
+           "installed": false,
+           "language": "cairo",
+           "name": "Cairo",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "pascal-lsp",
+           "installed": false,
+           "language": "pascal",
+           "name": "Pascal",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "puppet-lsp",
+           "installed": false,
+           "language": "puppet",
+           "name": "Puppet",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "powershell-lsp",
+           "installed": false,
+           "language": "powershell",
+           "name": "PowerShell",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "starlark-lsp",
+           "installed": false,
+           "language": "starlark",
+           "name": "Starlark / Bazel",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "wgsl-lsp",
+           "installed": false,
+           "language": "wgsl",
+           "name": "WGSL",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "haxe-lsp",
+           "installed": false,
+           "language": "haxe",
+           "name": "Haxe",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "fennel-lsp",
+           "installed": false,
+           "language": "fennel",
+           "name": "Fennel",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "pycodestyle",
+           "installed": false,
+           "language": "python",
+           "name": "pycodestyle",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "pyflakes",
+           "installed": false,
+           "language": "python",
+           "name": "pyflakes",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "autoflake",
+           "installed": false,
+           "language": "python",
+           "name": "autoflake",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "xenon",
+           "installed": false,
+           "language": "python",
+           "name": "Xenon",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "interrogate",
+           "installed": false,
+           "language": "python",
+           "name": "interrogate",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "pip install sphinx",
+           "id": "sphinx-build",
+           "installed": false,
+           "language": "python",
+           "name": "Sphinx",
+           "ready": false,
+           "server": "sphinx-build",
+           "server_available": false
+          },
+          {
+           "hint": "pip install robotframework",
+           "id": "robot-framework",
+           "installed": false,
+           "language": "robotframework",
+           "name": "Robot Framework Runner",
+           "ready": false,
+           "server": "robot",
+           "server_available": false
+          },
+          {
+           "hint": "pip install behave",
+           "id": "behave",
+           "installed": false,
+           "language": "python",
+           "name": "Behave",
+           "ready": false,
+           "server": "behave",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "standard",
+           "installed": false,
+           "language": "javascript",
+           "name": "StandardJS",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "xo",
+           "installed": false,
+           "language": "javascript",
+           "name": "XO",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "npm install -g jest",
+           "id": "jest",
+           "installed": false,
+           "language": "javascript",
+           "name": "Jest",
+           "ready": false,
+           "server": "jest",
+           "server_available": false
+          },
+          {
+           "hint": "npm install -g mocha",
+           "id": "mocha",
+           "installed": false,
+           "language": "javascript",
+           "name": "Mocha",
+           "ready": false,
+           "server": "mocha",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "html-validate",
+           "installed": false,
+           "language": "html",
+           "name": "html-validate",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "dprint",
+           "installed": false,
+           "language": "typescript",
+           "name": "dprint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "svelte-check",
+           "installed": false,
+           "language": "svelte",
+           "name": "svelte-check",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "vue-tsc",
+           "installed": false,
+           "language": "vue",
+           "name": "vue-tsc",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install Node.js and put npm on PATH.",
+           "id": "npm-audit",
+           "installed": false,
+           "language": "javascript",
+           "name": "npm audit",
+           "ready": false,
+           "server": "npm",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "madge",
+           "installed": false,
+           "language": "javascript",
+           "name": "Madge",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "spotbugs",
+           "installed": false,
+           "language": "java",
+           "name": "SpotBugs",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "google-java-format",
+           "installed": false,
+           "language": "java",
+           "name": "google-java-format",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "ktfmt",
+           "installed": false,
+           "language": "kotlin",
+           "name": "ktfmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "cargo install cargo-deny --locked",
+           "id": "cargo-deny",
+           "installed": false,
+           "language": "rust",
+           "name": "cargo deny",
+           "ready": false,
+           "server": "cargo",
+           "server_available": true
+          },
+          {
+           "hint": "cargo install cargo-audit --locked",
+           "id": "cargo-audit",
+           "installed": false,
+           "language": "rust",
+           "name": "cargo audit",
+           "ready": false,
+           "server": "cargo",
+           "server_available": true
+          },
+          {
+           "hint": "cargo install cargo-nextest --locked",
+           "id": "cargo-nextest",
+           "installed": false,
+           "language": "rust",
+           "name": "cargo nextest",
+           "ready": false,
+           "server": "cargo",
+           "server_available": true
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "golangci-lint",
+           "installed": false,
+           "language": "go",
+           "name": "golangci-lint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "staticcheck",
+           "installed": false,
+           "language": "go",
+           "name": "staticcheck",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "gofmt",
+           "installed": false,
+           "language": "go",
+           "name": "gofmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "go-vet",
+           "installed": false,
+           "language": "go",
+           "name": "go vet",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install Go and put go on PATH.",
+           "id": "go-test",
+           "installed": false,
+           "language": "go",
+           "name": "go test",
+           "ready": false,
+           "server": "go",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "shellcheck",
+           "installed": false,
+           "language": "shellscript",
+           "name": "ShellCheck",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "shfmt",
+           "installed": false,
+           "language": "shellscript",
+           "name": "shfmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "clang-tidy",
+           "installed": false,
+           "language": "cpp",
+           "name": "clang-tidy",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "cpplint",
+           "installed": false,
+           "language": "cpp",
+           "name": "cpplint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install CMake and put ctest on PATH.",
+           "id": "ctest",
+           "installed": false,
+           "language": "cpp",
+           "name": "CTest",
+           "ready": false,
+           "server": "ctest",
+           "server_available": false
+          },
+          {
+           "hint": "pip install checkov",
+           "id": "checkov",
+           "installed": false,
+           "language": "infrastructure",
+           "name": "Checkov",
+           "ready": false,
+           "server": "checkov",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "kube-linter",
+           "installed": false,
+           "language": "yaml",
+           "name": "kube-linter",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "yamlfmt",
+           "installed": false,
+           "language": "yaml",
+           "name": "yamlfmt",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "trufflehog",
+           "installed": false,
+           "language": "secrets",
+           "name": "TruffleHog",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "pip install semgrep",
+           "id": "semgrep",
+           "installed": false,
+           "language": "infrastructure",
+           "name": "Semgrep",
+           "ready": false,
+           "server": "semgrep",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "alex",
+           "installed": false,
+           "language": "markdown",
+           "name": "Alex",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "textlint",
+           "installed": false,
+           "language": "markdown",
+           "name": "textlint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "gem install asciidoctor",
+           "id": "asciidoctor",
+           "installed": false,
+           "language": "asciidoc",
+           "name": "Asciidoctor",
+           "ready": false,
+           "server": "asciidoctor",
+           "server_available": false
+          },
+          {
+           "hint": "npm install -g @mermaid-js/mermaid-cli",
+           "id": "mermaid-cli",
+           "installed": false,
+           "language": "mermaid",
+           "name": "Mermaid CLI",
+           "ready": false,
+           "server": "mmdc",
+           "server_available": false
+          },
+          {
+           "hint": "Install Graphviz and put dot on PATH.",
+           "id": "graphviz",
+           "installed": false,
+           "language": "graphviz",
+           "name": "Graphviz",
+           "ready": false,
+           "server": "dot",
+           "server_available": false
+          },
+          {
+           "hint": "Install D2 from terrastruct.com and put d2 on PATH.",
+           "id": "d2",
+           "installed": false,
+           "language": "d2",
+           "name": "D2",
+           "ready": false,
+           "server": "d2",
+           "server_available": false
+          },
+          {
+           "hint": "cargo install mdbook --locked",
+           "id": "mdbook",
+           "installed": false,
+           "language": "markdown",
+           "name": "mdBook",
+           "ready": false,
+           "server": "mdbook",
+           "server_available": false
+          },
+          {
+           "hint": "winget install Gohugoio.Hugo",
+           "id": "hugo",
+           "installed": false,
+           "language": "markdown",
+           "name": "Hugo",
+           "ready": false,
+           "server": "hugo",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "chktex",
+           "installed": false,
+           "language": "latex",
+           "name": "ChkTeX",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "statix",
+           "installed": false,
+           "language": "nix",
+           "name": "Statix",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "php-cs-fixer",
+           "installed": false,
+           "language": "php",
+           "name": "PHP CS Fixer",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install PHPUnit and put phpunit on PATH.",
+           "id": "phpunit",
+           "installed": false,
+           "language": "php",
+           "name": "PHPUnit",
+           "ready": false,
+           "server": "phpunit",
+           "server_available": false
+          },
+          {
+           "hint": "gem install rspec",
+           "id": "rspec",
+           "installed": false,
+           "language": "ruby",
+           "name": "RSpec",
+           "ready": false,
+           "server": "rspec",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "hlint",
+           "installed": false,
+           "language": "haskell",
+           "name": "HLint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "ormolu",
+           "installed": false,
+           "language": "haskell",
+           "name": "Ormolu",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "clj-kondo",
+           "installed": false,
+           "language": "clojure",
+           "name": "clj-kondo",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "luacheck",
+           "installed": false,
+           "language": "lua",
+           "name": "Luacheck",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "stylua",
+           "installed": false,
+           "language": "lua",
+           "name": "StyLua",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "solhint",
+           "installed": false,
+           "language": "solidity",
+           "name": "Solhint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "perlcritic",
+           "installed": false,
+           "language": "perl",
+           "name": "Perl::Critic",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.",
+           "id": "xmllint",
+           "installed": false,
+           "language": "xml",
+           "name": "xmllint",
+           "ready": false,
+           "server": "rstudio-devtools",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog bundle; the verified rstudio-files executable is copied into the Rust Studio tools folder.",
+           "id": "rstudio-files",
+           "installed": false,
+           "language": "json",
+           "name": "Native file languages and formatters",
+           "ready": false,
+           "server": "rstudio-files",
+           "server_available": false
+          },
+          {
+           "hint": "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+           "id": "asciidoc-lsp",
+           "installed": false,
+           "language": "asciidoc",
+           "name": "AsciiDoc",
+           "ready": false,
+           "server": "rstudio-lang-lsp",
+           "server_available": true
+          }
+         ],
+         "count": 202,
+         "plugins_dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins"
+        }
+       }
+      }
+     }
+    },
+    "get_capabilities": {
+     "samples_ms": [
+      2.4,
+      2.4,
+      3.2
+     ],
+     "ok": 3,
+     "n": 3,
+     "last": {
+      "ms": 3.2,
+      "resp": {
+       "id": 53,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "mode: headless\nlive IDE editing: unavailable (read-only snapshot support)\ntools: 87 (7 categories)\nprotocol versions: 2025-06-18, 2025-03-26, 2024-11-05\nadb: available\nemulator: available\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "categories": {
+          "build_jobs": {
+           "available": true,
+           "background_jobs": true,
+           "requires": "a project with gradlew.bat / gradlew and a working JDK for real builds",
+           "tools": [
+            "gradle_list_tasks",
+            "gradle_get_model",
+            "gradle_sync",
+            "gradle_run_task",
+            "build_project",
+            "clean_project",
+            "run_tests",
+            "get_test_results",
+            "get_build_diagnostics",
+            "job_get_status",
+            "job_get_output",
+            "job_cancel",
+            "job_list"
+           ]
+          },
+          "debugger": {
+           "available": true,
+           "requires": "adb, a debuggable app on a device/emulator, or an explicit JDWP TCP address",
+           "tools": [
+            "debug_start",
+            "debug_attach",
+            "debug_status",
+            "debug_stop",
+            "debug_set_breakpoint",
+            "debug_remove_breakpoint",
+            "debug_continue",
+            "debug_pause",
+            "debug_step_over",
+            "debug_step_into",
+            "debug_step_out",
+            "debug_get_stack",
+            "debug_get_variables"
+           ],
+           "unavailable_reason": null
+          },
+          "devices_emulator": {
+           "adb_found": "C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+           "adb_unavailable_reason": null,
+           "available": true,
+           "emulator_available": true,
+           "emulator_unavailable_reason": null,
+           "tools": [
+            "device_list",
+            "device_get_info",
+            "emulator_list",
+            "emulator_start",
+            "emulator_stop",
+            "app_install",
+            "app_launch",
+            "app_stop",
+            "logcat_start",
+            "logcat_read",
+            "logcat_stop"
+           ]
+          },
+          "files_editor": {
+           "available": true,
+           "mode": "headless and live-session aware (live buffers are read-only unless force is used for matching disk edits)",
+           "tools": [
+            "read_source",
+            "write_source",
+            "create_file",
+            "apply_text_edits",
+            "rename_file",
+            "delete_file",
+            "search_files",
+            "find_in_files",
+            "inspect_problems",
+            "editor_list_documents",
+            "editor_open_document",
+            "editor_get_document",
+            "editor_save_document",
+            "editor_close_document",
+            "editor_get_selection",
+            "editor_apply_edit",
+            "run_command"
+           ]
+          },
+          "language": {
+           "available": true,
+           "lsp_backed": "get_hover, go_to_definition, find_references, get_completions, get_code_actions, apply_code_action, rename_symbol, format_document start a language server lazily; if unavailable they return available:false or an explicit approximate fallback",
+           "native_analysis": "project index, structure parser, inspections and type hierarchy are always available (marked approximate where applicable)",
+           "tools": [
+            "find_symbol",
+            "document_symbols",
+            "workspace_symbols",
+            "get_diagnostics",
+            "get_hover",
+            "go_to_definition",
+            "find_references",
+            "get_completions",
+            "get_code_actions",
+            "apply_code_action",
+            "rename_symbol",
+            "format_document",
+            "type_hierarchy",
+            "change_impact"
+           ]
+          },
+          "plugins": {
+           "available": true,
+           "tools": [
+            "list_plugins",
+            "plugin_catalog",
+            "search_plugins",
+            "install_plugin",
+            "set_plugin_enabled",
+            "plugin_get_status",
+            "plugin_verify",
+            "plugin_reload",
+            "plugin_list_commands",
+            "run_plugin"
+           ]
+          },
+          "workspace": {
+           "available": true,
+           "mode": "headless and live-session aware",
+           "tools": [
+            "workspace_open",
+            "workspace_close",
+            "workspace_status",
+            "workspace_sync",
+            "workspace_list_modules",
+            "workspace_list_files",
+            "workspace_refresh",
+            "workspace_get_configuration"
+           ]
+          }
+         },
+         "environment": {
+          "adb": true,
+          "android_sdk": "C:/Users/ADMIN/AppData/Local/Android/Sdk",
+          "default_plugins_dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins",
+          "emulator": true
+         },
+         "limitations": [
+          "live IDE editing is not implemented: the server reads the live session snapshot (open buffers and workspace) and writes only to disk",
+          "gradle_sync cancellation is cooperative; the underlying Gradle sync process keeps its own timeout",
+          "conditional breakpoints are rejected; MCP breakpoints support file/line only",
+          "plugin_verify performs a real LSP initialize or --version probe and can take a few seconds"
+         ],
+         "live_editing": false,
+         "live_session": {
+          "configured": false,
+          "editing": "live IDE buffers are loaded read-only for reading, navigation and inspection; write_source/apply_text_edits refuse to overwrite disk while an unsaved live buffer differs unless force:true",
+          "snapshot": {
+           "available": false,
+           "configured": false,
+           "note": "start with `rstudio mcp --session <dir> --token <token>` to read a live IDE session snapshot"
+          }
+         },
+         "mode": "headless",
+         "protocol": {
+          "default_version": "2024-11-05",
+          "stderr": "logs",
+          "stdio_only": true,
+          "stdout": "JSON-RPC only",
+          "structured_content": "available for protocol 2025-06-18",
+          "supported_versions": [
+           "2025-06-18",
+           "2025-03-26",
+           "2024-11-05"
+          ]
+         },
+         "server": {
+          "name": "rstudio",
+          "version": "0.2.0"
+         },
+         "tool_count": 87,
+         "tool_names": [
+          "get_capabilities",
+          "workspace_open",
+          "workspace_close",
+          "workspace_status",
+          "workspace_sync",
+          "workspace_list_modules",
+          "workspace_list_files",
+          "workspace_refresh",
+          "workspace_get_configuration",
+          "inspect_problems",
+          "read_source",
+          "write_source",
+          "create_file",
+          "apply_text_edits",
+          "rename_file",
+          "delete_file",
+          "search_files",
+          "find_in_files",
+          "editor_list_documents",
+          "editor_open_document",
+          "editor_get_document",
+          "editor_save_document",
+          "editor_close_document",
+          "editor_get_selection",
+          "editor_apply_edit",
+          "run_command",
+          "find_symbol",
+          "document_symbols",
+          "workspace_symbols",
+          "get_diagnostics",
+          "get_hover",
+          "go_to_definition",
+          "find_references",
+          "get_completions",
+          "get_code_actions",
+          "apply_code_action",
+          "rename_symbol",
+          "format_document",
+          "type_hierarchy",
+          "change_impact",
+          "gradle_list_tasks",
+          "gradle_get_model",
+          "gradle_sync",
+          "gradle_run_task",
+          "build_project",
+          "clean_project",
+          "run_tests",
+          "get_test_results",
+          "get_build_diagnostics",
+          "job_get_status",
+          "job_get_output",
+          "job_cancel",
+          "job_list",
+          "device_list",
+          "device_get_info",
+          "emulator_list",
+          "emulator_start",
+          "emulator_stop",
+          "app_install",
+          "app_launch",
+          "app_stop",
+          "logcat_start",
+          "logcat_read",
+          "logcat_stop",
+          "debug_start",
+          "debug_attach",
+          "debug_status",
+          "debug_stop",
+          "debug_set_breakpoint",
+          "debug_remove_breakpoint",
+          "debug_continue",
+          "debug_pause",
+          "debug_step_over",
+          "debug_step_into",
+          "debug_step_out",
+          "debug_get_stack",
+          "debug_get_variables",
+          "list_plugins",
+          "plugin_catalog",
+          "search_plugins",
+          "install_plugin",
+          "set_plugin_enabled",
+          "plugin_get_status",
+          "plugin_verify",
+          "plugin_reload",
+          "plugin_list_commands",
+          "run_plugin"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "initialize": {
+    "ms": 6.5,
+    "resp": {
+     "id": 1,
+     "jsonrpc": "2.0",
+     "result": {
+      "capabilities": {
+       "resources": {
+        "listChanged": false,
+        "subscribe": false
+       },
+       "tools": {
+        "listChanged": false
+       }
+      },
+      "instructions": "Rust Studio MCP server. Use workspace_open/workspace_status to inspect a project, read_source/write_source/apply_text_edits and the editor_* tools to edit, the language tools for symbols/diagnostics/navigation, the gradle_*/build_project/run_tests/job_* tools for background builds and tests, device_*/emulator_*/app_*/logcat_* for Android devices, debug_* for JDWP sessions, and list_plugins/plugin_* for plugins. Call get_capabilities to see what is available in the current mode. No GUI, mouse or keyboard input is needed.",
+      "protocolVersion": "2025-06-18",
+      "serverInfo": {
+       "name": "rstudio",
+       "version": "0.2.0"
+      }
+     }
+    }
+   },
+   "tools_list_ms": 6.8,
+   "tool_count": 87,
+   "tool_names": [
+    "get_capabilities",
+    "workspace_open",
+    "workspace_close",
+    "workspace_status",
+    "workspace_sync",
+    "workspace_list_modules",
+    "workspace_list_files",
+    "workspace_refresh",
+    "workspace_get_configuration",
+    "inspect_problems",
+    "read_source",
+    "write_source",
+    "create_file",
+    "apply_text_edits",
+    "rename_file",
+    "delete_file",
+    "search_files",
+    "find_in_files",
+    "editor_list_documents",
+    "editor_open_document",
+    "editor_get_document",
+    "editor_save_document",
+    "editor_close_document",
+    "editor_get_selection",
+    "editor_apply_edit",
+    "run_command",
+    "find_symbol",
+    "document_symbols",
+    "workspace_symbols",
+    "get_diagnostics",
+    "get_hover",
+    "go_to_definition",
+    "find_references",
+    "get_completions",
+    "get_code_actions",
+    "apply_code_action",
+    "rename_symbol",
+    "format_document",
+    "type_hierarchy",
+    "change_impact",
+    "gradle_list_tasks",
+    "gradle_get_model",
+    "gradle_sync",
+    "gradle_run_task",
+    "build_project",
+    "clean_project",
+    "run_tests",
+    "get_test_results",
+    "get_build_diagnostics",
+    "job_get_status",
+    "job_get_output",
+    "job_cancel",
+    "job_list",
+    "device_list",
+    "device_get_info",
+    "emulator_list",
+    "emulator_start",
+    "emulator_stop",
+    "app_install",
+    "app_launch",
+    "app_stop",
+    "logcat_start",
+    "logcat_read",
+    "logcat_stop",
+    "debug_start",
+    "debug_attach",
+    "debug_status",
+    "debug_stop",
+    "debug_set_breakpoint",
+    "debug_remove_breakpoint",
+    "debug_continue",
+    "debug_pause",
+    "debug_step_over",
+    "debug_step_into",
+    "debug_step_out",
+    "debug_get_stack",
+    "debug_get_variables",
+    "list_plugins",
+    "plugin_catalog",
+    "search_plugins",
+    "install_plugin",
+    "set_plugin_enabled",
+    "plugin_get_status",
+    "plugin_verify",
+    "plugin_reload",
+    "plugin_list_commands",
+    "run_plugin"
+   ],
+   "proc_metric_end": {
+    "priv_mb": 1.09,
+    "ws_mb": 6.64,
+    "peak_ws_mb": 7.89,
+    "cpu_s": 11.125
+   },
+   "tree_end": {
+    "priv_mb": 1.09,
+    "ws_mb": 6.64,
+    "procs": [
+     {
+      "pid": 12552,
+      "name": "rstudio.exe",
+      "threads": 4,
+      "priv_mb": 1.09,
+      "ws_mb": 6.64,
+      "peak_ws_mb": 7.89,
+      "cpu_s": 11.125
+     }
+    ]
+   },
+   "background_job": {
+    "start": {
+     "ms": 9.9,
+     "resp": {
+      "id": 54,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "started job job1 (gradlew.bat --console=plain slowtask)\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "command": "gradlew.bat --console=plain slowtask",
+        "done": false,
+        "dropped_lines": 0,
+        "ended_ms": null,
+        "error": null,
+        "exit_code": null,
+        "job_id": "job1",
+        "kind": "gradle",
+        "label": "Gradle task slowtask",
+        "line_count": 0,
+        "pid": 2092,
+        "project": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+        "result": null,
+        "started_ms": 1798722869405,
+        "status": "running",
+        "task": "slowtask",
+        "tool": "gradle_run_task",
+        "workspace": "ws1"
+       }
+      }
+     }
+    },
+    "ms": 9.9,
+    "job_id": "job1",
+    "status_during": {
+     "ms": 0.2,
+     "resp": {
+      "id": 55,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "job job1 (gradle) status: running, pid: 2092\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "command": "gradlew.bat --console=plain slowtask",
+        "done": false,
+        "dropped_lines": 0,
+        "ended_ms": null,
+        "error": null,
+        "exit_code": null,
+        "job_id": "job1",
+        "kind": "gradle",
+        "label": "Gradle task slowtask",
+        "line_count": 0,
+        "pid": 2092,
+        "project": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+        "result": null,
+        "started_ms": 1798722869405,
+        "status": "running",
+        "workspace": "ws1"
+       }
+      }
+     }
+    },
+    "ping_during": {
+     "ms": 0.1,
+     "resp": {
+      "id": 56,
+      "jsonrpc": "2.0",
+      "result": {}
+     }
+    },
+    "cancel": {
+     "ms": 0.2,
+     "resp": {
+      "id": 57,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "cancel requested for job job1\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "already_done": false,
+        "cancel_requested": true,
+        "job": {
+         "command": "gradlew.bat --console=plain slowtask",
+         "done": false,
+         "dropped_lines": 0,
+         "ended_ms": null,
+         "error": null,
+         "exit_code": null,
+         "job_id": "job1",
+         "kind": "gradle",
+         "label": "Gradle task slowtask",
+         "line_count": 0,
+         "pid": 2092,
+         "project": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+         "result": null,
+         "started_ms": 1798722869405,
+         "status": "running",
+         "workspace": "ws1"
+        },
+        "job_id": "job1"
+       }
+      }
+     }
+    },
+    "status_after_cancel": {
+     "ms": 0.3,
+     "resp": {
+      "id": 58,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "job job1 (gradle) status: cancelled, error: cancelled, pid: 2092\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "command": "gradlew.bat --console=plain slowtask",
+        "done": true,
+        "dropped_lines": 0,
+        "ended_ms": 1798722869569,
+        "error": "cancelled",
+        "exit_code": null,
+        "job_id": "job1",
+        "kind": "gradle",
+        "label": "Gradle task slowtask",
+        "line_count": 1,
+        "pid": 2092,
+        "project": "C:/Users/ADMIN/AppData/Local/Temp/rust-audit-20261231/sample-project",
+        "result": {
+         "build_diagnostics": [],
+         "kind": "gradle"
+        },
+        "started_ms": 1798722869405,
+        "status": "cancelled",
+        "workspace": "ws1"
+       }
+      }
+     }
+    }
+   },
+   "shutdown": {
+    "ms": 2.1,
+    "rc": 0
+   },
+   "tree_after_shutdown": [],
+   "stderr_tail": "",
+   "heap": {
+    "sample_project": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rust-audit-20261231\\sample-project"
+   },
+   "_secs": 17.19
+  },
+  "gui": {
+   "runs": [
+    {
+     "label": "cold1",
+     "pid": 9180,
+     "window_ms": 42.8,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.066,
+      "idle_cpu_pct_one_core": 0.79,
+      "priv_mb": 91.68,
+      "ws_mb": 110.16,
+      "peak_ws_mb": 110.16,
+      "tree": {
+       "priv_mb": 91.68,
+       "ws_mb": 110.16,
+       "procs": [
+        {
+         "pid": 9180,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 91.68,
+         "ws_mb": 110.16,
+         "peak_ws_mb": 115.15,
+         "cpu_s": 0.375
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "cold2",
+     "pid": 12852,
+     "window_ms": 21.6,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 98.99,
+      "ws_mb": 86.56,
+      "peak_ws_mb": 86.56,
+      "tree": {
+       "priv_mb": 98.99,
+       "ws_mb": 86.56,
+       "procs": [
+        {
+         "pid": 12852,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 98.99,
+         "ws_mb": 86.56,
+         "peak_ws_mb": 91.84,
+         "cpu_s": 0.266
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "cold3",
+     "pid": 22636,
+     "window_ms": 21.7,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 99.01,
+      "ws_mb": 86.62,
+      "peak_ws_mb": 86.62,
+      "tree": {
+       "priv_mb": 99.01,
+       "ws_mb": 86.62,
+       "procs": [
+        {
+         "pid": 22636,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 99.01,
+         "ws_mb": 86.62,
+         "peak_ws_mb": 91.69,
+         "cpu_s": 0.297
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "warm1",
+     "pid": 4360,
+     "window_ms": 44.3,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 98.97,
+      "ws_mb": 98.46,
+      "peak_ws_mb": 98.46,
+      "tree": {
+       "priv_mb": 98.97,
+       "ws_mb": 98.46,
+       "procs": [
+        {
+         "pid": 4360,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 98.97,
+         "ws_mb": 98.46,
+         "peak_ws_mb": 103.34,
+         "cpu_s": 0.266
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "warm2",
+     "pid": 22892,
+     "window_ms": 42.9,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 98.89,
+      "ws_mb": 86.55,
+      "peak_ws_mb": 86.55,
+      "tree": {
+       "priv_mb": 98.89,
+       "ws_mb": 86.55,
+       "procs": [
+        {
+         "pid": 22892,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 98.89,
+         "ws_mb": 86.55,
+         "peak_ws_mb": 91.65,
+         "cpu_s": 0.328
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "warm3",
+     "pid": 4720,
+     "window_ms": 44.1,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 99.0,
+      "ws_mb": 97.79,
+      "peak_ws_mb": 97.79,
+      "tree": {
+       "priv_mb": 99.0,
+       "ws_mb": 97.79,
+       "procs": [
+        {
+         "pid": 4720,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 99.0,
+         "ws_mb": 97.79,
+         "peak_ws_mb": 103.07,
+         "cpu_s": 0.266
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "with_project_arg",
+     "pid": 22904,
+     "window_ms": 66.1,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 100.34,
+      "ws_mb": 102.36,
+      "peak_ws_mb": 102.36,
+      "tree": {
+       "priv_mb": 100.34,
+       "ws_mb": 102.36,
+       "procs": [
+        {
+         "pid": 22904,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 100.34,
+         "ws_mb": 102.36,
+         "peak_ws_mb": 107.17,
+         "cpu_s": 0.406
+        }
+       ]
+      }
+     },
+     "exited": true
+    }
+   ],
+   "_secs": 79.01
+  }
+ }
+}

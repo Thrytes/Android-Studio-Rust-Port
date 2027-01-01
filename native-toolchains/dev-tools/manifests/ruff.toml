@@ -1,0 +1,15 @@
+id = "ruff"
+name = "Ruff"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.ruff]
+label = "Ruff lint"
+command = "rstudio-devtools ruff {project}"
+requires = ["project"]
+
+[contributes.run.ruff]
+label = "Ruff lint"
+command = "rstudio-devtools ruff {project}"
+requires = ["project"]

@@ -1,0 +1,16 @@
+id = "xml-lsp"
+name = "XML"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+xml = "xml"
+
+[contributes.lsp.xml]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.xml]
+keywords = []
+comment = "slash"

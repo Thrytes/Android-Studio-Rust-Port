@@ -1,0 +1,15 @@
+id = "sql-select-star"
+name = "SQL SELECT * Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-select-star]
+label = "SELECT * Lint"
+command = "rstudio-devtools sql-select-star {project}"
+requires = ["project"]
+
+[contributes.run.sql-select-star]
+label = "SELECT * Lint"
+command = "rstudio-devtools sql-select-star {project}"
+requires = ["project"]

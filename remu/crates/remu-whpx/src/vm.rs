@@ -12,12 +12,15 @@
 
 #[cfg(feature = "gpu-lab")]
 pub mod gpu;
+mod smp;
+mod workers;
+pub use workers::VpWorker;
 
 use core::{
     ffi::c_void,
     mem::size_of,
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::sync::Arc;
 
@@ -54,6 +57,14 @@ const GPA_PAGE_SIZE: u64 = 0x1000;
 struct WhpxPartition {
     handle: WHV_PARTITION_HANDLE,
     deleted: AtomicBool,
+    // Shared run permits, exclusive mapping changes. Acquired before slots.
+    execution: std::sync::RwLock<()>,
+    local_apic: bool,
+    // Even = vacant, odd = occupied. Serializes creation/deletion with
+    // cancellation only, never with execution or register access.
+    generations: std::sync::Mutex<[u64; 4]>,
+    // Exact count of live `LiveWhpxAperture` handles cloning this partition.
+    aperture_handles: AtomicUsize,
 }
 
 impl WhpxPartition {
@@ -84,11 +95,39 @@ impl WhpxPartition {
         Ok(Arc::new(Self {
             handle,
             deleted: AtomicBool::new(false),
+            execution: Default::default(),
+            local_apic,
+            generations: std::sync::Mutex::default(),
+            aperture_handles: AtomicUsize::new(0),
         }))
     }
 
     fn handle(&self) -> WHV_PARTITION_HANDLE {
         self.handle
+    }
+
+    /// Cancels all currently occupied VP indices (used when an exclusive
+    /// mapping barrier contends with running workers).
+    fn cancel_occupied_vcpus(&self) {
+        let slots = *self.generations.lock().unwrap_or_else(|e| e.into_inner());
+        for (i, generation) in slots.iter().enumerate() {
+            if generation & 1 == 1 {
+                // SAFETY: `self.handle` is valid and `i` is an occupied VP slot.
+                let _ = unsafe { WHvCancelRunVirtualProcessor(self.handle, i as u32, 0) };
+            }
+        }
+    }
+
+    /// Acquires exclusive access outside all `WHvRunVirtualProcessor` calls,
+    /// cancelling any running workers if the lock is contended.
+    fn acquire_exclusive_execution(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
+        loop {
+            if let Ok(guard) = self.execution.try_write() {
+                return guard;
+            }
+            self.cancel_occupied_vcpus();
+            std::thread::yield_now();
+        }
     }
 
     /// Deletes the partition exactly once.
@@ -132,6 +171,8 @@ struct WhpxMapping {
 pub struct WhpxVm {
     partition: Option<Arc<WhpxPartition>>,
     mappings: Vec<WhpxMapping>,
+    count: u32,
+    aperture_issued: std::cell::Cell<bool>,
     closed: bool,
 }
 
@@ -143,12 +184,8 @@ impl WhpxVm {
     }
 
     pub(crate) fn new(config: &VmConfig) -> Result<Self> {
-        if config.processor_count == 0 {
-            return Err(Error::invalid_config("processor_count must be at least 1"));
-        }
-
+        let count = config.validate_processor_count()?;
         let partition = WhpxPartition::create(config.local_apic)?;
-        let count = config.processor_count;
         // SAFETY: `count` outlives the call and is a valid UINT32 buffer for the
         // ProcessorCount property; the partition handle is valid.
         unsafe {
@@ -168,6 +205,8 @@ impl WhpxVm {
 
         Ok(Self {
             partition: Some(partition),
+            count,
+            aperture_issued: std::cell::Cell::new(false),
             mappings: Vec::new(),
             closed: false,
         })
@@ -194,25 +233,195 @@ impl WhpxVm {
                 details: "offset does not fit into the host address space".to_owned(),
             }
         })?;
-        let access_size = usize::try_from(size).map_err(|_| Error::GuestMemoryAccess {
-            gpa,
-            size,
-            details: "access size does not fit into the host address space".to_owned(),
-        })?;
-        offset
-            .checked_add(access_size)
-            .filter(|end| *end <= mapping.allocation.size())
-            .ok_or(Error::GuestMemoryAccess {
-                gpa,
-                size,
-                details: "access exceeds the mapped allocation".to_owned(),
-            })?;
         Ok((mapping, offset))
+    }
+
+    /// Explicitly enables guarded page-level reclamation on a mapped guest RAM
+    /// region. Ordinary VM launches never call this method.
+    pub fn enable_reclaimable_ram(&mut self, gpa: GuestAddress, size: u64) -> Result<()> {
+        let partition = self.partition()?.clone();
+        let _exclusive = partition.acquire_exclusive_execution();
+        let mapping = self
+            .mappings
+            .iter_mut()
+            .find(|m| m.region.gpa() == gpa && m.region.size() == size)
+            .ok_or(Error::UnmappedGuestMemory { gpa, size })?;
+        mapping.allocation.enable_gate();
+        Ok(())
+    }
+
+    /// Reclaims `[gpa, gpa + len)` from a reclaimable guest RAM mapping.
+    ///
+    /// Enforces exclusive execution, DMA-pin exclusion, and host-copy exclusion.
+    /// Unmaps the GPA range from WHPX before decommitting backing pages, and
+    /// records the span in `dma` for sparse-memory fault classification.
+    pub fn reclaim_pages(
+        &mut self,
+        gpa: GuestAddress,
+        len: u64,
+        dma: &remu_core::DmaRegistry,
+    ) -> Result<()> {
+        if len == 0
+            || !gpa.raw().is_multiple_of(GPA_PAGE_SIZE)
+            || !len.is_multiple_of(GPA_PAGE_SIZE)
+        {
+            return Err(Error::invalid_config(
+                "reclaim range must be non-empty and page-aligned",
+            ));
+        }
+        let partition = self.partition()?.clone();
+        let _reclaim = dma.try_begin_reclaim(gpa, len)?;
+        let _exclusive = partition.acquire_exclusive_execution();
+        let (mapping, offset) = self.mapping_for(gpa, len)?;
+        let len_usize = usize::try_from(len)
+            .map_err(|_| Error::invalid_config("reclaim length overflows usize"))?;
+        let gate = mapping
+            .allocation
+            .maybe_gate()
+            .ok_or_else(|| Error::InvalidState("target mapping is not reclaimable".to_owned()))?;
+        let mut pages = gate.transition()?;
+        let start_page = offset / GPA_PAGE_SIZE as usize;
+        let end_page = start_page + len_usize / GPA_PAGE_SIZE as usize;
+        if !pages
+            .get(start_page..end_page)
+            .is_some_and(|slice| slice.iter().all(|&p| p))
+        {
+            return Err(Error::InvalidState(
+                "reclaim denied: target range contains already-reclaimed pages".to_owned(),
+            ));
+        }
+        for p in &mut pages[start_page..end_page] {
+            *p = false;
+        }
+        // SAFETY: `gpa..gpa+len` is page-aligned inside this mapping, all vCPUs
+        // are parked under `_exclusive`, and no host copy can enter under `pages`.
+        if let Err(err) = unsafe { WHvUnmapGpaRange(partition.handle(), gpa.raw(), len) } {
+            for p in &mut pages[start_page..end_page] {
+                *p = true;
+            }
+            return Err(hypervisor_call("WHvUnmapGpaRange", err));
+        }
+        if let Err(err) = mapping.allocation.decommit_range(offset, len_usize) {
+            // Roll back the WHPX mapping if the committed backing is still intact.
+            let remap_flags = map_flags(mapping.region.flags());
+            // SAFETY: backing remained committed when decommit failed.
+            if unsafe {
+                WHvMapGpaRange(
+                    partition.handle(),
+                    mapping.allocation.as_ptr().add(offset).cast::<c_void>(),
+                    gpa.raw(),
+                    len,
+                    remap_flags,
+                )
+            }
+            .is_ok()
+            {
+                for p in &mut pages[start_page..end_page] {
+                    *p = true;
+                }
+            }
+            return Err(err);
+        }
+        dma.record_reclaimed(gpa, len)?;
+        Ok(())
+    }
+
+    /// Restores previously reclaimed `[gpa, gpa + len)` pages with zeroed
+    /// demand-committed backing and original mapping permissions before
+    /// returning ownership to the guest.
+    pub fn restore_pages(
+        &mut self,
+        gpa: GuestAddress,
+        len: u64,
+        dma: &remu_core::DmaRegistry,
+    ) -> Result<()> {
+        if len == 0
+            || !gpa.raw().is_multiple_of(GPA_PAGE_SIZE)
+            || !len.is_multiple_of(GPA_PAGE_SIZE)
+        {
+            return Err(Error::invalid_config(
+                "restore range must be non-empty and page-aligned",
+            ));
+        }
+        let partition = self.partition()?.clone();
+        let _reclaim = dma.try_begin_reclaim(gpa, len)?;
+        let _exclusive = partition.acquire_exclusive_execution();
+        let (mapping, offset) = self.mapping_for(gpa, len)?;
+        let len_usize = usize::try_from(len)
+            .map_err(|_| Error::invalid_config("restore length overflows usize"))?;
+        let gate = mapping
+            .allocation
+            .maybe_gate()
+            .ok_or_else(|| Error::InvalidState("target mapping is not reclaimable".to_owned()))?;
+        let mut pages = gate.transition()?;
+        let start_page = offset / GPA_PAGE_SIZE as usize;
+        let end_page = start_page + len_usize / GPA_PAGE_SIZE as usize;
+        if !pages
+            .get(start_page..end_page)
+            .is_some_and(|slice| slice.iter().all(|&p| !p))
+        {
+            return Err(Error::InvalidState(
+                "restore denied: target range contains already-backed pages".to_owned(),
+            ));
+        }
+        mapping
+            .allocation
+            .recommit_zeroed_range(offset, len_usize)?;
+        let flags = map_flags(mapping.region.flags());
+        // SAFETY: `offset..offset+len_usize` was just recommitted at its exact
+        // address and zeroed; all vCPUs are parked under `_exclusive`.
+        if let Err(err) = unsafe {
+            WHvMapGpaRange(
+                partition.handle(),
+                mapping.allocation.as_ptr().add(offset).cast::<c_void>(),
+                gpa.raw(),
+                len,
+                flags,
+            )
+        } {
+            let _ = mapping.allocation.decommit_range(offset, len_usize);
+            return Err(hypervisor_call("WHvMapGpaRange", err));
+        }
+        for p in &mut pages[start_page..end_page] {
+            *p = true;
+        }
+        dma.remove_reclaimed(gpa, len)?;
+        Ok(())
     }
 }
 
 impl VirtualMachine for WhpxVm {
+    fn processor_count(&self) -> u32 {
+        self.count
+    }
+    fn enable_reclaimable_ram(&mut self, gpa: GuestAddress, size: u64) -> Result<()> {
+        WhpxVm::enable_reclaimable_ram(self, gpa, size)
+    }
+    fn reclaim_pages(
+        &mut self,
+        gpa: GuestAddress,
+        len: u64,
+        dma: &remu_core::DmaRegistry,
+    ) -> Result<()> {
+        WhpxVm::reclaim_pages(self, gpa, len, dma)
+    }
+    fn restore_pages(
+        &mut self,
+        gpa: GuestAddress,
+        len: u64,
+        dma: &remu_core::DmaRegistry,
+    ) -> Result<()> {
+        WhpxVm::restore_pages(self, gpa, len, dma)
+    }
+    fn create_boot_cpu(&mut self) -> Result<Box<dyn VirtualCpu>> {
+        if self.count == 1 {
+            return self.create_vcpu(0);
+        }
+        smp::Group::create(self)
+    }
     fn map_memory(&mut self, region: MemoryRegion) -> Result<()> {
+        let guard = self.partition()?.clone();
+        let _exclusive = guard.execution.write().unwrap_or_else(|e| e.into_inner());
         let partition = self.partition()?.clone();
 
         if !region.gpa().raw().is_multiple_of(GPA_PAGE_SIZE)
@@ -260,6 +469,8 @@ impl VirtualMachine for WhpxVm {
     }
 
     fn unmap_memory(&mut self, gpa: GuestAddress, size: u64) -> Result<()> {
+        let guard = self.partition()?.clone();
+        let _exclusive = guard.execution.write().unwrap_or_else(|e| e.into_inner());
         let partition = self.partition()?.clone();
         let index = self
             .mappings
@@ -281,20 +492,7 @@ impl VirtualMachine for WhpxVm {
             return Ok(());
         }
         let (mapping, offset) = self.mapping_for(gpa, buffer.len() as u64)?;
-        // SAFETY: `mapping_for` proved that [offset, offset + len) lies inside
-        // the allocation owned by `mapping`. The allocation lives as long as
-        // `&self`, the destination is a valid mutable slice, and the two ranges
-        // cannot overlap (guest memory is separate from caller memory). No vCPU
-        // runs concurrently with host memory access in the current
-        // single-threaded execution model (see ARCHITECTURE.md).
-        unsafe {
-            ptr::copy_nonoverlapping(
-                mapping.allocation.as_ptr().add(offset),
-                buffer.as_mut_ptr(),
-                buffer.len(),
-            );
-        }
-        Ok(())
+        mapping.allocation.read(offset, buffer)
     }
 
     fn write_memory(&self, gpa: GuestAddress, buffer: &[u8]) -> Result<()> {
@@ -302,16 +500,7 @@ impl VirtualMachine for WhpxVm {
             return Ok(());
         }
         let (mapping, offset) = self.mapping_for(gpa, buffer.len() as u64)?;
-        // SAFETY: same reasoning as `read_memory`; the source is a valid shared
-        // slice and the destination lies inside the owned allocation.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                buffer.as_ptr(),
-                mapping.allocation.as_ptr().add(offset),
-                buffer.len(),
-            );
-        }
-        Ok(())
+        mapping.allocation.write(offset, buffer)
     }
 
     fn memory_regions(&self) -> Vec<MemoryRegion> {
@@ -319,18 +508,16 @@ impl VirtualMachine for WhpxVm {
     }
 
     fn create_vcpu(&mut self, index: u32) -> Result<Box<dyn VirtualCpu>> {
-        let partition = self.partition()?.clone();
-        // SAFETY: the partition handle is valid; WHPX validates the processor
-        // index and flags.
-        unsafe { WHvCreateVirtualProcessor(partition.handle(), index, 0) }
-            .map_err(|error| vcpu_call(index, "WHvCreateVirtualProcessor", error))?;
-        Ok(Box::new(WhpxVcpu {
-            partition,
+        if index >= self.count {
+            return Err(Error::invalid_config(format!(
+                "VP index {index} outside partition count {}",
+                self.count
+            )));
+        }
+        Ok(Box::new(WhpxVcpu::create(
+            self.partition()?.clone(),
             index,
-            deleted: false,
-            emulator: core::ptr::null_mut(),
-            last_memory_exit: None,
-        }))
+        )?))
     }
 
     fn shutdown(&mut self) -> Result<()> {
@@ -350,30 +537,20 @@ impl VirtualMachine for WhpxVm {
             });
         }
 
-        let mut first_error = None;
-        for mapping in self.mappings.drain(..) {
-            // SAFETY: the mapping is alive until the end of this iteration and
-            // the partition handle is valid.
-            if let Err(error) = unsafe {
-                WHvUnmapGpaRange(
-                    partition.handle(),
-                    mapping.region.gpa().raw(),
-                    mapping.region.size(),
-                )
-            }
-            .map_err(|error| hypervisor_call("WHvUnmapGpaRange", error))
-            {
-                first_error.get_or_insert(error);
-            }
-            // `mapping.allocation` is released here.
+        let first_error = partition
+            .generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&u64::MAX)
+            .then(|| Error::InvalidState("WHPX failed to delete a VP".into()));
+        // A sparse mapping may contain holes. Delete the entire partition
+        // before releasing any backing. A native failure keeps self live.
+        if let Err(err) = partition.delete() {
+            self.partition = Some(partition);
+            return Err(err);
         }
-
-        let delete_result = partition.delete();
-        // The local reference is dropped at the end of the function; if the
-        // explicit delete failed, `WhpxPartition::drop` retries it.
+        self.mappings.clear();
         self.closed = true;
-        delete_result?;
-
         match first_error {
             Some(error) => Err(error),
             None => Ok(()),
@@ -386,18 +563,30 @@ impl Drop for WhpxVm {
         if self.closed {
             return;
         }
-        let handle = self.partition.as_ref().map(|partition| partition.handle());
-        if let Some(handle) = handle {
-            for mapping in self.mappings.drain(..) {
-                // SAFETY: the mapping is alive and the partition handle is valid
-                // while the Arc is held.
-                let _ = unsafe {
-                    WHvUnmapGpaRange(handle, mapping.region.gpa().raw(), mapping.region.size())
-                };
+        if let Some(partition) = self.partition.as_ref() {
+            if Arc::strong_count(partition) == 1 {
+                if partition.delete().is_err() {
+                    std::mem::forget(std::mem::take(&mut self.mappings));
+                }
+            } else {
+                let _barrier = partition.acquire_exclusive_execution();
+                for mapping in self.mappings.drain(..) {
+                    // SAFETY: live partition and retained backing throughout.
+                    if unsafe {
+                        WHvUnmapGpaRange(
+                            partition.handle(),
+                            mapping.region.gpa().raw(),
+                            mapping.region.size(),
+                        )
+                    }
+                    .is_err()
+                    {
+                        // A retained VP may still reach this memory. Quarantine it.
+                        std::mem::forget(mapping);
+                    }
+                }
             }
         }
-        // May delete the partition now or, if vCPU handles are still alive,
-        // after the last of them drops.
         self.partition = None;
         self.closed = true;
     }
@@ -407,11 +596,44 @@ impl Drop for WhpxVm {
 pub struct WhpxVcpu {
     partition: Arc<WhpxPartition>,
     index: u32,
-    deleted: bool,
+    generation: u64,
     /// Lazily created WHV instruction emulator (`WinHvEmulation.dll`).
     emulator: *mut c_void,
     /// Exit context of the last memory-access exit, kept for `emulate_mmio`.
     last_memory_exit: Option<(WHV_VP_EXIT_CONTEXT, WHV_MEMORY_ACCESS_CONTEXT)>,
+}
+
+impl WhpxVcpu {
+    fn create(partition: Arc<WhpxPartition>, index: u32) -> Result<Self> {
+        let mut slots = partition
+            .generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let slot = &mut slots[index as usize];
+        if !slot.is_multiple_of(2) {
+            return Err(Error::ResourceBusy {
+                resource: "WHPX virtual processor",
+                details: format!("VP {index} already reserved"),
+            });
+        }
+        let generation = slot
+            .checked_add(1)
+            .filter(|g| *g != u64::MAX)
+            .ok_or_else(|| Error::InvalidState("VP generation exhausted".into()))?;
+        // SAFETY: the caller checked the index against the configured count.
+        // The partition is live and the slot remains exclusive until deletion.
+        unsafe { WHvCreateVirtualProcessor(partition.handle(), index, 0) }
+            .map_err(|error| vcpu_call(index, "WHvCreateVirtualProcessor", error))?;
+        *slot = generation;
+        drop(slots);
+        Ok(Self {
+            partition,
+            index,
+            generation,
+            emulator: ptr::null_mut(),
+            last_memory_exit: None,
+        })
+    }
 }
 
 impl VirtualCpu for WhpxVcpu {
@@ -426,6 +648,9 @@ impl VirtualCpu for WhpxVcpu {
         let mut names = Vec::with_capacity(assignments.len());
         let mut values = Vec::with_capacity(assignments.len());
         for assignment in assignments {
+            if assignment.name == RegisterName::InternalActivity {
+                return Err(Error::invalid_config("internal activity is read-only"));
+            }
             assignment.validate()?;
             names.push(convert::register_name(assignment.name)?);
             values.push(convert::register_value(assignment.value));
@@ -482,34 +707,14 @@ impl VirtualCpu for WhpxVcpu {
     }
 
     fn run(&mut self) -> Result<ExitReason> {
-        let mut context = WHV_RUN_VP_EXIT_CONTEXT::default();
-        // SAFETY: `context` is a properly aligned, fully sized exit-context
-        // buffer and the partition handle is kept alive by the Arc.
-        unsafe {
-            WHvRunVirtualProcessor(
-                self.partition.handle(),
-                self.index,
-                (&mut context as *mut WHV_RUN_VP_EXIT_CONTEXT).cast::<c_void>(),
-                size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
-            )
-        }
-        .map_err(|error| vcpu_call(self.index, "WHvRunVirtualProcessor", error))?;
-
-        self.last_memory_exit = if context.ExitReason == WHvRunVpExitReasonMemoryAccess {
-            // SAFETY: the exit reason selects the MemoryAccess member of the
-            // exit-context union.
-            Some((context.VpContext, unsafe { context.Anonymous.MemoryAccess }))
-        } else {
-            None
-        };
-
-        convert::exit_reason(&context)
+        let context = run_index(&self.partition, self.index)?;
+        self.decode_exit(context)
     }
-
     fn run_handle(&self) -> Option<Box<dyn RunHandle>> {
         Some(Box::new(WhpxRunHandle {
             partition: Arc::clone(&self.partition),
             index: self.index,
+            generation: self.generation,
         }))
     }
 
@@ -521,10 +726,25 @@ impl VirtualCpu for WhpxVcpu {
         //
         // WHV_INTERRUPT_CONTROL layout: Type[0:8], DestinationMode[8:12],
         // TriggerMode[12:16], TargetVtl[16:24].
+        let kind = if request.lowest_priority {
+            WHvX64InterruptTypeLowestPriority
+        } else {
+            WHvX64InterruptTypeFixed
+        };
+        let mode = if request.logical {
+            WHvX64InterruptDestinationModeLogical
+        } else {
+            WHvX64InterruptDestinationModePhysical
+        };
+        let trigger = if request.level_triggered {
+            WHvX64InterruptTriggerModeLevel
+        } else {
+            WHvX64InterruptTriggerModeEdge
+        };
         let control = WHV_INTERRUPT_CONTROL {
-            _bitfield: u64::from(WHvX64InterruptTypeFixed.0 as u8)
-                | (u64::from(WHvX64InterruptDestinationModePhysical.0 as u8) << 8)
-                | (u64::from(WHvX64InterruptTriggerModeEdge.0 as u8) << 12),
+            _bitfield: u64::from(kind.0 as u8)
+                | (u64::from(mode.0 as u8) << 8)
+                | (u64::from(trigger.0 as u8) << 12),
             Destination: request.destination,
             Vector: u32::from(request.vector),
         };
@@ -539,6 +759,13 @@ impl VirtualCpu for WhpxVcpu {
             )
         }
         .map_err(|error| vcpu_call(self.index, "WHvRequestInterrupt", error))
+    }
+
+    fn is_vector_busy(&mut self, apic_id: u32, vector: u8) -> Result<bool> {
+        if apic_id != self.index {
+            return Err(Error::invalid_config("wrong LAPIC index"));
+        }
+        apic_vector_busy(self, vector)
     }
 
     fn emulate_mmio(
@@ -592,21 +819,25 @@ impl VirtualCpu for WhpxVcpu {
 
 impl Drop for WhpxVcpu {
     fn drop(&mut self) {
-        if self.deleted {
-            return;
-        }
-        self.deleted = true;
         if !self.emulator.is_null() {
             // SAFETY: the handle came from WHvEmulatorCreateEmulator and is
             // destroyed exactly once.
             let _ = unsafe { WHvEmulatorDestroyEmulator(self.emulator) };
             self.emulator = core::ptr::null_mut();
         }
-        // Errors cannot be surfaced from Drop. The vCPU is forgotten by WHPX
-        // even on failure, and the partition stays alive through the Arc.
-        // SAFETY: the index was accepted by WHvCreateVirtualProcessor and the
-        // partition is alive.
-        let _ = unsafe { WHvDeleteVirtualProcessor(self.partition.handle(), self.index) };
+        let mut slots = self
+            .partition
+            .generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // SAFETY: this thread owns the created VP, has returned from run,
+        // and holds the lifecycle lock against concurrent cancellation.
+        if unsafe { WHvDeleteVirtualProcessor(self.partition.handle(), self.index) }.is_ok() {
+            slots[self.index as usize] = self.generation + 1;
+        } else {
+            // Fail closed until partition teardown. No old handle can match.
+            slots[self.index as usize] = u64::MAX;
+        }
     }
 }
 
@@ -755,12 +986,24 @@ unsafe extern "system" fn translate_gva_callback(
 
 /// Cancels a blocking `WHvRunVirtualProcessor` call from another thread.
 struct WhpxRunHandle {
+    generation: u64,
     partition: Arc<WhpxPartition>,
     index: u32,
 }
 
 impl RunHandle for WhpxRunHandle {
     fn cancel(&self) -> Result<()> {
+        let slots = self
+            .partition
+            .generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slots[self.index as usize] != self.generation {
+            return Err(Error::InvalidState(format!(
+                "VP {} has retired",
+                self.index
+            )));
+        }
         // SAFETY: the partition handle is kept alive by the Arc, and WHPX
         // explicitly supports cancelling a run from a different thread.
         unsafe { WHvCancelRunVirtualProcessor(self.partition.handle(), self.index, 0) }
@@ -784,19 +1027,51 @@ fn map_flags(flags: MemoryFlags) -> WHV_MAP_GPA_RANGE_FLAGS {
 
 /// Shared handle allowing an opt-in device (such as live gfxstream) to map
 /// page-aligned host-owned backing ranges into the running VM's reserved
-/// non-RAM SHM aperture `[0xD800_0000, 0xDC00_0000)` with RW/NX permissions.
+/// non-RAM SHM aperture `[0xD800_0000, 0xDE00_0000)` with RW/NX permissions.
 ///
 /// The handle keeps an `Arc<WhpxPartition>` alive, rejects overlapping or
 /// unaligned slots, and unmaps every remaining slot on drop before partition
 /// teardown.
-#[derive(Clone)]
 pub struct LiveWhpxAperture {
     partition: Arc<WhpxPartition>,
     slots: Arc<std::sync::Mutex<Vec<(u64, u64)>>>,
 }
 
+impl Clone for LiveWhpxAperture {
+    fn clone(&self) -> Self {
+        self.partition
+            .aperture_handles
+            .fetch_add(1, Ordering::AcqRel);
+        Self {
+            partition: Arc::clone(&self.partition),
+            slots: Arc::clone(&self.slots),
+        }
+    }
+}
+
+impl Drop for LiveWhpxAperture {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.slots) == 1 {
+            let _exclusive = self.partition.acquire_exclusive_execution();
+            if let Ok(mut slots) = self.slots.lock() {
+                for (gpa, size) in slots.drain(..) {
+                    // SAFETY: each slot was mapped on this partition by
+                    // `map_external` and has not yet been unmapped.
+                    let _ = unsafe { WHvUnmapGpaRange(self.partition.handle(), gpa, size) };
+                }
+            }
+        }
+        self.partition
+            .aperture_handles
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl LiveWhpxAperture {
     const BASE: u64 = 0xD800_0000;
+    #[cfg(feature = "gpu-lab")]
+    const LENGTH: u64 = remu_gpu::experimental::aperture::LIVE_LENGTH;
+    #[cfg(not(feature = "gpu-lab"))]
     const LENGTH: u64 = 64 << 20;
 
     /// Map `size` bytes at `host_ptr` to guest-physical `gpa` (RW, non-exec).
@@ -805,6 +1080,7 @@ impl LiveWhpxAperture {
     /// `host_ptr` must be valid, 4 KiB-aligned, writable for `size` bytes, and
     /// remain live until `unmap_external` succeeds or the VM partition drops.
     pub unsafe fn map_external(&self, gpa: u64, host_ptr: *mut u8, size: u64) -> Result<()> {
+        let _exclusive = self.partition.acquire_exclusive_execution();
         let end = gpa
             .checked_add(size)
             .ok_or_else(|| Error::invalid_config("live aperture end overflow"))?;
@@ -847,6 +1123,7 @@ impl LiveWhpxAperture {
 
     /// Unmap the exact previously mapped `(gpa, size)` range.
     pub fn unmap_external(&self, gpa: u64, size: u64) -> Result<()> {
+        let _exclusive = self.partition.acquire_exclusive_execution();
         let mut slots = self
             .slots
             .lock()
@@ -868,17 +1145,91 @@ impl LiveWhpxAperture {
 
 impl WhpxVm {
     /// Returns a shared aperture handle for opt-in live `MAP_BLOB` mappings
-    /// inside `[0xD800_0000, 0xDC00_0000)`.
+    /// inside `[0xD800_0000, 0xDE00_0000)`. Supports validated 1, 2, or 4 VP
+    /// partitions using exclusive execution barriers.
     pub fn live_aperture(&self) -> Result<LiveWhpxAperture> {
+        let partition = Arc::clone(self.partition()?);
+        partition.aperture_handles.fetch_add(1, Ordering::AcqRel);
+        self.aperture_issued.set(true);
         Ok(LiveWhpxAperture {
-            partition: Arc::clone(self.partition()?),
+            partition,
             slots: Arc::new(std::sync::Mutex::new(Vec::new())),
         })
     }
 }
 
+fn apic_vector_busy(vp: &WhpxVcpu, vector: u8) -> Result<bool> {
+    // Individual WHvX64RegisterApicIrr/Isr reads can return E_ACCESSDENIED
+    // even on a working xAPIC partition. State2 exposes the LAPIC page.
+    let mut page = [0u32; 1024];
+    let mut size = 0;
+    // SAFETY: the VP is parked, its owner keeps the partition live and the
+    // aligned buffer covers the entire advertised writable byte range.
+    unsafe {
+        WHvGetVirtualProcessorInterruptControllerState2(
+            vp.partition.handle(),
+            vp.index,
+            page.as_mut_ptr().cast(),
+            size_of::<[u32; 1024]>() as u32,
+            Some(&mut size),
+        )
+    }
+    .map_err(|e| {
+        vcpu_call(
+            vp.index,
+            "WHvGetVirtualProcessorInterruptControllerState2",
+            e,
+        )
+    })?;
+    if size as usize != size_of::<[u32; 1024]>() {
+        return Err(Error::InvalidState(format!(
+            "unexpected LAPIC image length {size}"
+        )));
+    }
+    // Eight 32-bit banks with 16-byte register spacing.
+    let offset = usize::from(vector / 32) * 4;
+    let bit = 1u32 << (vector % 32);
+    Ok((page[0x200 / 4 + offset] | page[0x100 / 4 + offset]) & bit != 0)
+}
+
+// The coordinator holds each indexed VP alive through the response barrier.
+fn run_index(partition: &WhpxPartition, index: u32) -> Result<WHV_RUN_VP_EXIT_CONTEXT> {
+    let _permit = partition
+        .execution
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut context = WHV_RUN_VP_EXIT_CONTEXT::default();
+    // SAFETY: `context` is a properly aligned, fully sized exit-context
+    // buffer and the partition handle is kept alive by the Arc.
+    unsafe {
+        WHvRunVirtualProcessor(
+            partition.handle(),
+            index,
+            (&mut context as *mut WHV_RUN_VP_EXIT_CONTEXT).cast::<c_void>(),
+            size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
+        )
+    }
+    .map_err(|error| vcpu_call(index, "WHvRunVirtualProcessor", error))?;
+
+    Ok(context)
+}
+impl WhpxVcpu {
+    fn decode_exit(&mut self, context: WHV_RUN_VP_EXIT_CONTEXT) -> Result<ExitReason> {
+        self.last_memory_exit = if context.ExitReason == WHvRunVpExitReasonMemoryAccess {
+            // SAFETY: the exit reason selects the MemoryAccess member of the
+            // exit-context union.
+            Some((context.VpContext, unsafe { context.Anonymous.MemoryAccess }))
+        } else {
+            None
+        };
+
+        convert::exit_reason(&context)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    mod reclaim;
     use super::*;
 
     #[test]
@@ -895,8 +1246,11 @@ mod tests {
         assert_eq!(map_flags(MemoryFlags::NONE).0, 0);
     }
 
+    static APERTURE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn live_aperture_rejects_invalid_bounds_and_alignment() {
+        let _guard = APERTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(vm) = WhpxVm::create_live(&VmConfig::default().with_local_apic(true)) else {
             return;
         };
@@ -938,5 +1292,94 @@ mod tests {
                 .unmap_external(LiveWhpxAperture::BASE, 8192)
                 .is_err());
         }
+    }
+
+    #[test]
+    fn live_aperture_supports_smp_with_tracked_refcounts_and_unmaps_on_drop() {
+        let _guard = APERTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for n in [2u32, 4] {
+            let Ok(mut vm) = WhpxVm::create_live(
+                &VmConfig::new()
+                    .with_processor_count(n)
+                    .with_local_apic(true),
+            ) else {
+                return;
+            };
+            let aperture = vm.live_aperture().unwrap();
+            let aperture_clone = aperture.clone();
+            assert_eq!(
+                vm.partition()
+                    .unwrap()
+                    .aperture_handles
+                    .load(Ordering::Acquire),
+                2
+            );
+            // Group::create succeeds with tracked LiveWhpxAperture handles.
+            let cpu = vm.create_boot_cpu().unwrap();
+            let alloc = HostAllocation::new(4096).unwrap();
+            unsafe {
+                aperture
+                    .map_external(LiveWhpxAperture::BASE, alloc.as_ptr(), 4096)
+                    .unwrap();
+                // Overlap rejected even via clone.
+                assert!(aperture_clone
+                    .map_external(LiveWhpxAperture::BASE, alloc.as_ptr(), 4096)
+                    .is_err());
+            }
+            drop(cpu);
+            // Dropping last aperture auto-unmaps remaining slot and restores refcount.
+            drop(aperture_clone);
+            let partition = Arc::clone(vm.partition().unwrap());
+            drop(aperture);
+            assert_eq!(partition.aperture_handles.load(Ordering::Acquire), 0);
+            drop(partition);
+            vm.shutdown().unwrap();
+        }
+    }
+
+    #[test]
+    fn reclaim_and_restore_pages_enforce_dma_pins_and_sparse_faults() {
+        let _guard = APERTURE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut vm) = WhpxVm::create_live(&VmConfig::default().with_local_apic(true)) else {
+            return;
+        };
+        let base = GuestAddress::new(0x10_0000);
+        let size = 0x20_0000u64; // 2 MiB
+        vm.map_memory(MemoryRegion::new(base, size, MemoryFlags::READ_WRITE).unwrap())
+            .unwrap();
+        vm.enable_reclaimable_ram(base, size).unwrap();
+
+        let dma = remu_core::DmaRegistry::default();
+        let pattern = vec![0x5Au8; 0x1000];
+        vm.write_memory(base, &pattern).unwrap();
+        let target = GuestAddress::new(base.raw() + 0x10_0000);
+        vm.write_memory(target, &pattern).unwrap();
+
+        // Active DMA pin blocks reclamation.
+        let pin = dma.pin(target, 0x1000).unwrap();
+        assert!(vm.reclaim_pages(target, 0x10_0000, &dma).is_err());
+        drop(pin);
+
+        // Reclaim 1 MiB.
+        vm.reclaim_pages(target, 0x10_0000, &dma).unwrap();
+        assert_eq!(
+            dma.classify_fault(target, true),
+            remu_core::SparseAccessKind::ReclaimedRam
+        );
+        let mut check = [0xFFu8; 16];
+        assert!(vm.read_memory(target, &mut check).is_err());
+        // Adjacent non-reclaimed page stays intact.
+        let mut adj = [0u8; 16];
+        vm.read_memory(base, &mut adj).unwrap();
+        assert!(adj.iter().all(|&b| b == 0x5A));
+
+        // Restore 1 MiB and confirm zero-initialization.
+        vm.restore_pages(target, 0x10_0000, &dma).unwrap();
+        assert_eq!(dma.reclaimed_span_count(), 0);
+        let mut restored = vec![0xFFu8; 0x1000];
+        vm.read_memory(target, &mut restored).unwrap();
+        assert!(restored.iter().all(|&b| b == 0));
+
+        vm.shutdown().unwrap();
     }
 }

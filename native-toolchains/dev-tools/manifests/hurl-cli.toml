@@ -1,0 +1,15 @@
+id = "hurl-cli"
+name = "Hurl HTTP Tests"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.hurl-cli]
+label = "Hurl Test"
+command = "rstudio-devtools hurl {project}"
+requires = ["project"]
+
+[contributes.run.hurl-cli]
+label = "Hurl Test"
+command = "rstudio-devtools hurl {project}"
+requires = ["project"]

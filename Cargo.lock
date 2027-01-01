@@ -705,6 +705,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
+name = "dart-analysis"
+version = "0.1.0"
+dependencies = [
+ "dart-syntax",
+]
+
+[[package]]
+name = "dart-dap"
+version = "0.1.0"
+dependencies = [
+ "dart-vm",
+ "serde_json",
+]
+
+[[package]]
+name = "dart-rust-lsp"
+version = "0.1.0"
+dependencies = [
+ "dart-analysis",
+ "dart-syntax",
+ "serde_json",
+]
+
+[[package]]
+name = "dart-syntax"
+version = "0.1.0"
+
+[[package]]
+name = "dart-vm"
+version = "0.1.0"
+dependencies = [
+ "dart-syntax",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1085,6 +1120,14 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
+
+[[package]]
+name = "flutter-render"
+version = "0.1.0"
+
+[[package]]
+name = "flutter-tools"
+version = "0.1.0"
 
 [[package]]
 name = "foldhash"
@@ -2672,9 +2715,14 @@ dependencies = [
 name = "rstudio"
 version = "0.1.0"
 dependencies = [
+ "dart-analysis",
+ "dart-rust-lsp",
+ "dart-syntax",
  "eframe",
  "egui",
  "egui_kittest",
+ "flutter-render",
+ "flutter-tools",
  "openh264",
  "qrcode",
  "rfd",

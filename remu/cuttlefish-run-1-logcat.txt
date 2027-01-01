@@ -1,0 +1,473 @@
+--------- beginning of main
+12-30 14:00:17.514   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.514   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.515   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+--------- beginning of system
+12-30 14:00:17.525   859  1042 I AppWidgetServiceImpl: Received broadcast: android.intent.action.PACKAGE_REMOVED on user 0
+12-30 14:00:17.525   859  1042 I AppWidgetServiceImpl: No new profiles to load for user 0 profileIds: [0]
+12-30 14:00:17.529   859  1060 D ShortcutService: received package broadcast intent: Intent { act=android.intent.action.PACKAGE_REMOVED dat=package: flg=0x4000010 (has extras) }
+12-30 14:00:17.534  1121  1121 D ControlsListingControllerImpl: ServiceConfig reloaded, count: 0
+12-30 14:00:17.541   859  1042 I AppWidgetServiceImpl: Received broadcast: android.intent.action.PACKAGE_ADDED on user 0
+12-30 14:00:17.541   859  1042 I AppWidgetServiceImpl: No new profiles to load for user 0 profileIds: [0]
+12-30 14:00:17.541   859  1042 I AppWidgetPackageResolver: queryIntentReceivers for user 0 found: 0 receivers.
+12-30 14:00:17.542  1121  1121 D ControlsListingControllerImpl: ServiceConfig reloaded, count: 0
+12-30 14:00:17.545   859   888 D ActivityManager: sync unfroze 1345 com.android.permissioncontroller for 3
+12-30 14:00:17.557   859  1060 D ShortcutService: received package broadcast intent: Intent { act=android.intent.action.PACKAGE_ADDED dat=package: flg=0x4000010 (has extras) }
+12-30 14:00:17.558   859  1060 D ShortcutService: replacing package: dev.rstudio.fixture.free userId=0
+12-30 14:00:17.560  1345  1345 I SafetyLabelChangedBroadcastReceiver: received broadcast packageName: dev.rstudio.fixture.free, current user: UserHandle{0}, packageChangeEvent: UPDATE, intent user: UserHandle{0}
+12-30 14:00:17.560  1201  1358 I RegisteredComponentCache: generateComponentsList: New Components => 
+12-30 14:00:17.561   859   887 I AppBindingService: [Supervision app] feature disabled
+12-30 14:00:17.561  1201  1358 I RegisteredComponentCache: ComponentInfo: ResolveInfo{efe93dd com.android.apps.tag/.TagViewer m=0x108000 userHandle=UserHandle{0}}, techs: android.nfc.tech.Ndef, 
+12-30 14:00:17.561  1201  1358 I RegisteredComponentCache: generateComponentsList: Removed Components => 
+12-30 14:00:17.565   859  1948 W PackageInfo: Large parcel: size=35656 pkg=com.android.shell uid=2000 perm=188(1) reqPerm=31736(647) prevAllowSquashing=false
+12-30 14:00:17.567   859  1948 W PackageInfo: Large parcel: size=35656 pkg=com.android.shell uid=2000 perm=188(1) reqPerm=31736(647) prevAllowSquashing=false
+12-30 14:00:17.567   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=foreground; process: Permission denied
+12-30 14:00:17.567   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.567   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=foreground; process: Permission denied
+12-30 14:00:17.567   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.567   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=; process: Permission denied
+12-30 14:00:17.567   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.568   859   859 D ActivityManager: sync unfroze 1211 com.android.settings for 10
+12-30 14:00:17.568   859   859 D ActivityManager: sync unfroze 2115 com.android.dynsystem:dynsystem for 10
+12-30 14:00:17.569   859   859 D ActivityManager: sync unfroze 2100 com.android.dynsystem for 10
+12-30 14:00:17.570   859   859 D ActivityManager: sync unfroze 1806 com.android.keychain for 10
+12-30 14:00:17.573   859   859 D ActivityManager: sync unfroze 1898 com.android.localtransport for 10
+12-30 14:00:17.575  1211  1243 D BluetoothAdapter: onBluetoothServiceDown
+12-30 14:00:17.575  1211  1243 D BluetoothAdapter: onBluetoothServiceDown
+12-30 14:00:17.575  1211  1243 D BluetoothAdapter: onBluetoothServiceUp: android.os.BinderProxy@9374745
+12-30 14:00:17.575  1211  1243 D BluetoothAdapter: onBluetoothServiceDown
+12-30 14:00:17.575  1211  1243 D BluetoothAdapter: onBluetoothServiceDown
+12-30 14:00:17.579  1201  1358 D NfcService: renewTagAppPrefList: TagAppPreference changed false
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.580   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.584   859   913 W libbinder.IPCThreadState: Sending oneway calls to frozen process.
+12-30 14:00:17.588  1201  1358 D RegisteredNfcFServicesCache: onReceive: Ignoring package intent due to package being replaced.
+12-30 14:00:17.592  1201  1358 I RegisteredComponentCache: generateComponentsList: New Components => 
+12-30 14:00:17.597  1201  1358 I RegisteredComponentCache: ComponentInfo: ResolveInfo{210a977 com.android.apps.tag/.TagViewer m=0x108000 userHandle=UserHandle{0}}, techs: android.nfc.tech.Ndef, 
+12-30 14:00:17.597  1201  1358 I RegisteredComponentCache: generateComponentsList: Removed Components => 
+12-30 14:00:17.597  1201  1358 I RegisteredComponentCache: ComponentInfo: ResolveInfo{efe93dd com.android.apps.tag/.TagViewer m=0x108000 userHandle=UserHandle{0}}, techs: android.nfc.tech.Ndef, 
+12-30 14:00:17.598   859   859 I Telecom : CarModeTracker: Package dev.rstudio.fixture.free is not tracked.: SSH.oR@ADg🔒
+12-30 14:00:17.603   859   913 D PackageInstallerSession: Marking session 6509684 as applied
+12-30 14:00:17.606   859  1948 W PackageInfo: Large parcel: size=35656 pkg=com.android.shell uid=2000 perm=188(1) reqPerm=31736(647) prevAllowSquashing=false
+12-30 14:00:17.610   859  1078 W libbinder.ServiceManagerCppClient: Waited one second for ot_daemon (is service started? Number of threads started in the threadpool: 32. Are binder threads started and available?)
+12-30 14:00:17.616   859   859 I Telecom : InCallController: updateCarModeForConnections: car mode apps: : SSH.oR@ADg🔒
+12-30 14:00:17.616   859   859 I Telecom : InCallController: update carmode current:UserHandle{0} parent:null: SSH.oR@ADg🔒
+12-30 14:00:17.620  1121  1121 D ControlsListingControllerImpl: ServiceConfig reloaded, count: 0
+--------- beginning of kernel
+12-30 14:00:17.568     0     0 I servicemanager: Caller(pid=859,uid=1000,sid=u:r:system_server:s0) Since 'ot_daemon' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:17.579     0     0 I init    : service 'ot-daemon' requested start, but it is already running (flags: 134, pid: 1082, started 82898ms ago)
+12-30 14:00:17.583     0     0 I init    : Control message: Processed ctl.interface_start for 'aidl/ot_daemon' from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:17.635   859  1624 W PackageInfo: Large parcel: size=35656 pkg=com.android.shell uid=2000 perm=188(1) reqPerm=31736(647) prevAllowSquashing=false
+12-30 14:00:17.594     0     0 W audit_log_lost: 71 callbacks suppressed
+12-30 14:00:17.594     0     0 W audit   : audit_lost=4 audit_rate_limit=5 audit_backlog_limit=64
+12-30 14:00:17.630   859   859 W binder:859_1E: type=1400 audit(0.0:83): avc:  denied  { getopt } for  scontext=u:r:system_server:s0 tcontext=u:r:shell:s0 tclass=unix_stream_socket permissive=0
+12-30 14:00:17.642   859   879 I ServiceWatcher: [TrustManagerService] chose new implementation null
+12-30 14:00:17.634   859   859 W binder:859_1E: type=1400 audit(0.0:84): avc:  denied  { getopt } for  scontext=u:r:system_server:s0 tcontext=u:r:shell:s0 tclass=unix_stream_socket permissive=0
+12-30 14:00:17.648   859   859 D AudioSvc: received android.intent.action.PACKAGE_ADDED replacing: true archival: false for package dev.rstudio.fixture.free with uid 10124
+12-30 14:00:17.649   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=background; process: Permission denied
+12-30 14:00:17.649   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.649   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=background; process: Permission denied
+12-30 14:00:17.649   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.649   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=background; process: Permission denied
+12-30 14:00:17.649   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.651   859   945 I RoleService: Granting default roles...
+12-30 14:00:17.654   859   925 E AtomicFile: Failed to rename /data/system/install_sessions.xml.new to /data/system/install_sessions.xml
+12-30 14:00:17.660   859  1067 I SdkSandboxManager: No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10124, mPackageName='dev.rstudio.fixture.free, mAppProcessToken='null'}
+12-30 14:00:17.661   859   979 W PackageConfigPersister: App-specific configuration not found for packageName: dev.rstudio.fixture.free and userId: 0
+12-30 14:00:17.620     0     0 E audit   : rate limit exceeded
+12-30 14:00:17.665  1201  1358 D NfcService: renewTagAppPrefList: TagAppPreference changed false
+12-30 14:00:17.665  2896  2896 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.radio.data.IRadioData/slot1 (is service started? Number of threads started in the threadpool: 16. Are binder threads started and available?)
+12-30 14:00:17.672  1345  2936 I PermissionControllerServiceImpl: Updating user sensitive for uid 10124
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_shortcut_target_service, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_gesture_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_key_gesture_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_top_row_key_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_quick_access_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityManagerService: onUserStateChangedLocked for userId: 0, forceUpdate: false
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_shortcut_target_service, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_gesture_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_key_gesture_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_top_row_key_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_quick_access_targets, current:{}, new:{}
+12-30 14:00:17.673   859   974 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-30 14:00:17.674   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.674   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+12-30 14:00:17.624     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Since 'android.hardware.radio.data.IRadioData/slot1' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:17.633     0     0 E init    : Control message: Could not find 'aidl/android.hardware.radio.data.IRadioData/slot1' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:17.683   373  2945 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.radio.data.IRadioData/slot1": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:17.641     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Tried to start aidl service android.hardware.radio.data.IRadioData/slot1 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:17.695   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=foreground; process: Permission denied
+12-30 14:00:17.695   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.695   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=foreground; process: Permission denied
+12-30 14:00:17.695   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.698   859   895 E libprocessgroup: AddTidToCgroup failed to write '1345'; path=; process: Permission denied
+12-30 14:00:17.698   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:17.699   859   859 I PackageManager: getInstalledPackages: callingUid=1000 flags=134217728 updatedFlags=135004160 userId=0
+12-30 14:00:17.702   859  1646 I PackageManager: getInstalledPackages: callingUid=1000 flags=134217856 updatedFlags=135004288 userId=0
+12-30 14:00:17.707   859   980 D AppWinLayoutSetService: Notified package added: dev.rstudio.fixture.free
+12-30 14:00:17.711   859   859 D BackupManagerConstants: getFullBackupIntervalMilliseconds(...) returns 86400000
+12-30 14:00:17.711   859   859 D BackupManagerConstants: getFullBackupRequiredNetworkType(...) returns 2
+12-30 14:00:17.712   859   859 D BackupManagerConstants: getFullBackupRequireCharging(...) returns true
+12-30 14:00:17.723   859   887 W VoiceInteractionManager: no available voice recognition services found for user 0
+12-30 14:00:17.726   859   859 I BackupManagerService: No delayed restore requests for the given dependency: dev.rstudio.fixture.free
+12-30 14:00:17.731   859   859 D AudioSvc: received android.intent.action.PACKAGE_REPLACED replacing: true archival: false for package dev.rstudio.fixture.free with uid 10124
+12-30 14:00:17.735   859   859 W AlarmManager: Package dev.rstudio.fixture.free, uid 10124 lost permission to set exact alarms!
+12-30 14:00:17.735   693   693 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:am start -W -n dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity'
+12-30 14:00:17.744   859  1067 I SdkSandboxManager: No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10124, mPackageName='dev.rstudio.fixture.free, mAppProcessToken='null'}
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: loadIcon: Default app icon returned from PackageManager. component=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity}, user=UserHandle{0}
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: java.lang.Exception
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.LauncherActivityCachingLogic.loadIcon(LauncherActivityCachingLogic.kt:48)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.IconLoadRequest.evaluate(IconLoadRequest.kt:69)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.BaseIconCache.addIconToDBAndMemCache(BaseIconCache.kt:230)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.IconCache.updateIconsForPkg(IconCache.kt:139)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.model.tasks.PackageUpdatedTask.execute(PackageUpdatedTask.java:104)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel$enqueueModelUpdateTask$1.run(LauncherModel.kt:343)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.util.LooperExecutor.execute(LooperExecutor.kt:52)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel.enqueueModelUpdateTask(LauncherModel.kt:338)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel$newModelCallbacks$1.accept(LauncherModel.kt:126)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel$newModelCallbacks$1.accept(LauncherModel.kt:126)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.model.ModelLauncherCallbacks.onPackageChanged(ModelLauncherCallbacks.kt:53)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at android.content.pm.LauncherApps$CallbackMessageHandler.handleMessage(LauncherApps.java:2383)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Handler.dispatchMessageImpl(Handler.java:142)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Handler.dispatchMessage(Handler.java:126)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Looper.loopOnce(Looper.java:285)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Looper.loop(Looper.java:390)
+12-30 14:00:17.764  1467  1509 W LauncherActivityCachingLogic: 	at android.os.HandlerThread.run(HandlerThread.java:143)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: loadIcon: Default app icon returned from PackageManager. component=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity}, user=UserHandle{0}
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: java.lang.Exception
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.LauncherActivityCachingLogic.loadIcon(LauncherActivityCachingLogic.kt:48)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.IconLoadRequest.evaluate(IconLoadRequest.kt:69)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.BaseIconCache.loadFallbackIcon(BaseIconCache.kt:344)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.BaseIconCache.cacheLocked(BaseIconCache.kt:311)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.cache.BaseIconCache.cacheLocked$default(BaseIconCache.kt:288)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.IconCache.getTitleAndIcon(IconCache.kt:384)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.icons.IconCache.getTitleAndIcon(IconCache.kt:232)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.model.AllAppsList.updatePackage(AllAppsList.java:283)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.model.tasks.PackageUpdatedTask.execute(PackageUpdatedTask.java:105)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel$enqueueModelUpdateTask$1.run(LauncherModel.kt:343)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.util.LooperExecutor.execute(LooperExecutor.kt:52)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel.enqueueModelUpdateTask(LauncherModel.kt:338)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel$newModelCallbacks$1.accept(LauncherModel.kt:126)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.LauncherModel$newModelCallbacks$1.accept(LauncherModel.kt:126)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at com.android.launcher3.model.ModelLauncherCallbacks.onPackageChanged(ModelLauncherCallbacks.kt:53)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at android.content.pm.LauncherApps$CallbackMessageHandler.handleMessage(LauncherApps.java:2383)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Handler.dispatchMessageImpl(Handler.java:142)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Handler.dispatchMessage(Handler.java:126)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Looper.loopOnce(Looper.java:285)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at android.os.Looper.loop(Looper.java:390)
+12-30 14:00:17.790  1467  1509 W LauncherActivityCachingLogic: 	at android.os.HandlerThread.run(HandlerThread.java:143)
+12-30 14:00:17.798  1467  1509 D AlphabeticIndexCompat: computeSectionName: cs: Fixture Free sectionName: F
+12-30 14:00:17.799  1467  1505 D AllAppsStore: setApps: apps.length=14
+12-30 14:00:17.799  1467  1505 D AllAppsStore: notifyUpdate: notifying listeners
+12-30 14:00:17.803   859  1624 W ActivityTaskManager: callingPackage for (uid=2000, pid=2949) has no WPC
+12-30 14:00:17.809   859  1624 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10124, packageName = null, attributionTag = null, token = android.os.Binder@2b5d75d, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-30 14:00:17.809  1467  1467 D AllAppsStore: setApps: apps.length=14
+12-30 14:00:17.809  1467  1467 D AllAppsStore: notifyUpdate: notifying listeners
+12-30 14:00:17.809  1467  1467 D ActivityAllAppsContainerView: onAppsUpdated; number of apps: 14
+12-30 14:00:17.809  1467  1467 D ActivityAllAppsContainerView: rebindAdapters: force: false
+12-30 14:00:17.809  1467  1467 D ActivityAllAppsContainerView: rebindAdapters: Not needed.
+12-30 14:00:17.809  1467  1467 D StatsLog: LAUNCHER_ALLAPPS_COUNT
+12-30 14:00:17.813  1467  1467 D AlphabeticalAppsList: Clearing FastScrollerSections.
+12-30 14:00:17.813  1467  1467 D AlphabeticalAppsList: Adding apps with sections. HasPrivateApps: false
+12-30 14:00:17.813  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: C with appInfoTitle: Calendar
+12-30 14:00:17.813  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: F with appInfoTitle: Files
+12-30 14:00:17.815   859   859 V AccessibilityManagerService: onUserStateChangedLocked for userId: 0, forceUpdate: false
+12-30 14:00:17.815   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_shortcut_target_service, current:{}, new:{}
+12-30 14:00:17.815   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.815   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_gesture_targets, current:{}, new:{}
+12-30 14:00:17.815   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+12-30 14:00:17.815   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_key_gesture_targets, current:{}, new:{}
+12-30 14:00:17.815  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: G with appInfoTitle: Gallery
+12-30 14:00:17.815  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: M with appInfoTitle: Messaging
+12-30 14:00:17.816  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: P with appInfoTitle: Phone
+12-30 14:00:17.816  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: S with appInfoTitle: Search
+12-30 14:00:17.816  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: T with appInfoTitle: ThreadNetworkDemoApp
+12-30 14:00:17.816  1467  1467 D AlphabeticalAppsList: addAppsWithSections: adding sectionName: W with appInfoTitle: WebView Browser Tester
+12-30 14:00:17.816   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_top_row_key_targets, current:{}, new:{}
+12-30 14:00:17.816  1467  1467 D AlphabeticalAppsList: Adding FastScrollSection duplicate to scroll to the bottom.
+12-30 14:00:17.816  1467  1467 D AlphabeticalAppsList: Clearing FastScrollerSections.
+12-30 14:00:17.816   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_quick_access_targets, current:{}, new:{}
+12-30 14:00:17.816   859   859 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-30 14:00:17.816   859  1624 D ActivityTaskManager: Temporarily retain top process state for launching app
+12-30 14:00:17.820  1467  1467 D RecentsView: onTaskDisplayChanged: 16, new displayId = 0
+12-30 14:00:17.823   859   980 D AppWinLayoutSetService: Found aspect ratio: 0 for package: dev.rstudio.fixture.free
+12-30 14:00:17.823   859   980 D AppWinLayoutSetService: Unregistered package monitor.
+12-30 14:00:17.824  1467  1467 D TopTaskTracker: handleTaskMovedToFront: TaskInfo{userId=0 taskId=16 effectiveUid=10124 seqId=0 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity } baseActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} topActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} origActivity=null realActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} realActivityIsAppLockEnabled=false numActivities=1 lastActiveTime=104466 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.os.BinderProxy@bfe02de} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 0 - 0, 0) topActivityInfo=ActivityInfo{5bb0cbf dev.rstudio.fixture.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isInteractive=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=true locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(182, 416 - 538, 1136) leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= false isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 0 - 720, 1600) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0 idealTaskOrientation=-1} topActivityMainWindowFrame=null}
+12-30 14:00:17.848   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:17.855   859  2754 D CompatChangeReporter: Compat change id reported: 377864165; UID 10124; state: ENABLED
+12-30 14:00:17.864  1121  1324 D SplashScreenView: Build android.window.SplashScreenView{f9ba9c7 V.E...... ......ID 0,0-0,0}
+12-30 14:00:17.864  1121  1324 D SplashScreenView: Icon: view: android.widget.ImageView{9ec1bf4 V.ED..... ......I. 0,0-0,0 #102059a android:id/splashscreen_icon_view} drawable: com.android.wm.shell.startingsurface.SplashscreenIconDrawableFactory$ImmobileIconDrawable@cc46f1d size: 320
+12-30 14:00:17.864  1121  1324 D SplashScreenView: Branding: view: android.view.View{6ec5592 G.ED..... ......I. 0,0-0,0 #1020599 android:id/splashscreen_branding_view} drawable: null size w: 0 h: 0
+12-30 14:00:17.872   859  1624 I AppsFilter: interaction: PackageSetting{f9a29f1 com.android.microdroid.empty_payload/10111} -> PackageSetting{b8aaa13 dev.rstudio.fixture.free/10124} BLOCKED
+12-30 14:00:17.872   859  1624 I AppsFilter: interaction: PackageSetting{3d44457 com.android.threadnetwork.demoapp/10091} -> PackageSetting{b8aaa13 dev.rstudio.fixture.free/10124} BLOCKED
+12-30 14:00:17.874   859  1624 D DifferentDisplayCheck: Focus lost for Task Task{6f1cbd7 #15 type=home I=com.android.launcher3/.uioverrides.QuickstepLauncher} on display 0
+12-30 14:00:17.874   859  1624 D DifferentDisplayCheck: Focus gained for Task Task{c22ad77 #16 type=standard A=10124:dev.rstudio.fixture.free} on display 0
+12-30 14:00:17.882   859  1624 D CorePackageUpdate: onRecentTaskRemoved Removing task: 14
+12-30 14:00:17.882   859  1624 D CorePackageUpdate: Couldn't find a persistent state for task= 14
+12-30 14:00:17.885   859  2944 E RoleControllerServiceImpl: Default/fallback role holder package doesn't qualify for the role, package: com.android.devicelockcontroller, role: android.app.role.SYSTEM_FINANCED_DEVICE_CONTROLLER, user: 0
+12-30 14:00:17.887  1121  1200 V WindowManagerShell: Transition requested (#7): android.os.BinderProxy@2de0abf TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=16 effectiveUid=10124 seqId=0 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity } baseActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} topActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} origActivity=null realActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} realActivityIsAppLockEnabled=false numActivities=1 lastActiveTime=104532 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.os.BinderProxy@e8af58c} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 0 - 0, 0) topActivityInfo=ActivityInfo{e4364d5 dev.rstudio.fixture.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isInteractive=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=true locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(182, 416 - 538, 1136) leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= false isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 0 - 720, 1600) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0 idealTaskOrientation=-1} topActivityMainWindowFrame=null}, pipChange = null, remoteTransitionInfo = null, displayChanges = null, requestedLocation = null, userChange = null, windowingLayerChange = null, fullscreenRequestChange = null, flags = 0, debugId = 7 }
+12-30 14:00:17.887  1121  1200 D ShellSplitScreen: logExit: no-op, mLoggerSessionId is null
+12-30 14:00:17.889   859  1624 V ActivityTaskManager: TaskLaunchParamsModifier: phase=2 task=Task{c22ad77 #16 type=standard A=10124:dev.rstudio.fixture.free} activity=ActivityRecord{264839500 u0 dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity t-1} display-from-task=0 display-id=0 task-display-area-windowing-mode=1 suggested-display-area=DefaultTaskDisplayArea@197464642 inherit-from-task=fullscreen non-freeform-task-display-area display-area=DefaultTaskDisplayArea@197464642 default-portrait freeform-size-mismatch=Rect(182, 416 - 538, 1136)
+12-30 14:00:17.889   859  1624 I ActivityTaskManager: START u0 {flg=0x10000000 xflg=0x5 cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} with LAUNCH_MULTIPLE from uid 2000 (com.android.shell) (BAL_ALLOW_SHELL_UID) result code=0
+12-30 14:00:17.891   859  2754 W InputChannel-JNI: Channel already disposed.
+12-30 14:00:17.893   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:17.898   859   882 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10124, packageName = null, attributionTag = null, token = android.os.Binder@2b5d75d, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-30 14:00:17.901   859  1042 I AppWidgetServiceImpl: Received broadcast: android.intent.action.PACKAGE_UNSTOPPED on user 0
+12-30 14:00:17.901   859  1042 I AppWidgetServiceImpl: Updating package stopped masked state for uid 10124 package dev.rstudio.fixture.free isStopped false
+12-30 14:00:17.902  1121  1200 V RecentTasksController: Notify recent tasks changed: 1
+12-30 14:00:17.907  1121  1131 V WindowManagerShell: onTransitionReady(transaction=3689376907816)
+12-30 14:00:17.908   859   879 V WindowManager: Sent Transition (#7) createdAt=12-30 14:00:17.813 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=16 effectiveUid=10124 seqId=0 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity } baseActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} topActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} origActivity=null realActivity=ComponentInfo{dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity} realActivityIsAppLockEnabled=false numActivities=1 lastActiveTime=104532 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{f943357 Task{c22ad77 #16 type=standard A=10124:dev.rstudio.fixture.free}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 0 - 0, 0) topActivityInfo=ActivityInfo{6088e44 dev.rstudio.fixture.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isInteractive=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=true locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(182, 416 - 538, 1136) leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= false isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 0 - 720, 1600) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0 idealTaskOrientation=-1} topActivityMainWindowFrame=null}, pipChange = null, remoteTransitionInfo = null, displayChanges = null, requestedLocation = null, userChange = null, windowingLayerChange = null, fullscreenRequestChange = null, flags = 0, debugId = 7 }
+12-30 14:00:17.909   859   879 V WindowManager:     startWCT=WindowContainerTransaction { changes= {} hops= [] flags= 0 errorCallbackToken=null taskFragmentOrganizer=null }
+12-30 14:00:17.909   859   879 V WindowManager:     info={id=7 t=OPEN f=0x40 trk=0 r=[] c=[]}
+12-30 14:00:17.912  1121  1200 V RecentTasksController: Notify recent tasks changed: 1
+12-30 14:00:17.874     0     0 I init    : starting service 'vendor.threadnetwork_hal'...
+12-30 14:00:17.920  2953  2953 I libprocessgroup: Created cgroup /sys/fs/cgroup/apps/uid_10124
+12-30 14:00:17.920  1121  1200 V WindowManagerShell: onTransitionReady (#7) android.os.BinderProxy@2de0abf: {id=7 t=OPEN f=0x40 trk=0 r=[] c=[]}
+12-30 14:00:17.920  1121  1200 V WindowManagerShell: FocusTransitionObserver: Updating focus state for transition #7
+12-30 14:00:17.921  1121  1200 V WindowManagerShell: No transition roots in (#7) android.os.BinderProxy@2de0abf@0 so abort
+12-30 14:00:17.925  1121  1200 V WindowManagerShell: Transition animation finished (aborted=true), notifying core (#7) android.os.BinderProxy@2de0abf@0
+12-30 14:00:17.925   569   569 D Zygote  : Forked child process 2953
+12-30 14:00:17.880     0     0 I libprocessgroup: Created cgroup /sys/fs/cgroup/system/uid_1084/pid_2954
+12-30 14:00:17.926   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:17.932   859  1792 W UserManagerService: Requested status bar icon for non-badged user 0
+12-30 14:00:17.932   859   879 V WindowManager: Finish Transition (#7): created at 12-30 14:00:17.813 collect-started=1.442ms request-sent=73.274ms started=78.372ms ready=86.882ms sent=93.511ms commit=24.018ms finished=119.235ms
+12-30 14:00:17.932  1467  1467 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-30 14:00:17.935   859   889 I ActivityManager: Start proc 2953:dev.rstudio.fixture.free/u0a124 for top-activity {dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity}
+12-30 14:00:17.935  1467  1467 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-30 14:00:17.935  1121  1200 V WindowManagerShell: Track 0 became idle
+12-30 14:00:17.935   859  1646 I PackageManager: getInstalledPackages: callingUid=1000 flags=134217856 updatedFlags=135004288 userId=0
+12-30 14:00:17.939  1121  1200 V WindowManagerShell: All active transition animations finished
+12-30 14:00:17.939  2953  2953 I libprocessgroup: Created cgroup /sys/fs/cgroup/apps/uid_10124/pid_2953
+12-30 14:00:17.943   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:17.901     0     0 I init    : ... started service 'vendor.threadnetwork_hal' has pid 2954
+12-30 14:00:17.952  2953  2953 I Zygote  : Process 2953 created for dev.rstudio.fixture.free
+12-30 14:00:17.958  2953  2953 I io.fixture.free: Late-enabling -Xcheck:jni
+12-30 14:00:17.968  2954  2954 F android.hardware.threadnetwork-service: Check failed: node_id > 0 (node_id=0, 0=0) 
+12-30 14:00:17.969   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_shortcut_target_service, current:{}, new:{}
+12-30 14:00:17.969   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+--------- beginning of crash
+12-30 14:00:17.969  2954  2954 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 2954 (android.hardwar), pid 2954 (android.hardwar)
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_gesture_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_key_gesture_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_top_row_key_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_quick_access_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityManagerService: onUserStateChangedLocked for userId: 0, forceUpdate: false
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_shortcut_target_service, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_gesture_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_key_gesture_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_top_row_key_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 V AccessibilityUserState: updateShortcutTargets: type:accessibility_quick_access_targets, current:{}, new:{}
+12-30 14:00:17.970   859   974 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-30 14:00:17.987   859   859 V AccessibilityManagerService: onUserStateChangedLocked for userId: 0, forceUpdate: false
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_shortcut_target_service, current:{}, new:{}
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_button_targets, current:{}, new:{}
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_gesture_targets, current:{}, new:{}
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_qs_targets, current:{}, new:{}
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_key_gesture_targets, current:{}, new:{}
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_top_row_key_targets, current:{}, new:{}
+12-30 14:00:17.987   859   859 V AccessibilityUserState: updateShortcutTargets: type:accessibility_quick_access_targets, current:{}, new:{}
+12-30 14:00:17.987   859   859 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-30 14:00:17.998  2953  2953 I io.fixture.free: Using generational CollectorTypeCMC GC.
+12-30 14:00:18.000  2957  2957 I crash_dump64: obtaining output fd from tombstoned, type: kDebuggerdTombstoneProto
+12-30 14:00:18.003   440   440 I tombstoned: received crash request for pid 2954
+12-30 14:00:18.003  2957  2957 I crash_dump64: performing dump of process 2954 (target tid = 2954)
+12-30 14:00:18.007   693   705 I adbd    : jdwp connection from 2953
+12-30 14:00:18.019  1631  1631 W MediaProvider: WorkProfileOwnerApps cache is empty
+12-30 14:00:18.021  1631  1631 D PickerSyncLockManager: Trying to acquire lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@94d0e15[Unlocked]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+12-30 14:00:18.023  2953  2953 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-30 14:00:18.023  1631  1631 D CloseableReentrantLock: Successfully acquired lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@94d0e15[Locked by thread main]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+12-30 14:00:18.023  1631  1631 D CloseableReentrantLock: Successfully released lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@94d0e15[Unlocked]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+12-30 14:00:17.984     0     0 I logd    : logdr: UID=1084 GID=0 PID=2957 n tail=500 logMask=8 pid=2954 start=0ns deadline=0ns
+12-30 14:00:17.991     0     0 I logd    : logdr: UID=1084 GID=0 PID=2957 n tail=500 logMask=1 pid=2954 start=0ns deadline=0ns
+12-30 14:00:18.045  2957  2957 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+12-30 14:00:18.045  2957  2957 F DEBUG   : Build fingerprint: 'generic/aosp_cf_x86_64_only_phone/vsoc_x86_64_only:17/CP4A.261205.010/17174557:userdebug/test-keys'
+12-30 14:00:18.045  2957  2957 F DEBUG   : Kernel Release: '6.12.123'
+12-30 14:00:18.045  2957  2957 F DEBUG   : Revision: '0'
+12-30 14:00:18.045  2957  2957 F DEBUG   : ABI: 'x86_64'
+12-30 14:00:18.045  2957  2957 F DEBUG   : Timestamp: 2026-12-30 14:00:18.004291242+0000
+12-30 14:00:18.045  2957  2957 F DEBUG   : Process uptime: 1s
+12-30 14:00:18.045  2957  2957 F DEBUG   : Executable: /apex/com.android.hardware.threadnetwork/bin/hw/android.hardware.threadnetwork-service
+12-30 14:00:18.045  2957  2957 F DEBUG   : Cmdline: /apex/com.android.hardware.threadnetwork/bin/hw/android.hardware.threadnetwork-service
+12-30 14:00:18.045  2957  2957 F DEBUG   : pid: 2954, ppid: 1, tid: 2954, name: android.hardwar  >>> /apex/com.android.hardware.threadnetwork/bin/hw/android.hardware.threadnetwork-service <<<
+12-30 14:00:18.045  2957  2957 F DEBUG   : uid: 1084
+12-30 14:00:18.045  2957  2957 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------
+12-30 14:00:18.045  2957  2957 F DEBUG   : Abort message: 'Check failed: node_id > 0 (node_id=0, 0=0) '
+12-30 14:00:18.045  2957  2957 F DEBUG   : 
+12-30 14:00:18.045  2957  2957 F DEBUG   :     rax 0000000000000000  rbx 0000000000000b8a  rcx 00007bf6ea4be07d  rdx 0000000000000006
+12-30 14:00:18.045  2957  2957 F DEBUG   :     r8  0000000000000000  r9  0000000000000000  r10 00007ffed5a77d70  r11 0000000000000203
+12-30 14:00:18.045  2957  2957 F DEBUG   :     r12 0000000000000000  r13 00005a8aa158999d  r14 0000000000000b8a  r15 00007ffed5a77d70
+12-30 14:00:18.045  2957  2957 F DEBUG   :     rdi 0000000000000b8a  rsi 0000000000000b8a
+12-30 14:00:18.045  2957  2957 F DEBUG   :     rbp 00007ffed5a77e20  rsp 00007ffed5a77d70  rip 00007bf6ea4be07d  err 0000000000000000
+12-30 14:00:18.045  2957  2957 F DEBUG   : 
+12-30 14:00:18.045  2957  2957 F DEBUG   : 5 total frames
+12-30 14:00:18.045  2957  2957 F DEBUG   : backtrace:
+12-30 14:00:18.045  2957  2957 F DEBUG   :       #00 pc 000000000005b07d  /apex/com.android.runtime/lib64/bionic/libc.so (abort+189) (BuildId: ac3068034da736371bc05f5822a3b000)
+12-30 14:00:18.045  2957  2957 F DEBUG   :       #01 pc 000000000000b8dd  /system/lib64/liblog.so (__android_log_default_aborter+13) (BuildId: 8f912c5a16f78e478abde622ff4d1e9c)
+12-30 14:00:18.045  2957  2957 F DEBUG   :       #02 pc 0000000000042d3f  /apex/com.android.hardware.threadnetwork/bin/hw/android.hardware.threadnetwork-service (android::base::LogMessage::~LogMessage()+543) (BuildId: cda24bddf09484277e116c9382a335a4)
+12-30 14:00:18.045  2957  2957 F DEBUG   :       #03 pc 000000000003d765  /apex/com.android.hardware.threadnetwork/bin/hw/android.hardware.threadnetwork-service (main+1717) (BuildId: cda24bddf09484277e116c9382a335a4)
+12-30 14:00:18.045  2957  2957 F DEBUG   :       #04 pc 00000000000c314a  /apex/com.android.runtime/lib64/bionic/libc.so (__libc_init+106) (BuildId: ac3068034da736371bc05f5822a3b000)
+12-30 14:00:18.045  2957  2957 F DEBUG   : 
+12-30 14:00:18.045  2957  2957 F DEBUG   : Note: To display stack pointer information, use the pbtombstone tool:
+12-30 14:00:18.045  2957  2957 F DEBUG   :         pbtombstone --display-sp tombstone_XX.pb
+12-30 14:00:18.049   859  1140 W NativeCrashListener: Couldn't find ProcessRecord for pid 2954
+12-30 14:00:18.054   440   440 E tombstoned: Tombstone written to: tombstone_39
+12-30 14:00:18.009     0     0 I init    : Service 'vendor.threadnetwork_hal' (pid 2954) received SIGABRT
+12-30 14:00:18.010     0     0 I init    : Sending SIGKILL to service 'vendor.threadnetwork_hal' (pid 2954) process group...
+12-30 14:00:18.055   859   940 E NativeTombstoneManager: Tombstone's UID (1084) not an app, ignoring
+12-30 14:00:18.072  2953  2953 D nativeloader: Configuring clns-9 for other apk /data/app/~~UD5Z30sLfQZj9bGa5-tXBA==/dev.rstudio.fixture.free-I6tvkxWHMhZLCi9qL6g3kA==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~UD5Z30sLfQZj9bGa5-tXBA==/dev.rstudio.fixture.free-I6tvkxWHMhZLCi9qL6g3kA==/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/dev.rstudio.fixture.free
+12-30 14:00:18.077  2953  2953 D ActivityThread: Set OS env TMPDIR to /data/user/0/dev.rstudio.fixture.free/cache
+12-30 14:00:18.079  2953  2953 V GraphicsEnvironment: Currently set values for:
+12-30 14:00:18.079  2953  2953 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-30 14:00:18.079  2953  2953 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-30 14:00:18.079  2953  2953 V GraphicsEnvironment: dev.rstudio.fixture.free is not listed in per-application setting
+12-30 14:00:18.079  2953  2953 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-30 14:00:18.080  2953  2953 V GraphicsEnvironment: No ANGLE debug package found. Loading ANGLE libraries from ANGLE Settings apk is deprecated in Android 17. ANGLE in system will be loaded
+12-30 14:00:18.080  2953  2953 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+12-30 14:00:18.085   859  1792 D CorePackageUpdate: Couldn't find a persistent state for task= 16
+12-30 14:00:18.053     0     0 I libprocessgroup: Removed cgroup /sys/fs/cgroup/system/uid_1084/pid_2954
+12-30 14:00:18.054     0     0 E init    : process with updatable components 'vendor.threadnetwork_hal' exited 4 times in 4 minutes
+12-30 14:00:18.098   859   895 E libprocessgroup: AddTidToCgroup failed to write '2953'; path=top-app; process: Permission denied
+12-30 14:00:18.098   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:18.098   859   895 E libprocessgroup: AddTidToCgroup failed to write '2953'; path=top-app; process: Permission denied
+12-30 14:00:18.098   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:18.098   859   895 E libprocessgroup: AddTidToCgroup failed to write '2953'; path=; process: Permission denied
+12-30 14:00:18.098   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:18.098   859   895 E libprocessgroup: AddTidToCgroup failed to write '2953'; path=background; process: Permission denied
+12-30 14:00:18.098   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:18.098   859   895 E libprocessgroup: AddTidToCgroup failed to write '2953'; path=background; process: Permission denied
+12-30 14:00:18.098   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:18.098   859   895 E libprocessgroup: AddTidToCgroup failed to write '2953'; path=background; process: Permission denied
+12-30 14:00:18.098   859   895 E libprocessgroup: Failed to add task into cgroup
+12-30 14:00:18.062     0     0 I init    : Untracked process (pid: 2957 name: (crash_dump64) ppid: 1 pgrp: 2956 state: Z) exited with status 0
+12-30 14:00:18.064     0     0 I init    : Untracked process (pid: 2957 name: (crash_dump64) ppid: 1 pgrp: 2956 state: Z) did not have an associated service entry and will not be reaped
+12-30 14:00:18.110  2953  2975 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-30 14:00:18.112  2953  2975 D vulkan  : Loading builtin Vulkan driver from APEX: ro.vulkan.apex=com.google.cf.vulkan
+12-30 14:00:18.115  2953  2953 I ProtoLog: ProtoLog ready to log to logcat
+12-30 14:00:18.076     0     0 I init    : Untracked process (pid: 2959 name: (android.hardwar) ppid: 1 pgrp: 2959 state: Z) exited with status 0
+12-30 14:00:18.078     0     0 I init    : Untracked process (pid: 2959 name: (android.hardwar) ppid: 1 pgrp: 2959 state: Z) did not have an associated service entry and will not be reaped
+12-30 14:00:18.123  2953  2953 D io.fixture.free: Initializing ProtoLog
+12-30 14:00:18.123  2953  2953 D ProtoLog: Initializing ProtoLog DataSource
+12-30 14:00:18.124  2953  2953 I ProtoLogConfigListener: Connected and registered client with 1 groups to ProtoLogConfigurationService (viewerConfig=null)
+12-30 14:00:18.125   859  1792 I ProtoLogConfigurationService: Registered ProtoLog client: PID:0 (PID 0, UID 10124) with 1 groups: [IME_TRACKER]
+12-30 14:00:18.092     0     0 I init    : processing action (sys.init.updatable_crashing=1) from (/system/etc/init/flags_health_check.rc:10)
+12-30 14:00:18.094     0     0 I init    : starting service 'exec 36 (/system/bin/flags_health_check UPDATABLE_CRASHING)'...
+12-30 14:00:18.101     0     0 I libprocessgroup: Created cgroup /sys/fs/cgroup/system/uid_1000/pid_2980
+12-30 14:00:18.171  2953  2975 W libEGL  : ANGLE Warn:vulkan_icd.cpp:389 (ChoosePhysicalDevice): Preferred device ICD not found. Using default physicalDevice instead.
+12-30 14:00:18.141     0     0 I init    : ... started service 'exec 36 (/system/bin/flags_health_check UPDATABLE_CRASHING)' has pid 2980
+12-30 14:00:18.143     0     0 I init    : SVC_EXEC service 'exec 36 (/system/bin/flags_health_check UPDATABLE_CRASHING)' pid 2980 (uid 1000 gid 1000+0 context default) started; waiting...
+12-30 14:00:18.205  2980  2980 I flags_health_check: ServerConfigurableFlagsReset reset_mode value: 1
+12-30 14:00:18.151     0     0 I servicemanager: Caller(pid=2953,uid=10124,sid=u:r:untrusted_app_34:s0:c124,c256,c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manifest.
+12-30 14:00:18.164     0     0 I init    : Command 'exec - system system -- /system/bin/flags_health_check UPDATABLE_CRASHING' action=sys.init.updatable_crashing=1 (/system/etc/init/flags_health_check.rc:11) took 69ms and succeeded
+12-30 14:00:18.209  2980  2980 I flags_health_check: ServerConfigurableFlagsReset updatable crashing detected, resetting flags.
+12-30 14:00:18.169     0     0 I servicemanager: Caller(pid=2953,uid=10124,sid=u:r:untrusted_app_34:s0:c124,c256,c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manifest.
+12-30 14:00:18.173     0     0 I servicemanager: Caller(pid=2953,uid=10124,sid=u:r:untrusted_app_34:s0:c124,c256,c512,c768) Found mapper/minigbm in device VINTF manifest.
+12-30 14:00:18.222  2953  2953 D CompatChangeReporter: Compat change id reported: 377864165; UID 10124; state: ENABLED
+12-30 14:00:18.233  2953  2975 I [minigbm:virtgpu_init(50)]: virtgpu backend not enabling VIRTGPU_PARAM_CREATE_GUEST_HANDLE
+12-30 14:00:18.183     0     0 I init    : Service 'exec 36 (/system/bin/flags_health_check UPDATABLE_CRASHING)' (pid 2980) exited with status 0 waiting took 0.081000 seconds
+12-30 14:00:18.192     0     0 I init    : Sending SIGKILL to service 'exec 36 (/system/bin/flags_health_check UPDATABLE_CRASHING)' (pid 2980) process group...
+12-30 14:00:18.194     0     0 I libprocessgroup: Removed cgroup /sys/fs/cgroup/system/uid_1000/pid_2980
+12-30 14:00:18.244  2953  2975 I ANGLE   : Version (2.1 git hash: b1320fdb0e0eec71cb1125fe79509cbfbb786405), Renderer (Vulkan 1.3.0 (SwiftShader Device (LLVM 16.0.0) (0x0000C0DE)))
+12-30 14:00:18.244  2953  2975 I ANGLE   : GL performance: HIGH: EGL blobcache multifile is not enabled.
+12-30 14:00:18.245  2953  2975 E HWUI    : Device claims wide gamut support, cannot find matching config, error = EGL_SUCCESS
+12-30 14:00:18.245  2953  2975 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-30 14:00:18.288  2953  2953 W HWUI    : Unknown dataspace 0
+12-30 14:00:18.298   859  1792 W InputChannel-JNI: Channel already disposed.
+12-30 14:00:18.310   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:18.316  2953  2953 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.app.Activity$$ExternalSyntheticLambda0@1e39c5c
+12-30 14:00:18.318  2953  2987 D WindowOnBackDispatcher: setOnBackInvokedCallbackInfo: android.app.Activity$$ExternalSyntheticLambda0@1e39c5c
+12-30 14:00:18.319  2953  2953 D VRI[MainActivity]: WindowInsets changed: 720x1600 statusBars:[0,48,0,0] mandatorySystemGestures:[0,48,0,96] 
+12-30 14:00:18.320  2953  2953 I HWUI    : Using FreeType backend (prop=Auto)
+12-30 14:00:18.320   859  1792 D CoreBackPreview: Window{3c7e179 u0 dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@5006e6c, mPriority=-1, mIsAnimationCallback=false, mOverrideBehavior=0}
+12-30 14:00:18.326   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:18.360   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:18.409  1121  1200 V RecentTasksController: Notify recent tasks changed: 1
+12-30 14:00:18.409  1467  1467 D RecentTasksList: invalidateLoadedTasks - previous requestLoadId: -1
+12-30 14:00:18.411  1121  1200 V RecentTasksController: generateList(getRecentTasks)
+12-30 14:00:18.413  1121  1200 V RecentTasksController: initializeDesksMap - desktop windowing not available
+12-30 14:00:18.413  1121  1200 V RecentTasksController: Added fullscreen task: 16
+12-30 14:00:18.413  1121  1200 V RecentTasksController: Added fullscreen task: 10
+12-30 14:00:18.413  1121  1200 V RecentTasksController: generateList - complete
+12-30 14:00:18.414  1467  1507 D PreloadThumbnailUseCase: Preloading thumbnails for task ids: [[id=10 windowingMode=0 user=0 lastActiveTime=32816 lastFocusedTime=0] null, [id=16 windowingMode=1 user=0 lastActiveTime=104735 lastFocusedTime=0] null]
+12-30 14:00:18.428   859  2989 W libEGL  : ANGLE Warn:vulkan_icd.cpp:389 (ChoosePhysicalDevice): Preferred device ICD not found. Using default physicalDevice instead.
+12-30 14:00:18.442   859  2989 I ANGLE   : Version (2.1 git hash: b1320fdb0e0eec71cb1125fe79509cbfbb786405), Renderer (Vulkan 1.3.0 (SwiftShader Device (LLVM 16.0.0) (0x0000C0DE)))
+12-30 14:00:18.442   859  2989 I ANGLE   : GL performance: HIGH: EGL blobcache multifile is not enabled.
+12-30 14:00:18.442   859  2989 E HWUI    : Device claims wide gamut support, cannot find matching config, error = EGL_SUCCESS
+12-30 14:00:18.442   859  2989 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-30 14:00:18.476  1082  1082 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.threadnetwork.IThreadChip/chip0 (is service started? Number of threads started in the threadpool: 1. Are binder threads started and available?)
+12-30 14:00:18.434     0     0 I servicemanager: Caller(pid=1082,uid=1084,sid=u:r:ot_daemon:s0) Since 'android.hardware.threadnetwork.IThreadChip/chip0' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:18.449     0     0 E init    : Control message: Could not find 'aidl/android.hardware.threadnetwork.IThreadChip/chip0' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:18.506   373  2993 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.threadnetwork.IThreadChip/chip0": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:18.464     0     0 I servicemanager: Caller(pid=1082,uid=1084,sid=u:r:ot_daemon:s0) Tried to start aidl service android.hardware.threadnetwork.IThreadChip/chip0 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:18.623   859  1078 W libbinder.ServiceManagerCppClient: Waited one second for ot_daemon (is service started? Number of threads started in the threadpool: 32. Are binder threads started and available?)
+12-30 14:00:18.583     0     0 I servicemanager: Caller(pid=859,uid=1000,sid=u:r:system_server:s0) Since 'ot_daemon' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:18.593     0     0 I init    : service 'ot-daemon' requested start, but it is already running (flags: 134, pid: 1082, started 83912ms ago)
+12-30 14:00:18.603     0     0 I init    : Control message: Processed ctl.interface_start for 'aidl/ot_daemon' from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:18.654   859   868 I system_server: NativeAlloc concurrent mark compact GC freed 16MB AllocSpace bytes, 40(1356KB) LOS objects, 49% free, 19MB/38MB, paused 91us,1.559ms total 202.414ms
+12-30 14:00:18.677  2896  2896 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.radio.data.IRadioData/slot1 (is service started? Number of threads started in the threadpool: 16. Are binder threads started and available?)
+12-30 14:00:18.636     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Since 'android.hardware.radio.data.IRadioData/slot1' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:18.643     0     0 E init    : Control message: Could not find 'aidl/android.hardware.radio.data.IRadioData/slot1' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:18.692   373  2996 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.radio.data.IRadioData/slot1": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:18.650     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Tried to start aidl service android.hardware.radio.data.IRadioData/slot1 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:18.760   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:18.776   409   409 V drmhwc  : Missing optional GAMMA_LUT property
+12-30 14:00:19.087  2953  2963 I io.fixture.free: Compiler allocated 4518KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-30 14:00:19.490  1082  1082 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.threadnetwork.IThreadChip/chip0 (is service started? Number of threads started in the threadpool: 1. Are binder threads started and available?)
+12-30 14:00:19.449     0     0 I servicemanager: Caller(pid=1082,uid=1084,sid=u:r:ot_daemon:s0) Since 'android.hardware.threadnetwork.IThreadChip/chip0' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:19.452     0     0 E init    : Control message: Could not find 'aidl/android.hardware.threadnetwork.IThreadChip/chip0' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:19.496   373  2997 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.threadnetwork.IThreadChip/chip0": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:19.454     0     0 I servicemanager: Caller(pid=1082,uid=1084,sid=u:r:ot_daemon:s0) Tried to start aidl service android.hardware.threadnetwork.IThreadChip/chip0 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:19.637   859  1078 W libbinder.ServiceManagerCppClient: Waited one second for ot_daemon (is service started? Number of threads started in the threadpool: 32. Are binder threads started and available?)
+12-30 14:00:19.595     0     0 I servicemanager: Caller(pid=859,uid=1000,sid=u:r:system_server:s0) Since 'ot_daemon' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:19.598     0     0 I init    : service 'ot-daemon' requested start, but it is already running (flags: 134, pid: 1082, started 84917ms ago)
+12-30 14:00:19.600     0     0 I init    : Control message: Processed ctl.interface_start for 'aidl/ot_daemon' from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:19.685  2896  2896 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.radio.data.IRadioData/slot1 (is service started? Number of threads started in the threadpool: 16. Are binder threads started and available?)
+12-30 14:00:19.643     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Since 'android.hardware.radio.data.IRadioData/slot1' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:19.646     0     0 E init    : Control message: Could not find 'aidl/android.hardware.radio.data.IRadioData/slot1' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:19.690   373  2999 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.radio.data.IRadioData/slot1": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:19.649     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Tried to start aidl service android.hardware.radio.data.IRadioData/slot1 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:20.494  1082  1082 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.threadnetwork.IThreadChip/chip0 (is service started? Number of threads started in the threadpool: 1. Are binder threads started and available?)
+12-30 14:00:20.452     0     0 I servicemanager: Caller(pid=1082,uid=1084,sid=u:r:ot_daemon:s0) Since 'android.hardware.threadnetwork.IThreadChip/chip0' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:20.455     0     0 E init    : Control message: Could not find 'aidl/android.hardware.threadnetwork.IThreadChip/chip0' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:20.499   373  3000 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.threadnetwork.IThreadChip/chip0": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:20.457     0     0 I servicemanager: Caller(pid=1082,uid=1084,sid=u:r:ot_daemon:s0) Tried to start aidl service android.hardware.threadnetwork.IThreadChip/chip0 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:20.519  2896  3001 W m.android.phone: Could not open the profile file: /data/misc/profiles/ref/com.android.stk/primary.prof: No such file or directory
+12-30 14:00:20.640   859  1078 W libbinder.ServiceManagerCppClient: Waited one second for ot_daemon (is service started? Number of threads started in the threadpool: 32. Are binder threads started and available?)
+12-30 14:00:20.598     0     0 I servicemanager: Caller(pid=859,uid=1000,sid=u:r:system_server:s0) Since 'ot_daemon' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:20.603     0     0 I init    : service 'ot-daemon' requested start, but it is already running (flags: 134, pid: 1082, started 85922ms ago)
+12-30 14:00:20.604     0     0 I init    : Control message: Processed ctl.interface_start for 'aidl/ot_daemon' from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:20.688  2896  2896 W libbinder.ServiceManagerCppClient: Waited one second for android.hardware.radio.data.IRadioData/slot1 (is service started? Number of threads started in the threadpool: 16. Are binder threads started and available?)
+12-30 14:00:20.647     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Since 'android.hardware.radio.data.IRadioData/slot1' could not be found trying to start it as a lazy AIDL service. (if it's not configured to be a lazy service, it may be stuck starting or still starting).
+12-30 14:00:20.697   373  3003 W libc    : Unable to set property "ctl.interface_start" to "aidl/android.hardware.radio.data.IRadioData/slot1": PROP_ERROR_HANDLE_CONTROL_MESSAGE (0x20)
+12-30 14:00:20.653     0     0 E init    : Control message: Could not find 'aidl/android.hardware.radio.data.IRadioData/slot1' for ctl.interface_start from pid: 373 (/system/bin/servicemanager)
+12-30 14:00:20.655     0     0 I servicemanager: Caller(pid=2896,uid=1001,sid=u:r:radio:s0) Tried to start aidl service android.hardware.radio.data.IRadioData/slot1 as a lazy service, but was unable to. Usually this happens when a service is not installed, but if the service is intended to be used as a lazy service, then it may be configured incorrectly.
+12-30 14:00:20.894   859  1624 W libbinder.Binder: Binder transaction to android.app.IActivityManager, function: UNKNOWN_FUNCTION_NAME, code: 1598246212, took 3107ms. Data bytes: 292 Reply bytes: 4 Flags: 16
+12-30 14:00:20.938   693   693 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:pidof dev.rstudio.fixture.free'
+12-30 14:00:21.101   693   693 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color:export ANDROID_LOG_TAGS=''; exec logcat '-d' '-t' '400''

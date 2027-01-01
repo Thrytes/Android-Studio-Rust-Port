@@ -1,9 +1,20 @@
 # REMU virtual device integration (2026-12-25)
 
 REMU is an independent Rust Android emulator (WHPX) that serves as a virtual
-device beside the SDK's AVDs. Its source lives in `remu/` (copied from
-`REMU-Source.zip`); build output and runtime images stay ignored and inside the
-project tree.
+device beside the SDK's AVDs. Its source lives in `remu/` (updated from
+`REMU-v0.1.0-beta.1-source.zip` on 2026-12-29); build output and runtime images
+stay ignored and inside the project tree.
+
+## Update 2026-12-29: REMU-v0.1.0-beta.1 source
+
+- The tracked `remu/` source, docs and `Cargo.lock` were replaced with the new
+  package; local ignored artifacts (`remu/target`, guest images, tools) were kept.
+- `remu/target/release/remu.exe` was rebuilt (`cargo build --locked --release --offline`).
+- The new CLI keeps the `start --control-stdin --adb-port <port> --timeout <secs>`
+  surface that `src/remu.rs` uses, and adds `capabilities`, `instances`, and the
+  `api app|instances` JSON envelope (protocol 1), documented in
+  `remu/RUST_STUDIO_INTEGRATION.md`.
+- `src/remu.rs` and the `tests/remu.rs` lifecycle are unchanged and compatible.
 
 ## What the archive contains
 

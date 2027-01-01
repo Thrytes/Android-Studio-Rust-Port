@@ -1,0 +1,16 @@
+id = "fennel-lsp"
+name = "Fennel"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+fnl = "fennel"
+
+[contributes.lsp.fennel]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.fnl]
+keywords = ["fn", "lambda", "local", "var", "let", "set", "do", "if", "when", "match", "each", "for", "while", "require", "include", "import", "macro", "macros", "comment", "values", "unpack", "icollect", "collect", "true", "false", "nil"]
+comment = "hash"

@@ -1,0 +1,16 @@
+id = "r-lsp"
+name = "R"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+r = "r"
+
+[contributes.lsp.r]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.r]
+keywords = ["function", "if", "else", "for", "while", "repeat", "in", "next", "break", "return", "library", "require", "true", "false", "null", "na", "inf"]
+comment = "hash"

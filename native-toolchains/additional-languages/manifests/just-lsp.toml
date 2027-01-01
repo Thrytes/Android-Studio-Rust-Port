@@ -1,0 +1,16 @@
+id = "just-lsp"
+name = "Justfile"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+just = "just"
+
+[contributes.lsp.just]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.just]
+keywords = ["set", "export", "alias", "import", "mod", "if", "else"]
+comment = "hash"

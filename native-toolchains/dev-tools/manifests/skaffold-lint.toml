@@ -1,0 +1,15 @@
+id = "skaffold-lint"
+name = "Skaffold YAML Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.skaffold-lint]
+label = "Skaffold Lint"
+command = "rstudio-devtools skaffold-lint {project}"
+requires = ["project"]
+
+[contributes.run.skaffold-lint]
+label = "Skaffold Lint"
+command = "rstudio-devtools skaffold-lint {project}"
+requires = ["project"]

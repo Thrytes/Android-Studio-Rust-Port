@@ -1,0 +1,15 @@
+id = "bruno-cli"
+name = "Bruno API CLI (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.bruno-cli]
+label = "Bruno Check"
+command = "rstudio-devtools bruno-cli {project}"
+requires = ["project"]
+
+[contributes.run.bruno-cli]
+label = "Bruno Check"
+command = "rstudio-devtools bruno-cli {project}"
+requires = ["project"]

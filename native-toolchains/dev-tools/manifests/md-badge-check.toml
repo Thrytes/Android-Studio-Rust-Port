@@ -1,0 +1,15 @@
+id = "md-badge-check"
+name = "Markdown Badge Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.md-badge-check]
+label = "Badge Check"
+command = "rstudio-devtools md-badge-check {project}"
+requires = ["project"]
+
+[contributes.run.md-badge-check]
+label = "Badge Check"
+command = "rstudio-devtools md-badge-check {project}"
+requires = ["project"]

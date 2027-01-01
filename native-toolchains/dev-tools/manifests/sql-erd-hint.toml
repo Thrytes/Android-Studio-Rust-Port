@@ -1,0 +1,15 @@
+id = "sql-erd-hint"
+name = "SQL Table Inventory"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-erd-hint]
+label = "SQL Tables"
+command = "rstudio-devtools sql-erd-hint {project}"
+requires = ["project"]
+
+[contributes.run.sql-erd-hint]
+label = "SQL Tables"
+command = "rstudio-devtools sql-erd-hint {project}"
+requires = ["project"]

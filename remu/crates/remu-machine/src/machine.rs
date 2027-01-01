@@ -21,7 +21,7 @@ use remu_core::{
     address::GuestAddress,
     error::{Error, Result},
     exit::{AccessSize, ExitReason, IoDirection, IoPortAccess, MemoryAccessType},
-    hypervisor::{InterruptRequest, RunHandle, VirtualCpu, VirtualMachine},
+    hypervisor::{RunHandle, VirtualCpu, VirtualMachine},
     mmio::{GuestMemoryIo, MmioWindow},
     register::{RegisterAssignment, RegisterName},
 };
@@ -42,6 +42,9 @@ use crate::{
 
 /// Maximum time the guest runs between two host wakeups.
 const MAX_SLICE: Duration = Duration::from_millis(10);
+// A 250 Hz PIT interval rounded up to milliseconds (4773 input clocks).
+// Limit any uninterruptible sleep to one such short interval.
+const SHORT_WAIT: Duration = Duration::from_millis(5);
 /// Base of the virtio-mmio windows.
 pub const VIRTIO_MMIO_BASE: u64 = 0xD000_0000;
 /// Stride between virtio-mmio windows.
@@ -116,6 +119,15 @@ pub struct BootConfig {
     pub console_ports: u32,
     /// Optional Linux/Android bootconfig appended as an initrd trailer.
     pub bootconfig: Option<remu_boot::bootconfig::BootConfig>,
+    /// Enable guarded reclaimable RAM and active durable DMA pinning.
+    /// Disabled by default so ordinary Android launches use dense RAM.
+    pub reclaimable_ram: bool,
+    /// Attach the opt-in virtio-balloon device (implies `reclaimable_ram`).
+    /// Disabled by default for ordinary Android launches.
+    pub balloon: bool,
+    /// Enable the conservative automatic memory-pressure policy (implies `balloon`).
+    /// Disabled by default.
+    pub balloon_auto: bool,
 }
 
 /// One virtual block device.
@@ -151,7 +163,35 @@ impl BootConfig {
             display_panel: None,
             console_ports: 0,
             bootconfig: None,
+            reclaimable_ram: false,
+            balloon: false,
+            balloon_auto: false,
         }
+    }
+
+    /// Enables or disables conservative automatic balloon management (implies `balloon`).
+    pub fn with_balloon_auto(mut self, enabled: bool) -> Self {
+        self.balloon_auto = enabled;
+        if enabled {
+            self.balloon = true;
+            self.reclaimable_ram = true;
+        }
+        self
+    }
+
+    /// Enables or disables the opt-in virtio-balloon device (implies `reclaimable_ram`).
+    pub fn with_balloon(mut self, enabled: bool) -> Self {
+        self.balloon = enabled;
+        if enabled {
+            self.reclaimable_ram = true;
+        }
+        self
+    }
+
+    /// Enables or disables guarded reclaimable RAM and active DMA pinning.
+    pub fn with_reclaimable_ram(mut self, enabled: bool) -> Self {
+        self.reclaimable_ram = enabled;
+        self
     }
 
     /// Attaches a block device backed by `path`.
@@ -488,6 +528,8 @@ impl SerialPump {
 pub struct BootOptions {
     /// Local TCP port bridged to guest vsock adbd. Disabled by default.
     pub adb_port: Option<u16>,
+    /// Optional pre-bound loopback listener retained from instance startup.
+    pub adb_listener: Option<std::net::TcpListener>,
     /// Attach direct touch and keyboard devices to this host queue.
     pub input: Option<remu_core::input::InputQueue>,
     /// Optional live motion-sensor control handle. When `config.console_ports`
@@ -523,12 +565,16 @@ pub struct BootOptions {
     /// Maximum time to wait for the guest to flush filesystems after a
     /// shutdown request before forcing stop.
     pub shutdown_deadline: Duration,
+    /// Optional host file polled (when `config.balloon` is true) for manual
+    /// balloon target updates in MiB (e.g. `16`, `32`, `64`, `128`, `256`, `0`).
+    pub balloon_control_file: Option<std::path::PathBuf>,
 }
 
 impl Default for BootOptions {
     fn default() -> Self {
         Self {
             adb_port: None,
+            adb_listener: None,
             input: None,
             sensors: None,
             display: None,
@@ -541,6 +587,7 @@ impl Default for BootOptions {
             audio_volume: 100,
             shutdown: None,
             shutdown_deadline: Duration::from_secs(10),
+            balloon_control_file: None,
         }
     }
 }
@@ -636,7 +683,7 @@ fn run_boot(
     platform.initialize_firmware_state()?;
     let mut cmdline = config.cmdline.clone();
     for (index, disk) in config.disks.iter().enumerate() {
-        let image = RawDiskImage::open(&disk.path, disk.read_only)?;
+        let image = RawDiskImage::open_for_vm(&disk.path, disk.read_only)?;
         let block = VirtioBlock::new(Box::new(image));
         let base = VIRTIO_MMIO_BASE + index as u64 * VIRTIO_MMIO_STRIDE;
         let gsi = virtio_mmio_gsi(index);
@@ -659,6 +706,8 @@ fn run_boot(
     let mut gpu_stats = None;
     #[cfg(feature = "gpu-lab")]
     let mut gpu_lab_base = None;
+    #[cfg(feature = "gpu-lab")]
+    let gpu_deferred_signal = Arc::new(AtomicBool::new(false));
     let stop_flag = options.stop;
     if config.gpu {
         let display = options.display.unwrap_or_else(|| {
@@ -668,21 +717,25 @@ fn run_boot(
         let index = config.disks.len();
         let base = VIRTIO_MMIO_BASE + index as u64 * VIRTIO_MMIO_STRIDE;
         let gsi = virtio_mmio_gsi(index);
-        #[cfg(feature = "gpu-lab")]
+        #[cfg_attr(not(feature = "gpu-lab"), allow(unused_mut))]
         let mut device = {
-            let (dev, stats) = VirtioGpu::new_with_stats(Box::new(display), config.gpu_backend);
-            gpu_stats = Some(stats);
-            dev
-        };
-        #[cfg(not(feature = "gpu-lab"))]
-        let device = {
-            let (dev, stats) = VirtioGpu::new_with_stats(Box::new(display), config.gpu_backend);
+            let (mut dev, stats) = VirtioGpu::new_with_stats(Box::new(display), config.gpu_backend);
+            // Cuttlefish Android 17 (com.google.cf.gralloc) writes RGBA_8888
+            // [R, G, B, A] into Linux virtio_gpu_mode_dumb_create's hardcoded
+            // B8G8R8X8_UNORM (2) 2D resources. Keep PixelFormat strictly
+            // spec-compliant for Linux DRM/KMS and non-Android guests.
+            if config.console_ports > 0
+                && config.gpu_backend == remu_gpu::GpuBackendKind::Software2d
+            {
+                dev.set_dumb_buffer_rgba_quirk(true);
+            }
             gpu_stats = Some(stats);
             dev
         };
         #[cfg(feature = "gpu-lab")]
         if let Some(session) = options.gpu_lab {
             device.install_lab_session(session, true);
+            device = device.with_deferred_signal(Arc::clone(&gpu_deferred_signal));
             gpu_lab_base = Some(base);
         }
         let transport = VirtioMmio::new(Box::new(device), gsi);
@@ -754,8 +807,12 @@ fn run_boot(
         let base = VIRTIO_MMIO_BASE + device_count as u64 * VIRTIO_MMIO_STRIDE;
         let gsi = virtio_mmio_gsi(device_count);
         let pending = Arc::new(AtomicBool::new(false));
-        let device = remu_virtio::vsock::VirtioVsock::bind(port, pending.clone())
-            .map_err(|e| Error::invalid_config(format!("ADB 127.0.0.1:{port}: {e}")))?;
+        let device = if let Some(listener) = options.adb_listener {
+            remu_virtio::vsock::VirtioVsock::from_listener(listener, port, pending.clone())
+        } else {
+            remu_virtio::vsock::VirtioVsock::bind(port, pending.clone())
+        }
+        .map_err(|e| Error::invalid_config(format!("ADB 127.0.0.1:{port}: {e}")))?;
         platform.register_mmio(
             MmioWindow {
                 base: GuestAddress::new(base),
@@ -909,8 +966,133 @@ fn run_boot(
     let e820 = boot::standard_e820(config.ram_size)?;
     let params = boot::build_boot_params(&image, &e820, &layout, &cmdline, config.ram_size)?;
 
-    for region in ram_regions {
-        vm.map_memory(region)?;
+    if config.balloon {
+        #[cfg(feature = "gpu-lab")]
+        if gpu_lab_base.is_some() {
+            return Err(Error::invalid_config(
+                "accelerated ballooning requires durable GPU pins",
+            ));
+        }
+        if config.ram_size > boot::MMIO_HOLE_START
+            || config.gpu_backend != remu_gpu::GpuBackendKind::default()
+            || (config.balloon_auto && options.balloon_control_file.is_some())
+        {
+            return Err(Error::invalid_config(
+                "balloon requires software low RAM and one control mode",
+            ));
+        }
+    }
+    let reclaimable = config.reclaimable_ram || config.balloon;
+    let dma_registry = remu_core::DmaRegistry::default();
+    let active_dma = reclaimable.then_some(&dma_registry);
+    let mut balloon_reclaimed_bytes: u64 = 0;
+    let mut balloon_skipped_dma: u64 = 0;
+    let mut balloon_ops_count: u64 = 0;
+    let mut balloon_last_poll = Instant::now();
+    let mut balloon_last_mib: u32 = 0;
+    let balloon_ops: Arc<Mutex<std::collections::VecDeque<(bool, u64, u64)>>> =
+        Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let balloon_target_signal = Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX));
+    let balloon_stats_sink: Arc<Mutex<Option<remu_virtio::balloon::BalloonStatsSnapshot>>> =
+        Arc::new(Mutex::new(None));
+    let balloon_stats_request = Arc::new(AtomicBool::new(false));
+    let mut balloon_stats_last_poll = Instant::now();
+    let mut balloon_policy = config.balloon_auto.then(|| {
+        #[cfg(feature = "gpu-lab")]
+        let gpu_accel =
+            gpu_lab_base.is_some() || config.gpu_backend != remu_gpu::GpuBackendKind::default();
+        #[cfg(not(feature = "gpu-lab"))]
+        let gpu_accel = config.gpu_backend != remu_gpu::GpuBackendKind::default();
+        let cfg =
+            remu_virtio::balloon::BalloonPolicyConfig::for_profile(vm.processor_count(), gpu_accel);
+        eprintln!(
+            "[balloon-auto] policy vcpus={} gpu_accel={gpu_accel} max_reclaim_mib={} min_avail_mib={} headroom_mib={}",
+            vm.processor_count(),
+            cfg.max_reclaim_mib,
+            cfg.min_guest_available_mib,
+            cfg.inflate_headroom_mib
+        );
+        remu_virtio::balloon::BalloonPolicy::new(cfg)
+    });
+    let mut balloon_stats_updates: u64 = 0;
+    let mut last_sample = None;
+    let balloon_base: Option<u64> = if config.balloon {
+        struct QueuedBalloonBackend {
+            ops: Arc<Mutex<std::collections::VecDeque<(bool, u64, u64)>>>,
+        }
+        impl remu_virtio::balloon::BalloonBackend for QueuedBalloonBackend {
+            fn apply_inflate(&mut self, gpa: u64, len: u64) -> Result<()> {
+                self.ops
+                    .lock()
+                    .map_err(|_| Error::InvalidState("balloon queue poisoned".to_owned()))?
+                    .push_back((true, gpa, len));
+                Ok(())
+            }
+            fn apply_deflate(&mut self, gpa: u64, len: u64) -> Result<()> {
+                self.ops
+                    .lock()
+                    .map_err(|_| Error::InvalidState("balloon queue poisoned".to_owned()))?
+                    .push_back((false, gpa, len));
+                Ok(())
+            }
+            fn reset(&mut self) -> Result<()> {
+                let mut q = self
+                    .ops
+                    .lock()
+                    .map_err(|_| Error::InvalidState("balloon reset queue poisoned".into()))?;
+                q.clear();
+                // Zero length is impossible in a validated PFN run.
+                q.push_back((false, 0, 0));
+                Ok(())
+            }
+        }
+        let base = VIRTIO_MMIO_BASE + device_count * VIRTIO_MMIO_STRIDE;
+        let gsi = if device_count < 12 {
+            virtio_mmio_gsi(device_count as usize)
+        } else {
+            9
+        };
+        let low_end = config.ram_size.min(boot::MMIO_HOLE_START);
+        let page_count = (low_end / 4096) as u32;
+        // Reserve low 1 MiB (BIOS/boot_params/tables). Linux frees bzImage
+        // .init pages and initrd back to the allocator after boot, so only
+        // low memory is statically excluded; DmaRegistry pins all active DMA.
+        let reserved = vec![(0u32, 0x100u32)];
+        let pages = remu_virtio::balloon::DynamicPages::new(0, page_count, reserved)?;
+        let balloon = remu_virtio::balloon::VirtioBalloon::new(
+            pages,
+            QueuedBalloonBackend {
+                ops: Arc::clone(&balloon_ops),
+            },
+        )
+        .with_target_signal(Arc::clone(&balloon_target_signal))
+        .with_stats_sink(
+            Arc::clone(&balloon_stats_sink),
+            Arc::clone(&balloon_stats_request),
+        );
+        platform.register_mmio(
+            MmioWindow {
+                base: GuestAddress::new(base),
+                size: VIRTIO_MMIO_STRIDE,
+            },
+            Box::new(VirtioMmio::new(Box::new(balloon), gsi)),
+        )?;
+        cmdline.push_str(&format!(" virtio_mmio.device=4K@{base:#x}:{gsi}"));
+        eprintln!(
+            "[balloon] registered at slot {device_count} gpa={base:#x} gsi={gsi} low_pages={page_count}"
+        );
+        Some(base)
+    } else {
+        None
+    };
+    let virtio_mmio_end =
+        VIRTIO_MMIO_BASE + (device_count + u64::from(balloon_base.is_some())) * VIRTIO_MMIO_STRIDE;
+
+    for region in &ram_regions {
+        vm.map_memory(*region)?;
+        if reclaimable {
+            vm.enable_reclaimable_ram(region.gpa(), region.size())?;
+        }
     }
     boot::load_guest_with_trailer(
         vm,
@@ -926,7 +1108,8 @@ fn run_boot(
     // vectors so they do not stay resident for the whole VM lifetime.
     config.release_payload_buffers();
 
-    let mut vcpu = vm.create_vcpu(0)?;
+    let processors = vm.processor_count();
+    let mut vcpu = vm.create_boot_cpu()?;
     vcpu.set_registers(&boot::entry_registers(&layout))?;
 
     let watchdog = match vcpu.run_handle() {
@@ -945,19 +1128,37 @@ fn run_boot(
         kernel: layout.kernel,
         initrd: layout.initrd,
     });
-    events.push(BootEvent::VcpuReady { index: 0 });
+    for index in 0..processors {
+        events.push(BootEvent::VcpuReady { index });
+    }
 
     let deadline = start + config.timeout;
-    // The watchdog is armed once, for the boot deadline only. Cancelling the
+    // Initially arm for the boot deadline only. Cancelling the
     // vCPU more often perturbs the guest's TSC-vs-PIT calibration, which was
     // measured to make boot fail.
     if let Some(watchdog) = &watchdog {
         watchdog.arm(deadline);
     }
+    let trace_mode = std::env::var("REMU_TIMER_TRACE").ok();
+    let trace_timer = trace_mode.is_some();
+    let trace_live = trace_mode.as_deref() == Some("live");
+    let mut trace_samples: Vec<(u128, String)> = Vec::new();
+    let mut next_sample = Duration::ZERO;
     let mut iterations = 0u64;
     let mut canceled_exits = 0u64;
     let mut wake_timer = 0u64;
     let mut wake_other = 0u64;
+    let mut exits_io = 0u64;
+    let mut exits_eoi = 0u64;
+    let mut exits_mmio = 0u64;
+    let mut exits_halt = 0u64;
+    let mut local_io_exits = 0u64;
+    let mut local_mmio_exits = 0u64;
+    let mut global_escalations = 0u64;
+    // Bounded MMIO histogram collected only when REMU_TIMER_TRACE is set.
+    let mut mmio_hist: std::collections::BTreeMap<(u64, u8), u64> =
+        std::collections::BTreeMap::new();
+    let mut mmio_hist_overflow = 0u64;
     // Iteration at which serial output was last produced (stall diagnostic).
     let mut last_serial_iter = 0u64;
     // Iteration at which an interrupt was last injected (stall diagnostic).
@@ -975,60 +1176,132 @@ fn run_boot(
     let mut shutdown_rx: Option<std::sync::mpsc::Receiver<std::result::Result<(), String>>> = None;
     let mut shutdown_thread: Option<JoinHandle<()>> = None;
     let mut shutdown_status = ShutdownStatus::NotRequested;
-    let result = loop {
+    let result = 'boot: loop {
         iterations = iterations.saturating_add(1);
         let now = start.elapsed();
         if options.input.as_ref().is_some_and(|q| q.take_wake()) {
-            let memory = VmMemory(&*vm);
+            let memory = VmMemory::new(&*vm, active_dma);
             platform.host_notify(input_base, &memory)?;
             platform.host_notify(input_base + VIRTIO_MMIO_STRIDE, &memory)?;
             platform.sync_interrupts();
         }
         if let Some((base, pending)) = &adb {
             if pending.load(Ordering::Acquire) && pending.swap(false, Ordering::AcqRel) {
-                platform.host_notify(*base, &VmMemory(&*vm))?;
+                platform.host_notify(*base, &VmMemory::new(&*vm, active_dma))?;
                 platform.sync_interrupts();
             }
         }
         if let Some((base, pending, _)) = &network {
             if pending.load(Ordering::Acquire) && pending.swap(false, Ordering::AcqRel) {
-                platform.host_notify(*base, &VmMemory(&*vm))?;
+                platform.host_notify(*base, &VmMemory::new(&*vm, active_dma))?;
                 platform.sync_interrupts();
             }
         }
         if let Some((base, handle, control)) = &sound {
             if control.take_wake() {
-                platform.host_notify(*base, &VmMemory(&*vm))?;
+                platform.host_notify(*base, &VmMemory::new(&*vm, active_dma))?;
                 platform.sync_interrupts();
             }
             if let Some(due) = handle.next_due() {
                 if Instant::now() >= due {
-                    platform.host_notify(*base, &VmMemory(&*vm))?;
+                    platform.host_notify(*base, &VmMemory::new(&*vm, active_dma))?;
                     platform.sync_interrupts();
                 }
             }
         }
         if let (Some(base), Some(handle)) = (console_base, &sensors_handle) {
             if handle.take_wake() {
-                platform.host_notify(base, &VmMemory(&*vm))?;
+                platform.host_notify(base, &VmMemory::new(&*vm, active_dma))?;
                 platform.sync_interrupts();
             }
             if let Some(due) = handle.next_due() {
                 if Instant::now() >= due {
-                    platform.host_notify(base, &VmMemory(&*vm))?;
+                    platform.host_notify(base, &VmMemory::new(&*vm, active_dma))?;
                     platform.sync_interrupts();
                 }
             }
         }
         #[cfg(feature = "gpu-lab")]
         if let Some(base) = gpu_lab_base {
-            // Poll deferred gfxstream fence completions independently of guest kicks.
-            if iterations.is_multiple_of(8) {
-                platform.host_notify(base, &VmMemory(&*vm))?;
+            // Only poll deferred gfxstream fence completions when a fence is
+            // actually pending, avoiding idle `host_notify` + `sync_interrupts` scans.
+            if gpu_deferred_signal.load(Ordering::Acquire) && iterations.is_multiple_of(8) {
+                platform.host_notify(base, &VmMemory::new(&*vm, active_dma))?;
                 platform.sync_interrupts();
             }
         }
+        if let Some(base) = balloon_base {
+            // Request guest stats every 2s when automatic policy is enabled.
+            if balloon_policy.is_some()
+                && balloon_stats_last_poll.elapsed() >= Duration::from_secs(2)
+            {
+                balloon_stats_last_poll = Instant::now();
+                balloon_stats_request.store(true, Ordering::Release);
+                platform.host_notify(base, &VmMemory::new(&*vm, active_dma))?;
+                platform.sync_interrupts();
+                let snap = balloon_stats_sink.lock().ok().and_then(|g| *g);
+                if snap.is_some_and(|s| Some(s.updated_at) != last_sample) {
+                    last_sample = snap.map(|s| s.updated_at);
+                    balloon_stats_updates = balloon_stats_updates.saturating_add(1);
+                }
+                if let Some(policy) = balloon_policy.as_mut() {
+                    let decision = policy.decide(Instant::now(), snap.as_ref(), balloon_last_mib);
+                    match decision {
+                        remu_virtio::balloon::PolicyDecision::InflateTo(mib)
+                        | remu_virtio::balloon::PolicyDecision::DeflateTo(mib) => {
+                            balloon_last_mib = mib;
+                            let target_pages = mib.saturating_mul(256);
+                            balloon_target_signal.store(target_pages, Ordering::Release);
+                            platform.host_notify(base, &VmMemory::new(&*vm, active_dma))?;
+                            platform.sync_interrupts();
+                            let avail_str = snap
+                                .and_then(|s| s.available_mib())
+                                .map_or_else(|| "none".to_owned(), |v| format!("{v}MiB"));
+                            eprintln!(
+                                "[balloon-auto] target_mib={mib} avail={avail_str} reclaimed_bytes={balloon_reclaimed_bytes} skipped_dma={balloon_skipped_dma}"
+                            );
+                        }
+                        remu_virtio::balloon::PolicyDecision::Hold => {}
+                    }
+                }
+            } else if let Some(ctrl_path) = options.balloon_control_file.as_ref() {
+                if balloon_last_poll.elapsed() >= Duration::from_millis(250) {
+                    balloon_last_poll = Instant::now();
+                    let mut text = String::new();
+                    use std::io::Read;
+                    if std::fs::File::open(ctrl_path)
+                        .and_then(|file| file.take(33).read_to_string(&mut text))
+                        .is_ok()
+                        && text.len() <= 32
+                    {
+                        if let Ok(mib) = text.trim().parse::<u32>() {
+                            if mib != balloon_last_mib
+                                && mib <= 256
+                                && u64::from(mib) <= config.ram_size / (1024 * 1024)
+                            {
+                                balloon_last_mib = mib;
+                                let target_pages = mib.saturating_mul(256);
+                                balloon_target_signal.store(target_pages, Ordering::Release);
+                                platform.host_notify(base, &VmMemory::new(&*vm, active_dma))?;
+                                platform.sync_interrupts();
+                                eprintln!(
+                                    "[balloon] target_mib={mib} target_pages={target_pages} reclaimed_bytes={balloon_reclaimed_bytes} skipped_dma={balloon_skipped_dma}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
         platform.advance(now);
+        if trace_timer && now >= next_sample {
+            if trace_live {
+                eprintln!("[pit] ms={} {}", now.as_millis(), platform.timer_summary());
+            } else if trace_samples.len() < 256 {
+                trace_samples.push((now.as_millis(), platform.timer_summary()));
+            }
+            next_sample = now + Duration::from_millis(100);
+        }
         let serial_before = serial.len();
         drain_serial(&mut platform, console, &mut serial);
         if serial.len() > serial_before {
@@ -1185,6 +1458,16 @@ fn run_boot(
             break BootResult::Timeout { rip, rflags };
         }
 
+        // A watchdog wake can make a PIT edge due. Deliver it before
+        // re-entry, not one exit later. With all VPs parked each pin can
+        // contribute at most once until a new edge or a guest EOI.
+        if processors > 1 {
+            while let Some(vector) = platform.inject_routed(processors, &mut *vcpu)? {
+                events.push(BootEvent::InterruptInjected { vector });
+                last_interrupt_iter = iterations;
+            }
+        }
+
         // Arm the watchdog for the next wakeup. A guest with interrupts
         // disabled cannot take a timer interrupt, so only the boot deadline
         // matters then: cancelling it more often perturbs the guest's
@@ -1222,22 +1505,132 @@ fn run_boot(
         if let Some(watchdog) = &watchdog {
             // Once the guest routes IRQs, bound cancellation latency even
             // when WHPX entered with IF clear and the guest enables it later.
-            let wake = if platform.expects_interrupts() {
+            let wake = if processors > 1 || platform.expects_interrupts() {
                 wake.min(Instant::now() + Duration::from_millis(100))
             } else {
                 wake
             };
             watchdog.arm(wake);
         }
-        let exit = vcpu.run();
-        let exit = exit?;
+        // Linux rejects PIT calibration samples with large inter-read
+        // jitter. With one VP and IF initially clear, service only the
+        // channel-2 polling reads inline. Other exits, the armed wake or
+        // a short time bound return us to normal device and stop handling.
+        let (exit, exit_now) = if processors > 1 {
+            // Selective SMP quiescence: keep unrelated peers running while
+            // servicing strictly local, RAM-free IoPort exits (COM1 UART, POST
+            // code 0x80, ACPI PM timer reads) and virtio-mmio interrupt status
+            // / ack exits (`0x60` R, `0x64` W with `NoRamGuestMemory` and
+            // `sync_interrupts()`). Always call `vcpu.try_quiesce()` before
+            // returning to the global loop for QUEUE_NOTIFY, DMA, host_notify,
+            // LAPIC snapshots, mapping changes, EOI, or shutdown.
+            let mut local_batch = 0u32;
+            const LOCAL_BATCH_MAX: u32 = 64;
+            loop {
+                let Some(next) = vcpu.run_selective()? else {
+                    let exit = vcpu.run()?;
+                    let exit_now = Instant::now().duration_since(start);
+                    break (exit, exit_now);
+                };
+                let at = Instant::now();
+                let exit_now = at.duration_since(start);
+                if local_batch < LOCAL_BATCH_MAX
+                    && at < deadline
+                    && !stop_flag
+                        .as_deref()
+                        .is_some_and(|flag| flag.load(Ordering::Acquire))
+                    && !platform.has_pending_timer_ticks()
+                {
+                    if let ExitReason::IoPort(ref io) = next {
+                        if is_local_io_exit(io) {
+                            handle_io(&mut platform, &mut *vcpu, io, exit_now)?;
+                            local_io_exits = local_io_exits.saturating_add(1);
+                            exits_io = exits_io.saturating_add(1);
+                            local_batch += 1;
+                            if platform.uart_irq_asserted() {
+                                global_escalations = global_escalations.saturating_add(1);
+                                vcpu.try_quiesce()?;
+                                break (ExitReason::Canceled, exit_now);
+                            }
+                            continue;
+                        }
+                    } else if let ExitReason::MemoryAccess(ref memory) = next {
+                        if is_local_mmio_exit(memory, virtio_mmio_end, &platform, &dma_registry) {
+                            let emulated = vcpu.emulate_mmio(&mut platform, &NoRamGuestMemory)?;
+                            if emulated {
+                                if memory.access == MemoryAccessType::Write {
+                                    platform.sync_interrupts();
+                                }
+                                if trace_timer {
+                                    let kind = if memory.access == MemoryAccessType::Read {
+                                        0u8
+                                    } else {
+                                        1u8
+                                    };
+                                    let key = (memory.gpa.raw(), kind);
+                                    if let Some(count) = mmio_hist.get_mut(&key) {
+                                        *count = count.saturating_add(1);
+                                    } else if mmio_hist.len() < 256 {
+                                        mmio_hist.insert(key, 1);
+                                    } else {
+                                        mmio_hist_overflow = mmio_hist_overflow.saturating_add(1);
+                                    }
+                                }
+                                local_mmio_exits = local_mmio_exits.saturating_add(1);
+                                exits_mmio = exits_mmio.saturating_add(1);
+                                last_mmio_iter = iterations;
+                                local_batch += 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if !matches!(next, ExitReason::Canceled) {
+                    global_escalations = global_escalations.saturating_add(1);
+                }
+                vcpu.try_quiesce()?;
+                break (next, exit_now);
+            }
+        } else {
+            let poll_until = wake.min(start + now + SHORT_WAIT);
+            loop {
+                let exit = vcpu.run()?;
+                let at = Instant::now();
+                let exit_now = at.duration_since(start);
+                if let ExitReason::IoPort(ref io) = exit {
+                    if !interrupts_enabled
+                        && at < poll_until
+                        && matches!(io.port, 0x61 | 0x42)
+                        && io.direction == IoDirection::In
+                        && io.size == AccessSize::Byte
+                    {
+                        handle_io(&mut platform, &mut *vcpu, io, exit_now)?;
+                        if Instant::now() >= poll_until {
+                            continue 'boot;
+                        }
+                        continue;
+                    }
+                }
+                break (exit, exit_now);
+            }
+        };
         if matches!(&exit, ExitReason::Canceled) {
             canceled_exits = canceled_exits.saturating_add(1);
             platform.record_wake(timer_armed);
         }
         match exit {
             ExitReason::IoPort(access) => {
-                handle_io(&mut platform, &mut *vcpu, &access, now)?;
+                exits_io = exits_io.saturating_add(1);
+                handle_io(&mut platform, &mut *vcpu, &access, exit_now)?;
+            }
+            ExitReason::ApicEoi(vector) => {
+                exits_eoi = exits_eoi.saturating_add(1);
+                platform.ioapic_eoi(vector);
+            }
+            // WHPX normally suspends HLT internally in xAPIC mode. Never
+            // treat an individual AP halt as whole-machine shutdown.
+            ExitReason::Halt if processors > 1 => {
+                exits_halt = exits_halt.saturating_add(1);
             }
             ExitReason::Halt => {
                 let rflags = read_register(&mut *vcpu, RegisterName::Rflags)?;
@@ -1284,9 +1677,36 @@ fn run_boot(
             }
             ExitReason::Canceled => {}
             ExitReason::MemoryAccess(memory) => {
-                if memory.access == MemoryAccessType::Execute || !platform.is_mmio(memory.gpa) {
+                exits_mmio = exits_mmio.saturating_add(1);
+                if trace_timer {
+                    let kind = match memory.access {
+                        MemoryAccessType::Read => 0u8,
+                        MemoryAccessType::Write => 1u8,
+                        MemoryAccessType::Execute => 2u8,
+                    };
+                    let key = (memory.gpa.raw(), kind);
+                    if let Some(count) = mmio_hist.get_mut(&key) {
+                        *count = count.saturating_add(1);
+                    } else if mmio_hist.len() < 256 {
+                        mmio_hist.insert(key, 1);
+                    } else {
+                        mmio_hist_overflow = mmio_hist_overflow.saturating_add(1);
+                    }
+                }
+                let access_kind =
+                    dma_registry.classify_fault(memory.gpa, platform.is_mmio(memory.gpa));
+                if memory.access == MemoryAccessType::Execute
+                    || access_kind != remu_core::SparseAccessKind::Mmio
+                {
+                    let reason = match access_kind {
+                        remu_core::SparseAccessKind::ReclaimedRam => "is reclaimed guest RAM",
+                        remu_core::SparseAccessKind::TransitionalRam => {
+                            "is undergoing a memory reclamation transition"
+                        }
+                        _ => "is not backed by a device",
+                    };
                     let details = format!(
-                        "guest {} access at gpa {} (gva {:?}) is not backed by a device; instruction {:?}",
+                        "guest {} access at gpa {} (gva {:?}) {reason}; instruction {:?}",
                         memory.access, memory.gpa, memory.gva, memory.instruction
                     );
                     events.push(BootEvent::GuestFault {
@@ -1294,7 +1714,7 @@ fn run_boot(
                     });
                     break BootResult::GuestFault(details);
                 }
-                let memory_adapter = VmMemory(&*vm);
+                let memory_adapter = VmMemory::new(&*vm, active_dma);
                 let memory_view: &dyn GuestMemoryIo = &memory_adapter;
                 if !vcpu.emulate_mmio(&mut platform, memory_view)? {
                     let details = format!(
@@ -1307,6 +1727,56 @@ fn run_boot(
                     break BootResult::GuestFault(details);
                 }
                 last_mmio_iter = iterations;
+                if balloon_base.is_some() {
+                    let pending = {
+                        let mut q = balloon_ops
+                            .lock()
+                            .map_err(|_| Error::InvalidState("balloon queue poisoned".into()))?;
+                        std::mem::take(&mut *q)
+                    };
+                    for (inflate, gpa, len) in pending {
+                        balloon_ops_count = balloon_ops_count.saturating_add(1);
+                        if len == 0 {
+                            for (address, size) in dma_registry.holes()? {
+                                vm.restore_pages(address, size, &dma_registry)?;
+                            }
+                            balloon_reclaimed_bytes = 0;
+                            balloon_last_mib = 0;
+                            balloon_target_signal.store(u32::MAX, Ordering::Release);
+                            *balloon_stats_sink
+                                .lock()
+                                .map_err(|_| Error::InvalidState("stats poisoned".into()))? = None;
+                        } else if inflate {
+                            let base = GuestAddress::new(gpa);
+                            if !dma_registry.is_pinned(base, len)? {
+                                vm.reclaim_pages(base, len, &dma_registry)?;
+                                balloon_reclaimed_bytes += len;
+                            } else {
+                                for off in (0..len).step_by(4096) {
+                                    let pg = GuestAddress::new(gpa + off);
+                                    if dma_registry.is_pinned(pg, 4096)? {
+                                        balloon_skipped_dma += 1;
+                                    } else {
+                                        vm.reclaim_pages(pg, 4096, &dma_registry)?;
+                                        balloon_reclaimed_bytes += 4096;
+                                    }
+                                }
+                            }
+                        } else {
+                            // Restore every actually-reclaimed page before returning to guest.
+                            let mut off = 0u64;
+                            while off < len {
+                                let pg = GuestAddress::new(gpa + off);
+                                if dma_registry.is_reclaimed(pg, 4096) {
+                                    vm.restore_pages(pg, 4096, &dma_registry)?;
+                                    balloon_reclaimed_bytes =
+                                        balloon_reclaimed_bytes.saturating_sub(4096);
+                                }
+                                off += 4096;
+                            }
+                        }
+                    }
+                }
             }
             ExitReason::Exception(exception) => {
                 let details = format!(
@@ -1334,12 +1804,12 @@ fn run_boot(
             }
             ExitReason::InvalidVpRegisterValue => {
                 return Err(Error::VirtualCpu {
-                    index: 0,
+                    index: vcpu.index(),
                     details: "WHPX reported an invalid virtual processor register value".to_owned(),
                 });
             }
             other => {
-                let details = format!("unhandled VM exit: {other}");
+                let details = format!("unhandled VM exit on VP {}: {other}", vcpu.index());
                 events.push(BootEvent::GuestFault {
                     details: details.clone(),
                 });
@@ -1347,15 +1817,73 @@ fn run_boot(
             }
         }
 
-        // Deliver pending I/O APIC interrupts through the local APIC. The
-        // guest's handler acknowledges the APIC, so delivery can be repeated.
-        if let Some(vector) = platform.take_ioapic_interrupt() {
-            vcpu.request_interrupt(InterruptRequest::fixed(vector))?;
-            events.push(BootEvent::InterruptInjected { vector });
-            last_interrupt_iter = iterations;
+        if processors == 1 {
+            platform.advance(exit_now);
+            if let Some(vector) = platform.inject_routed(1, &mut *vcpu)? {
+                events.push(BootEvent::InterruptInjected { vector });
+                last_interrupt_iter = iterations;
+            }
         }
     };
 
+    platform.retire_timer(processors, &mut *vcpu)?;
+    let timer_diag = platform.timer_summary();
+    if trace_timer {
+        for (ms, summary) in &trace_samples {
+            eprintln!("[pit] ms={ms} {summary}");
+        }
+        eprintln!(
+            "[timer] vcpus={processors} elapsed_ms={} {timer_diag} iters={iterations} exits_io={exits_io} local_io={local_io_exits} local_mmio={local_mmio_exits} global_esc={global_escalations} exits_eoi={exits_eoi} exits_mmio={exits_mmio} exits_halt={exits_halt} canceled={canceled_exits} worker_canceled={} timer_wakes={wake_timer} other_wakes={wake_other}",
+            start.elapsed().as_millis(),
+            vcpu.worker_cancellations()
+        );
+        let smp = vcpu.smp_stats();
+        if !smp.is_empty() {
+            eprintln!("[smp] {smp}");
+        }
+        if !mmio_hist.is_empty() {
+            let mut entries: Vec<_> = mmio_hist.into_iter().collect();
+            entries.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+            let gpu_base = config
+                .gpu
+                .then(|| VIRTIO_MMIO_BASE + config.disks.len() as u64 * VIRTIO_MMIO_STRIDE);
+            let classify = |gpa: u64| -> String {
+                if (0xFEC0_0000..0xFEC0_1000).contains(&gpa) {
+                    return format!("ioapic+{:#x}", gpa - 0xFEC0_0000);
+                }
+                if (VIRTIO_MMIO_BASE..VIRTIO_MMIO_BASE + 16 * VIRTIO_MMIO_STRIDE).contains(&gpa) {
+                    let slot = (gpa - VIRTIO_MMIO_BASE) / VIRTIO_MMIO_STRIDE;
+                    let off = (gpa - VIRTIO_MMIO_BASE) % VIRTIO_MMIO_STRIDE;
+                    let tag = if (slot as usize) < config.disks.len() {
+                        format!("blk{slot}")
+                    } else if gpu_base == Some(VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE) {
+                        "gpu".to_owned()
+                    } else if console_base == Some(VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE) {
+                        "console".to_owned()
+                    } else {
+                        format!("mmio{slot}")
+                    };
+                    return format!("{tag}+{off:#x}");
+                }
+                format!("{gpa:#x}")
+            };
+            eprintln!(
+                "[mmio-top] distinct={} overflow={mmio_hist_overflow}",
+                entries.len()
+            );
+            for ((gpa, kind), count) in entries.into_iter().take(25) {
+                let rw = match kind {
+                    0 => "R",
+                    1 => "W",
+                    _ => "X",
+                };
+                eprintln!("[mmio] {rw} {} ({gpa:#x}) count={count}", classify(gpa));
+            }
+        }
+    }
+    events.push(BootEvent::Diagnostics {
+        message: timer_diag,
+    });
     events.push(BootEvent::Diagnostics {
         message: format!(
             "iterations={iterations} canceled={canceled_exits} timer_wakes={wake_timer} other_wakes={wake_other} draining={draining} serial_silent_for={} iters interrupt_silent_for={} iters mmio_silent_for={} iters",
@@ -1378,9 +1906,17 @@ fn run_boot(
         let stats = gpu_stats
             .map(|handle| handle.snapshot())
             .unwrap_or_default();
+        #[cfg(feature = "gpu-lab")]
+        let capabilities = if gpu_lab_base.is_some() {
+            remu_gpu::BackendCapabilities::live_gfxstream()
+        } else {
+            config.gpu_backend.capabilities()
+        };
+        #[cfg(not(feature = "gpu-lab"))]
+        let capabilities = config.gpu_backend.capabilities();
         let outcome = GpuOutcome {
             backend: config.gpu_backend,
-            capabilities: config.gpu_backend.capabilities(),
+            capabilities,
             stats,
             panel: handle.panel(),
             scanout: handle.scanout(),
@@ -1418,6 +1954,16 @@ fn run_boot(
         });
         outcome
     });
+    // Ordered fallible teardown: stop new execution via quiescence barrier,
+    // join completed shutdown hook, stop network worker, drop watchdog, then
+    // drop vCPU owners (which join SMP worker threads) before VM shutdown.
+    if balloon_base.is_some() {
+        eprintln!(
+            "[balloon] summary ops={balloon_ops_count} reclaimed_bytes={balloon_reclaimed_bytes} skipped_dma={balloon_skipped_dma} reclaimed_spans={} stats_updates={balloon_stats_updates}",
+            dma_registry.reclaimed_span_count()
+        );
+    }
+    let quiesce_result = vcpu.try_quiesce();
     if let Some(handle) = shutdown_thread {
         // Only join synchronously when the hook already finished; if it timed
         // out we must not block teardown indefinitely.
@@ -1430,8 +1976,9 @@ fn run_boot(
         backend.shutdown();
         handle.status()
     });
-    drop(vcpu);
     drop(watchdog);
+    drop(vcpu);
+    quiesce_result?;
 
     let serial_truncated = serial.truncated;
     Ok(BootOutcome {
@@ -1450,6 +1997,74 @@ fn run_boot(
         network: network_status,
         sound: sound.map(|(_, h, _)| h.snapshot()),
     })
+}
+
+/// Zero-sized guest-memory guard used by selective local MMIO exits.
+///
+/// `INTERRUPT_STATUS` (0x60) and `INTERRUPT_ACK` (0x64) never access guest RAM
+/// or DMA; returning an error here guarantees that invariant at runtime.
+struct NoRamGuestMemory;
+
+impl GuestMemoryIo for NoRamGuestMemory {
+    fn read_guest(&self, _address: GuestAddress, _buffer: &mut [u8]) -> Result<()> {
+        Err(Error::InvalidState(
+            "local MMIO exit attempted guest RAM read".to_owned(),
+        ))
+    }
+
+    fn write_guest(&self, _address: GuestAddress, _data: &[u8]) -> Result<()> {
+        Err(Error::InvalidState(
+            "local MMIO exit attempted guest RAM write".to_owned(),
+        ))
+    }
+}
+
+/// Explicit allowlist of strictly local, RAM-free virtio-mmio register exits
+/// that may be serviced while peer SMP workers remain running inside
+/// `WHvRunVirtualProcessor`.
+///
+/// Only `INTERRUPT_STATUS` (`0x60` read) and `INTERRUPT_ACK` (`0x64` write) on
+/// registered virtio-mmio windows qualify. Every other MMIO access (including
+/// `QUEUE_NOTIFY`, device setup, reset, `SHM_*`, config space, and IOAPIC)
+/// escalates to the full global quiesce barrier.
+fn is_local_mmio_exit(
+    memory: &remu_core::exit::MemoryAccess,
+    virtio_mmio_end: u64,
+    platform: &Platform,
+    dma_registry: &remu_core::DmaRegistry,
+) -> bool {
+    if memory.access == MemoryAccessType::Execute {
+        return false;
+    }
+    let gpa = memory.gpa.raw();
+    if !(VIRTIO_MMIO_BASE..virtio_mmio_end).contains(&gpa) {
+        return false;
+    }
+    let offset = (gpa - VIRTIO_MMIO_BASE) % VIRTIO_MMIO_STRIDE;
+    let allowed = matches!(
+        (memory.access, offset),
+        (MemoryAccessType::Read, 0x60) | (MemoryAccessType::Write, 0x64)
+    );
+    allowed
+        && dma_registry.classify_fault(memory.gpa, platform.is_mmio(memory.gpa))
+            == remu_core::SparseAccessKind::Mmio
+}
+
+/// Explicit allowlist of strictly local, RAM-free I/O port exits that may be
+/// serviced while peer SMP workers remain running inside `WHvRunVirtualProcessor`.
+fn is_local_io_exit(access: &IoPortAccess) -> bool {
+    if access.string_op || access.rep_prefix {
+        return false;
+    }
+    match (access.direction, access.port, access.size) {
+        // COM1 16550 UART byte reads/writes (pure host ring/regs, never guest RAM).
+        (_, 0x03F8..=0x03FF, AccessSize::Byte) => true,
+        // POST code register (write-only byte latch).
+        (IoDirection::Out, 0x0080, AccessSize::Byte) => true,
+        // ACPI PM timer read (pure monotonic timestamp; never Qword).
+        (IoDirection::In, 0x0608..=0x060B, size) if size != AccessSize::Qword => true,
+        _ => false,
+    }
 }
 
 fn handle_io(
@@ -1575,15 +2190,35 @@ fn apic_snapshot(vcpu: &mut dyn VirtualCpu) -> Result<String> {
 }
 
 /// Adapter that exposes a virtual machine as guest physical memory.
-struct VmMemory<'a>(&'a dyn VirtualMachine);
+///
+/// When `dma` is `Some`, durable pin requests are enforced by the machine's
+/// [`remu_core::DmaRegistry`] and fail closed on conflict or capacity exhaustion.
+/// When `dma` is `None` (default dense RAM), pinning is a zero-cost `Ok(None)`.
+struct VmMemory<'a> {
+    vm: &'a dyn VirtualMachine,
+    dma: Option<&'a remu_core::DmaRegistry>,
+}
+
+impl<'a> VmMemory<'a> {
+    fn new(vm: &'a dyn VirtualMachine, dma: Option<&'a remu_core::DmaRegistry>) -> Self {
+        Self { vm, dma }
+    }
+}
 
 impl GuestMemoryIo for VmMemory<'_> {
     fn read_guest(&self, gpa: GuestAddress, buffer: &mut [u8]) -> Result<()> {
-        self.0.read_memory(gpa, buffer)
+        self.vm.read_memory(gpa, buffer)
     }
 
     fn write_guest(&self, gpa: GuestAddress, buffer: &[u8]) -> Result<()> {
-        self.0.write_memory(gpa, buffer)
+        self.vm.write_memory(gpa, buffer)
+    }
+
+    fn pin_guest(&self, gpa: GuestAddress, len: usize) -> Result<Option<remu_core::DmaPin>> {
+        match self.dma {
+            Some(registry) => registry.pin(gpa, len).map(Some),
+            None => Ok(None),
+        }
     }
 }
 
@@ -1747,8 +2382,13 @@ impl Watchdog {
 
     fn arm(&self, deadline: Instant) {
         let mut state = lock(&self.shared.state);
+        // A later deadline is observed when the existing wait ends. Waking
+        // the thread for every IN/OUT perturbs PIT calibration.
+        let earlier = state.deadline.is_none_or(|previous| deadline < previous);
         state.deadline = Some(deadline);
-        self.shared.changed.notify_all();
+        if earlier {
+            self.shared.changed.notify_one();
+        }
     }
 }
 
@@ -1782,6 +2422,13 @@ fn watchdog_loop(shared: &WatchdogShared, handle: Box<dyn RunHandle>) {
                     state.deadline = Some(now + Duration::from_millis(100));
                     drop(state);
                     let _ = handle.cancel();
+                    state = lock(&shared.state);
+                } else if deadline - now <= SHORT_WAIT {
+                    // Windows condvar timeouts can round a 4 ms PIT wake to
+                    // ~16 ms. Rust's short sleep uses a high resolution timer.
+                    // Recheck stop and the current deadline before any kick.
+                    drop(state);
+                    std::thread::sleep(deadline - now);
                     state = lock(&shared.state);
                 } else {
                     state = wait_timeout(&shared.changed, state, deadline - now);
@@ -2398,6 +3045,234 @@ mod tests {
             ),
             deadline
         );
+    }
+
+    #[test]
+    fn watchdog_pulls_forward_a_long_wait() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let watchdog = Watchdog::spawn(Box::new(CountingHandle(Arc::clone(&count)))).unwrap();
+        watchdog.arm(Instant::now() + Duration::from_secs(30));
+        watchdog.arm(Instant::now() + Duration::from_secs(60));
+        watchdog.arm(Instant::now() + Duration::from_millis(4));
+        let limit = Instant::now() + Duration::from_secs(2);
+        while count.load(Ordering::SeqCst) == 0 && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(count.load(Ordering::SeqCst) > 0);
+    }
+
+    #[test]
+    fn selective_local_mmio_allowlist_restricts_to_irq_status_and_ack() {
+        struct DummyMmio;
+        impl remu_core::mmio::MmioDevice for DummyMmio {
+            fn read(&mut self, _: u64, _: AccessSize, _: &dyn GuestMemoryIo) -> Result<u64> {
+                Ok(0)
+            }
+            fn write(
+                &mut self,
+                _: u64,
+                _: AccessSize,
+                _: u64,
+                _: &dyn GuestMemoryIo,
+            ) -> Result<()> {
+                Ok(())
+            }
+        }
+        let mut platform = Platform::new();
+        platform
+            .register_mmio(
+                MmioWindow {
+                    base: GuestAddress::new(VIRTIO_MMIO_BASE),
+                    size: VIRTIO_MMIO_STRIDE,
+                },
+                Box::new(DummyMmio),
+            )
+            .unwrap();
+        let end = VIRTIO_MMIO_BASE + VIRTIO_MMIO_STRIDE;
+        let dma = remu_core::DmaRegistry::new(16);
+        let make = |gpa, access| remu_core::exit::MemoryAccess {
+            gpa: GuestAddress::new(gpa),
+            gva: None,
+            access,
+            instruction: remu_core::exit::InstructionBytes::default(),
+        };
+        // Allowed: INTERRUPT_STATUS (0x60 read) and INTERRUPT_ACK (0x64 write) on registered slot.
+        assert!(is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x60, MemoryAccessType::Read),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x64, MemoryAccessType::Write),
+            end,
+            &platform,
+            &dma
+        ));
+        // Rejected: wrong direction, Execute, QUEUE_NOTIFY, STATUS, SHM, config, unregistered, IOAPIC.
+        assert!(!is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x60, MemoryAccessType::Write),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x64, MemoryAccessType::Read),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x60, MemoryAccessType::Execute),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x50, MemoryAccessType::Write),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x70, MemoryAccessType::Write),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(VIRTIO_MMIO_BASE + 0x100, MemoryAccessType::Read),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(end + 0x60, MemoryAccessType::Read),
+            end,
+            &platform,
+            &dma
+        ));
+        assert!(!is_local_mmio_exit(
+            &make(0xFEC0_0000, MemoryAccessType::Write),
+            end,
+            &platform,
+            &dma
+        ));
+        // Runtime guard rejects any RAM access.
+        let mut buf = [0u8; 4];
+        assert!(NoRamGuestMemory
+            .read_guest(GuestAddress::new(0x1000), &mut buf)
+            .is_err());
+        assert!(NoRamGuestMemory
+            .write_guest(GuestAddress::new(0x1000), &buf)
+            .is_err());
+    }
+
+    #[test]
+    fn selective_local_io_allowlist_excludes_ram_and_control_ports() {
+        let make = |port, dir, size, string_op, rep_prefix| IoPortAccess {
+            port,
+            direction: dir,
+            size,
+            rax: 0,
+            rip: 0,
+            instruction_length: Some(1),
+            instruction: remu_core::exit::InstructionBytes::default(),
+            string_op,
+            rep_prefix,
+        };
+        assert!(is_local_io_exit(&make(
+            0x3F8,
+            IoDirection::Out,
+            AccessSize::Byte,
+            false,
+            false
+        )));
+        assert!(is_local_io_exit(&make(
+            0x3FD,
+            IoDirection::In,
+            AccessSize::Byte,
+            false,
+            false
+        )));
+        assert!(is_local_io_exit(&make(
+            0x080,
+            IoDirection::Out,
+            AccessSize::Byte,
+            false,
+            false
+        )));
+        assert!(is_local_io_exit(&make(
+            0x608,
+            IoDirection::In,
+            AccessSize::Dword,
+            false,
+            false
+        )));
+        // Reject string/REP, non-byte UART, Qword PM timer, PIT, PIC, reset, test exit.
+        assert!(!is_local_io_exit(&make(
+            0x3F8,
+            IoDirection::Out,
+            AccessSize::Byte,
+            true,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x3F8,
+            IoDirection::Out,
+            AccessSize::Byte,
+            false,
+            true
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x3F8,
+            IoDirection::Out,
+            AccessSize::Word,
+            false,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x608,
+            IoDirection::In,
+            AccessSize::Qword,
+            false,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x608,
+            IoDirection::Out,
+            AccessSize::Dword,
+            false,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x040,
+            IoDirection::In,
+            AccessSize::Byte,
+            false,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x061,
+            IoDirection::In,
+            AccessSize::Byte,
+            false,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0xCF9,
+            IoDirection::Out,
+            AccessSize::Byte,
+            false,
+            false
+        )));
+        assert!(!is_local_io_exit(&make(
+            0x0F4,
+            IoDirection::Out,
+            AccessSize::Byte,
+            false,
+            false
+        )));
     }
 
     #[test]

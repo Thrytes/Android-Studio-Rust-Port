@@ -1,0 +1,15 @@
+id = "checkstyle"
+name = "Checkstyle"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.checkstyle]
+label = "Checkstyle"
+command = "rstudio-devtools checkstyle {project}"
+requires = ["project"]
+
+[contributes.run.checkstyle]
+label = "Checkstyle"
+command = "rstudio-devtools checkstyle {project}"
+requires = ["project"]

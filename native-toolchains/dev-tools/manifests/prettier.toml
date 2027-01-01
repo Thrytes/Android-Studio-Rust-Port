@@ -1,0 +1,15 @@
+id = "prettier"
+name = "Prettier"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.prettier]
+label = "Prettier"
+command = "rstudio-devtools prettier --check {project}"
+requires = ["project"]
+
+[contributes.run.prettier]
+label = "Prettier"
+command = "rstudio-devtools prettier --check {project}"
+requires = ["project"]

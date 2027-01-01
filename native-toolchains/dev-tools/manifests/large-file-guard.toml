@@ -1,0 +1,15 @@
+id = "large-file-guard"
+name = "Git Large File Guard"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.large-file-guard]
+label = "Large File Guard"
+command = "rstudio-devtools large-file-guard {project}"
+requires = ["project"]
+
+[contributes.run.large-file-guard]
+label = "Large File Guard"
+command = "rstudio-devtools large-file-guard {project}"
+requires = ["project"]

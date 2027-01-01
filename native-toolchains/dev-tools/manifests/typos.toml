@@ -1,0 +1,15 @@
+id = "typos"
+name = "typos"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.typos]
+label = "typos"
+command = "rstudio-devtools typos {project}"
+requires = ["project"]
+
+[contributes.run.typos]
+label = "typos"
+command = "rstudio-devtools typos {project}"
+requires = ["project"]

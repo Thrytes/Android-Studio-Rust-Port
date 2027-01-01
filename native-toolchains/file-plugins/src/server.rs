@@ -150,7 +150,13 @@ impl Server {
             },
             _ => {
                 let position = serde_json::from_value(p["position"].clone()).ok()?;
-                let byte = checked_byte(text, position)?;
+                let Some(byte) = checked_byte(text, position) else {
+                    let empty = match method {
+                        "textDocument/hover" | "textDocument/definition" => Value::Null,
+                        _ => json!([]),
+                    };
+                    return Some(result(id, empty));
+                };
                 let offset = text[..byte].chars().count();
                 match method {
                     "textDocument/hover" => ops
@@ -244,4 +250,111 @@ pub fn run_stdio() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_json(server: &mut Server, uri: &str, text: &str) {
+        server.update(
+            "textDocument/didOpen",
+            &json!({
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "json",
+                    "version": 1,
+                    "text": text
+                }
+            }),
+        );
+    }
+
+    #[test]
+    fn out_of_range_positions_return_empty_results() {
+        let mut server = Server::default();
+        let uri = "file:///data.json";
+        open_json(&mut server, uri, "{\n  \"b\": 2\n}\n");
+
+        // Column past end of line 0 ("{").
+        let hover = server
+            .request(
+                &json!(1),
+                "textDocument/hover",
+                &json!({"textDocument":{"uri":uri},"position":{"line":0,"character":99}}),
+            )
+            .unwrap();
+        assert_eq!(hover["result"], Value::Null, "{hover}");
+        assert!(hover.get("error").is_none(), "{hover}");
+
+        // Line past end of file.
+        let def = server
+            .request(
+                &json!(2),
+                "textDocument/definition",
+                &json!({"textDocument":{"uri":uri},"position":{"line":999,"character":2}}),
+            )
+            .unwrap();
+        assert_eq!(def["result"], Value::Null, "{def}");
+
+        let comp = server
+            .request(
+                &json!(3),
+                "textDocument/completion",
+                &json!({"textDocument":{"uri":uri},"position":{"line":999,"character":50}}),
+            )
+            .unwrap();
+        assert_eq!(comp["result"], json!([]), "{comp}");
+
+        let refs = server
+            .request(
+                &json!(4),
+                "textDocument/references",
+                &json!({"textDocument":{"uri":uri},"position":{"line":5,"character":5},"context":{"includeDeclaration":true}}),
+            )
+            .unwrap();
+        assert_eq!(refs["result"], json!([]), "{refs}");
+    }
+
+    #[test]
+    fn empty_unicode_and_invalid_requests_behave_correctly() {
+        let mut server = Server::default();
+        let uri = "file:///empty.json";
+        open_json(&mut server, uri, "");
+        let hover = server
+            .request(
+                &json!(1),
+                "textDocument/hover",
+                &json!({"textDocument":{"uri":uri},"position":{"line":0,"character":0}}),
+            )
+            .unwrap();
+        assert_eq!(hover["result"], Value::Null);
+
+        let uni_uri = "file:///uni.json";
+        open_json(&mut server, uni_uri, "{\"msg\":\"héllo 🚀\"}\n");
+        let uni_hover = server
+            .request(
+                &json!(2),
+                "textDocument/hover",
+                &json!({"textDocument":{"uri":uni_uri},"position":{"line":0,"character":500}}),
+            )
+            .unwrap();
+        assert_eq!(uni_hover["result"], Value::Null);
+
+        // Unopened document and malformed position still return None -> -32602.
+        assert!(server
+            .request(
+                &json!(3),
+                "textDocument/hover",
+                &json!({"textDocument":{"uri":"file:///missing.json"},"position":{"line":0,"character":0}}),
+            )
+            .is_none());
+        assert!(server
+            .request(
+                &json!(4),
+                "textDocument/hover",
+                &json!({"textDocument":{"uri":uri},"position":{"line":"bad","character":0}}),
+            )
+            .is_none());
+    }
 }

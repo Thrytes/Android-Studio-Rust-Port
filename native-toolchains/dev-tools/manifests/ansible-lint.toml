@@ -1,0 +1,15 @@
+id = "ansible-lint"
+name = "ansible-lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.ansible-lint]
+label = "ansible-lint"
+command = "rstudio-devtools ansible-lint {project}"
+requires = ["project"]
+
+[contributes.run.ansible-lint]
+label = "ansible-lint"
+command = "rstudio-devtools ansible-lint {project}"
+requires = ["project"]

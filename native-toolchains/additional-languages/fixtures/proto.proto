@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package demo;
+
+message Widget {
+  string name = 1;
+  int32 count = 2;
+}
+
+service WidgetService {
+  rpc GetWidget(WidgetRequest) returns (Widget);
+}

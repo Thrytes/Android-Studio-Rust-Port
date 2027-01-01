@@ -1,0 +1,15 @@
+id = "oxlint"
+name = "oxlint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.oxlint]
+label = "oxlint"
+command = "rstudio-devtools oxlint {project}"
+requires = ["project"]
+
+[contributes.run.oxlint]
+label = "oxlint"
+command = "rstudio-devtools oxlint {project}"
+requires = ["project"]

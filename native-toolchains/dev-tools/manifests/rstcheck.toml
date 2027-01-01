@@ -1,0 +1,15 @@
+id = "rstcheck"
+name = "rstcheck"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.rstcheck]
+label = "rstcheck"
+command = "rstudio-devtools rstcheck {project}"
+requires = ["project"]
+
+[contributes.run.rstcheck]
+label = "rstcheck"
+command = "rstudio-devtools rstcheck {project}"
+requires = ["project"]

@@ -1,50 +1,46 @@
-# Reproducible portable distribution bundler for REMU (Phase 9D).
-#
-# Creates a standalone folder layout under dist/remu-<version>-win-x64/
-# containing remu.exe, Start-REMU.bat, docs, license notices, and optional
-# hard-linked/copied guest artifacts when -IncludeImages is supplied.
-#
-# Does NOT modify source code, delete caches/backups, or touch outer IDE files.
-
+# Engine-only allowlist. Always use a new leaf directory.
 param(
-    [string]$OutDir = "dist\remu-0.1.0-win-x64",
-    [switch]$IncludeImages
+    [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Run,
+    [ValidateSet('sw','gfx')][string]$Variant='sw',
+    [Parameter(Mandatory)][string]$Name
 )
-
-$ErrorActionPreference = "Stop"
-$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$dest = Join-Path $root $OutDir
-$remuExe = Join-Path $root "target\release\remu.exe"
-
-if (-not (Test-Path $remuExe)) {
-    throw "Release binary not found at $remuExe. Run `cargo build --release --offline` first."
+$ErrorActionPreference = 'Stop'
+if ($Name -notmatch '^[\p{L}0-9_-][\p{L}0-9 _-]{0,70}$' -or $Name.EndsWith(' ')) {
+    throw 'Expected a single directory name'
 }
-
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $dest "kernel") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $dest "images") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $dest "data") | Out-Null
-
-Copy-Item -Force $remuExe (Join-Path $dest "remu.exe")
-Copy-Item -Force (Join-Path $root "scripts\Start-REMU.bat") (Join-Path $dest "Start-REMU.bat")
-
-foreach ($doc in @("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "RELEASE_NOTES.md", "SECURITY.md", "INTEGRATION.md")) {
-    $src = Join-Path $root $doc
-    if (Test-Path $src) {
-        Copy-Item -Force $src (Join-Path $dest $doc)
+Push-Location (Join-Path $PSScriptRoot '..')
+try {
+    $exe = "target/$Run/$Variant.exe"
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing $exe" }
+    $dest = "dist/$Name"
+    if (!(Test-Path dist)) { New-Item -ItemType Directory -Path dist | Out-Null }
+    if ((Get-Item -LiteralPath dist).Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Refuse redirected dist'}
+    New-Item -ItemType Directory -Path $dest | Out-Null
+    Copy-Item -LiteralPath $exe -Destination "$dest/remu.exe"
+    foreach ($file in 'LICENSE','THIRD_PARTY_NOTICES.md','USER_GUIDE.md','KNOWN_ISSUES.md','TROUBLESHOOTING.md','RUST_STUDIO_INTEGRATION.md','scripts/host-report.ps1') {
+        Copy-Item -LiteralPath $file -Destination $dest
     }
-}
-
-if ($IncludeImages) {
-    $kernel = Join-Path $root "guest\android\artifacts\bzImage"
-    $work = Join-Path $root "guest\android\images\cuttlefish-17174557\work"
-    Copy-Item -Force $kernel (Join-Path $dest "kernel\bzImage")
-    Copy-Item -Force (Join-Path $work "ramdisk-adb.cpio") (Join-Path $dest "images\ramdisk-adb.cpio")
-    Copy-Item -Force (Join-Path $work "super_gpt.img") (Join-Path $dest "images\super_gpt.img")
-    foreach ($rw in @("metadata.img", "aux_gpt.img", "userdata.img")) {
-        Copy-Item -Force (Join-Path $work $rw) (Join-Path $dest "data\$rw")
+    $meta = cargo metadata --format-version 1 --locked --offline --all-features --filter-platform x86_64-pc-windows-msvc
+    if ($LASTEXITCODE) {throw 'Dependency inventory failed'}
+    $packages = ($meta | ConvertFrom-Json).packages | Where-Object source | Sort-Object name,version
+    $packages | Select-Object name,version,license | ConvertTo-Json | Set-Content -Encoding utf8 "$dest/dependencies.json"
+    foreach ($p in $packages) {
+        $licenses = Get-ChildItem -LiteralPath (Split-Path $p.manifest_path) -File |
+            Where-Object Name -Match '^(LICENSE|COPYING|NOTICE)([.-].*)?$'
+        if (!$licenses) {throw "Check license for $($p.name)"}
+        $sub = "$dest/licenses/$($p.name)-$($p.version)"
+        New-Item -ItemType Directory -Path $sub | Out-Null
+        foreach ($file in $licenses) {
+            Copy-Item -LiteralPath $file.FullName -Destination $sub
+            (Get-Item -LiteralPath (Join-Path $sub $file.Name)).LastWriteTimeUtc = [datetime]'2026-01-01T00:00:00Z'
+        }
     }
-}
-
-Write-Host "Packaged REMU distribution at: $dest"
-Get-ChildItem $dest | Select-Object Name,Length | Format-Table -AutoSize
+    $root=(Resolve-Path $dest).Path
+    $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
+        [ordered]@{path=$_.FullName.Substring($root.Length + 1).Replace('\','/'); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
+    })
+    [ordered]@{format=1;variant=$Variant;guest_included=$false;files=$files} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 "$dest/manifest.json"
+    $files | ForEach-Object { "$($_.sha256)  $($_.path)" } | Set-Content -Encoding utf8 "$dest/SHA256SUMS"
+    Compress-Archive -LiteralPath $root -DestinationPath "$dest.zip"
+    Get-FileHash -LiteralPath "$dest.zip"
+} finally { Pop-Location }

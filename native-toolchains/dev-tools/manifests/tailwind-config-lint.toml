@@ -1,0 +1,15 @@
+id = "tailwind-config-lint"
+name = "Tailwind Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.tailwind-config-lint]
+label = "Tailwind Config"
+command = "rstudio-devtools tailwind-config-lint {project}"
+requires = ["project"]
+
+[contributes.run.tailwind-config-lint]
+label = "Tailwind Config"
+command = "rstudio-devtools tailwind-config-lint {project}"
+requires = ["project"]

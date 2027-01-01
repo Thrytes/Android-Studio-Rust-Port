@@ -24,7 +24,7 @@ mod memory;
 mod vm;
 
 pub use hypervisor::{ProcessorVendor, WhpxHypervisor, WhpxInfo};
-pub use vm::{LiveWhpxAperture, WhpxVcpu, WhpxVm};
+pub use vm::{LiveWhpxAperture, VpWorker, WhpxVcpu, WhpxVm};
 
 #[cfg(feature = "gpu-lab")]
 pub use vm::gpu::GpuPartition;

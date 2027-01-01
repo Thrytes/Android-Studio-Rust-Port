@@ -1,0 +1,15 @@
+id = "runtime-version-lint"
+name = "Runtime Version Pin Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.runtime-version-lint]
+label = "Runtime Pin"
+command = "rstudio-devtools runtime-version-lint {project}"
+requires = ["project"]
+
+[contributes.run.runtime-version-lint]
+label = "Runtime Pin"
+command = "rstudio-devtools runtime-version-lint {project}"
+requires = ["project"]

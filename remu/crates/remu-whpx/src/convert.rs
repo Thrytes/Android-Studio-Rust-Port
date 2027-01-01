@@ -54,6 +54,7 @@ pub(crate) fn register_name(name: RegisterName) -> Result<WHV_REGISTER_NAME> {
         RegisterName::Gdtr => WHvX64RegisterGdtr,
         RegisterName::Idtr => WHvX64RegisterIdtr,
         RegisterName::Pat => WHvX64RegisterPat,
+        RegisterName::InternalActivity => WHvRegisterInternalActivityState,
         RegisterName::ApicId => WHvX64RegisterApicId,
         RegisterName::ApicVersion => WHvX64RegisterApicVersion,
         RegisterName::ApicBase => WHvX64RegisterApicBase,
@@ -197,7 +198,13 @@ fn instruction_bytes(bytes: &[u8], count: u8) -> InstructionBytes {
 pub(crate) fn exit_reason(context: &WHV_RUN_VP_EXIT_CONTEXT) -> Result<ExitReason> {
     let reason = context.ExitReason;
 
-    if reason == WHvRunVpExitReasonX64Halt {
+    if reason == WHvRunVpExitReasonX64ApicEoi {
+        // SAFETY: the WHPX exit tag selects the ApicEoi union field.
+        let vector = unsafe { context.Anonymous.ApicEoi.InterruptVector };
+        Ok(ExitReason::ApicEoi(vector.try_into().map_err(|_| {
+            remu_core::Error::InvalidState("invalid WHPX EOI vector".into())
+        })?))
+    } else if reason == WHvRunVpExitReasonX64Halt {
         Ok(ExitReason::Halt)
     } else if reason == WHvRunVpExitReasonX64IoPortAccess {
         io_port_access(context)

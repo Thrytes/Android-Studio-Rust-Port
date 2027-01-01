@@ -1,0 +1,21 @@
+id = "elixir-ls"
+name = "Elixir"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+ex = "elixir"
+exs = "elixir"
+
+[contributes.lsp.elixir]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.ex]
+keywords = ["defmodule", "def", "defp", "defmacro", "defmacrop", "defstruct", "defprotocol", "defimpl", "defdelegate", "defguard", "defexception", "alias", "import", "use", "require", "do", "end", "if", "else", "case", "cond", "with", "fn", "for", "try", "rescue", "after", "catch", "when", "receive", "true", "false", "nil"]
+comment = "hash"
+
+[contributes.grammars.exs]
+keywords = ["defmodule", "def", "defp", "defmacro", "defmacrop", "defstruct", "defprotocol", "defimpl", "defdelegate", "defguard", "defexception", "alias", "import", "use", "require", "do", "end", "if", "else", "case", "cond", "with", "fn", "for", "try", "rescue", "after", "catch", "when", "receive", "true", "false", "nil"]
+comment = "hash"

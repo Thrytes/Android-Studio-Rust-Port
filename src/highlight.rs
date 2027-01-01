@@ -2236,6 +2236,27 @@ fn scan_line_chars(line: &str, state: &mut ScanState, tokens: &mut Vec<String>) 
     }
 }
 
+/// Grammar key the editor should use for `path`.
+///
+/// Conventional names have no useful extension, so they map to the grammar
+/// key contributed for their language (`Makefile` -> `mk`, `BUILD` -> `bazel`).
+pub fn grammar_key_for_path(path: &std::path::Path) -> String {
+    if let Some(name) = crate::lsp::file_name_of(path) {
+        match crate::lsp::special_basename_language(name) {
+            Some("dockerfile") => return "dockerfile".to_string(),
+            Some("makefile") => return "mk".to_string(),
+            Some("cmake") => return "cmake".to_string(),
+            Some("editorconfig") => return "editorconfig".to_string(),
+            Some("bash") => return "bash".to_string(),
+            Some("starlark") => return "bazel".to_string(),
+            _ => {}
+        }
+    }
+    path.extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
 /// Tokenise lines `start_line..=end_line` (1-based, inclusive, clamped).
 ///
 /// Earlier lines are still scanned so a requested line that begins inside a
@@ -2839,6 +2860,28 @@ mod tests {
         let retagged = retag_injections(&tokens, text);
         assert_eq!(tokens_text(&retagged), text);
         assert!(retagged.iter().any(|t| t.starts_with("injkw:SELECT")));
+    }
+
+    #[test]
+    fn conventional_file_names_map_to_grammar_keys() {
+        use std::path::Path;
+        for (path, key) in [
+            ("Dockerfile", "dockerfile"),
+            ("Dockerfile.dev", "dockerfile"),
+            ("Dockerfile.json", "dockerfile"),
+            ("Makefile", "mk"),
+            ("GNUmakefile", "mk"),
+            ("CMakeLists.txt", "cmake"),
+            (".editorconfig", "editorconfig"),
+            (".bashrc", "bash"),
+            (".bash_profile", "bash"),
+            ("BUILD", "bazel"),
+            ("WORKSPACE", "bazel"),
+            ("C:\\work\\Makefile", "mk"),
+            ("notes.txt", "txt"),
+        ] {
+            assert_eq!(grammar_key_for_path(Path::new(path)), key, "{path}");
+        }
     }
 
     #[test]

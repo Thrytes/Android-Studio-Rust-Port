@@ -111,6 +111,11 @@ pub trait GuestMemory {
 
     /// Copies `buffer` to guest-physical `gpa`.
     fn write_guest(&self, gpa: GuestAddress, buffer: &[u8]) -> Result<()>;
+
+    /// Acquires an optional durable DMA pin covering `[gpa, gpa + len)`.
+    fn pin_guest(&self, _gpa: GuestAddress, _len: usize) -> Result<Option<remu_core::DmaPin>> {
+        Ok(None)
+    }
 }
 
 /// Flags of a split-ring descriptor (spec 2.6.5).
@@ -171,6 +176,7 @@ pub struct VirtQueue {
     ready: bool,
     last_avail_idx: u16,
     used_idx: u16,
+    ring_pins: Vec<remu_core::DmaPin>,
 }
 
 impl VirtQueue {
@@ -186,6 +192,7 @@ impl VirtQueue {
             ready: false,
             last_avail_idx: 0,
             used_idx: 0,
+            ring_pins: Vec::new(),
         }
     }
 
@@ -258,6 +265,53 @@ impl VirtQueue {
         (self.last_avail_idx, self.used_idx)
     }
 
+    /// Configured descriptor table guest address, if set.
+    pub const fn descriptor_table(&self) -> Option<GuestAddress> {
+        self.descriptor_table
+    }
+
+    /// Number of active durable DMA pins protecting this queue's ring pages.
+    pub fn ring_pin_count(&self) -> usize {
+        self.ring_pins.len()
+    }
+
+    /// Pins the descriptor table, available ring, and used ring for the active
+    /// ready epoch. Fails closed (resetting `ready` and dropping partial pins)
+    /// if any required pin cannot be acquired.
+    pub fn pin_rings(&mut self, memory: &dyn GuestMemory) -> Result<()> {
+        let (size, desc, driver, device) = self.enabled()?;
+        let desc_bytes = usize::from(size)
+            .checked_mul(DESCRIPTOR_ENTRY_SIZE as usize)
+            .ok_or_else(|| protocol_error("descriptor table size overflow".to_owned()))?;
+        let driver_bytes = 4usize
+            .checked_add(usize::from(size).saturating_mul(2))
+            .and_then(|n| n.checked_add(2))
+            .ok_or_else(|| protocol_error("driver ring size overflow".to_owned()))?;
+        let device_bytes = 4usize
+            .checked_add(usize::from(size).saturating_mul(USED_ENTRY_SIZE as usize))
+            .and_then(|n| n.checked_add(2))
+            .ok_or_else(|| protocol_error("device ring size overflow".to_owned()))?;
+
+        let mut pins = Vec::with_capacity(3);
+        for (addr, len) in [
+            (desc, desc_bytes),
+            (driver, driver_bytes),
+            (device, device_bytes),
+        ] {
+            match memory.pin_guest(addr, len) {
+                Ok(Some(pin)) => pins.push(pin),
+                Ok(None) => {}
+                Err(err) => {
+                    self.ring_pins.clear();
+                    self.ready = false;
+                    return Err(err);
+                }
+            }
+        }
+        self.ring_pins = pins;
+        Ok(())
+    }
+
     /// Enables or disables the queue.
     ///
     /// Enabling requires a configured size and all three ring addresses.
@@ -288,6 +342,7 @@ impl VirtQueue {
 
     /// Resets the queue: configuration, enabled state and both indices are cleared.
     pub fn reset(&mut self) {
+        self.ring_pins.clear();
         self.size = 0;
         self.descriptor_table = None;
         self.driver_ring = None;
@@ -999,5 +1054,54 @@ mod tests {
         assert_eq!(queue.size(), 0);
         assert!(queue.set_ready(true).is_err());
         assert!(queue.pop(&memory).is_err());
+    }
+
+    struct PinMemory {
+        inner: VecMemory,
+        registry: remu_core::DmaRegistry,
+    }
+
+    impl GuestMemory for PinMemory {
+        fn read_guest(&self, gpa: GuestAddress, buffer: &mut [u8]) -> Result<()> {
+            self.inner.read_guest(gpa, buffer)
+        }
+        fn write_guest(&self, gpa: GuestAddress, buffer: &[u8]) -> Result<()> {
+            self.inner.write_guest(gpa, buffer)
+        }
+        fn pin_guest(&self, gpa: GuestAddress, len: usize) -> Result<Option<remu_core::DmaPin>> {
+            self.registry.pin(gpa, len).map(Some)
+        }
+    }
+
+    #[test]
+    fn ring_pins_protect_ready_epoch_and_fail_closed_on_rejection() {
+        let registry = remu_core::DmaRegistry::default();
+        let mem = PinMemory {
+            inner: test_memory(),
+            registry: registry.clone(),
+        };
+        let mut queue = configured_queue(4);
+        queue.pin_rings(&mem).unwrap();
+        assert_eq!(queue.ring_pin_count(), 3);
+        assert_eq!(registry.active_pins(), 3);
+        // Overlapping reclaim of descriptor table is rejected while queue is ready.
+        assert!(registry
+            .try_begin_reclaim(GuestAddress::new(TABLE), 0x1000)
+            .is_err());
+        // Reset releases all ring pins.
+        queue.reset();
+        assert_eq!(queue.ring_pin_count(), 0);
+        assert_eq!(registry.active_pins(), 0);
+
+        // If reclamation holds the used ring, pin_rings fails closed and clears ready.
+        let mut queue = configured_queue(4);
+        let guard = registry
+            .try_begin_reclaim(GuestAddress::new(USED), 0x1000)
+            .unwrap();
+        assert!(queue.pin_rings(&mem).is_err());
+        assert!(!queue.ready());
+        assert_eq!(queue.ring_pin_count(), 0);
+        assert_eq!(registry.active_pins(), 0);
+        drop(guard);
     }
 }

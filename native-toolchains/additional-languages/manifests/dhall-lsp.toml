@@ -1,0 +1,16 @@
+id = "dhall-lsp"
+name = "Dhall"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+dhall = "dhall"
+
+[contributes.lsp.dhall]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.dhall]
+keywords = ["let", "in", "lambda", "forall", "if", "then", "else", "merge", "toMap", "assert", "with", "using", "missing", "import", "as", "Text", "List", "Optional", "Natural", "Integer", "Bool", "Type", "Kind", "Sort", "True", "False", "None", "Some"]
+comment = "dash"

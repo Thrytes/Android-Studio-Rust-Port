@@ -15,6 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::devices::{DeviceEngine, RemuEndpoint};
 use crate::emulator::{EmulatorEvent, EmulatorLaunch, EmulatorState};
 
 /// Default ADB bridge port of `remu start`.
@@ -427,6 +428,273 @@ impl Drop for RemuSession {
     }
 }
 
+/// Discover active REMU ADB endpoints from the CLI JSON protocol.
+///
+/// It queries `remu devices list --json` and then the live instance metadata
+/// (`remu instances list --json` and `remu instances status <id> --json`).
+/// Stopped or stale instances are excluded, so a shut down emulator never
+/// claims a loopback TCP device. A missing or unsupported command gives an
+/// empty list, never an error or a guessed port.
+pub fn discover_endpoints(exe: &Path) -> Vec<RemuEndpoint> {
+    if !exe.is_file() {
+        return Vec::new();
+    }
+    let mut endpoints: Vec<RemuEndpoint> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(value) = run_json(exe, &["devices", "list", "--json"], 5) {
+        let (found, mut listed_ids) = collect_device_entries(&value);
+        endpoints.extend(found);
+        ids.append(&mut listed_ids);
+    }
+    if let Some(value) = run_json(exe, &["instances", "list", "--json"], 5) {
+        for item in items_of(&value) {
+            if let Some(id) = id_of(item) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    for id in &ids {
+        let args = ["instances", "status", id.as_str(), "--json"];
+        let Some(value) = run_json(exe, &args, 5) else {
+            continue;
+        };
+        apply_instance_status(&mut endpoints, id, &value);
+    }
+    dedupe_endpoints(endpoints)
+}
+
+fn collect_device_entries(value: &serde_json::Value) -> (Vec<RemuEndpoint>, Vec<String>) {
+    let mut endpoints = Vec::new();
+    let mut ids = Vec::new();
+    for item in items_of(value) {
+        let state = state_of(item);
+        if !active_state(state.as_deref()) {
+            continue;
+        }
+        let id = id_of(item).unwrap_or_default();
+        if !id.is_empty() {
+            ids.push(id.clone());
+        }
+        if let Some(serial) = serial_of(item) {
+            let instance = if id.is_empty() { "remu" } else { id.as_str() };
+            endpoints.push(RemuEndpoint::from_engine(
+                instance,
+                engine_of(item),
+                Some(serial),
+            ));
+        }
+        // A device entry without an ADB serial (for example a future REMU
+        // Lite engine) is recorded by id only and never matches adb devices.
+    }
+    (endpoints, ids)
+}
+
+fn apply_instance_status(
+    endpoints: &mut Vec<RemuEndpoint>,
+    id: &str,
+    value: &serde_json::Value,
+) {
+    let Some(object) = status_object(value) else {
+        return;
+    };
+    let state = state_of(object);
+    if !active_state(state.as_deref()) {
+        // Shutdown or stale metadata: drop any earlier endpoint for this id.
+        endpoints.retain(|endpoint| endpoint.instance != id);
+        return;
+    }
+    if let Some(serial) = serial_of(object) {
+        endpoints.retain(|endpoint| endpoint.instance != id);
+        endpoints.push(RemuEndpoint::from_engine(
+            id,
+            engine_of(object),
+            Some(serial),
+        ));
+    } else if has_port_field(object) {
+        // Running without a bound ADB port (or port 0) has no endpoint yet.
+        endpoints.retain(|endpoint| endpoint.instance != id);
+    }
+}
+
+fn dedupe_endpoints(endpoints: Vec<RemuEndpoint>) -> Vec<RemuEndpoint> {
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for endpoint in endpoints {
+        let Some(serial) = endpoint.serial.as_ref() else {
+            continue;
+        };
+        if seen.insert(serial.clone()) {
+            result.push(endpoint);
+        }
+    }
+    result
+}
+
+fn items_of(value: &serde_json::Value) -> Vec<&serde_json::Value> {
+    match value {
+        serde_json::Value::Array(items) => items.iter().collect(),
+        serde_json::Value::Object(map) => {
+            for key in ["devices", "instances", "items"] {
+                if let Some(serde_json::Value::Array(items)) = map.get(key) {
+                    return items.iter().collect();
+                }
+            }
+            if let Some(data) = map.get("data") {
+                return match data {
+                    serde_json::Value::Array(items) => items.iter().collect(),
+                    serde_json::Value::Object(_) => {
+                        for key in ["devices", "instances", "items"] {
+                            if let Some(serde_json::Value::Array(items)) = data.get(key) {
+                                return items.iter().collect();
+                            }
+                        }
+                        vec![data]
+                    }
+                    _ => Vec::new(),
+                };
+            }
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn status_object(value: &serde_json::Value) -> Option<&serde_json::Value> {
+    let object = value.as_object()?;
+    if let Some(data) = object.get("data") {
+        if data.is_object() {
+            return Some(data);
+        }
+    }
+    Some(value)
+}
+
+fn id_of(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(id) if !id.trim().is_empty() => Some(id.clone()),
+        serde_json::Value::Object(map) => ["id", "instance", "name"]
+            .iter()
+            .find_map(|key| map.get(*key).and_then(serde_json::Value::as_str))
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_string),
+        _ => None,
+    }
+}
+
+fn state_of(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_object()?
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+fn active_state(state: Option<&str>) -> bool {
+    match state {
+        None => true,
+        Some(state) => matches!(
+            state.trim().to_ascii_lowercase().as_str(),
+            "running" | "active" | "online" | "ready"
+        ),
+    }
+}
+
+fn engine_of(value: &serde_json::Value) -> DeviceEngine {
+    match value
+        .as_object()
+        .and_then(|object| object.get("engine"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("lite") => DeviceEngine::Lite,
+        _ => DeviceEngine::Standard,
+    }
+}
+
+fn has_port_field(value: &serde_json::Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.contains_key("adb_port") || object.contains_key("port"))
+}
+
+fn serial_of(value: &serde_json::Value) -> Option<String> {
+    let object = value.as_object()?;
+    for key in ["adb_serial", "serial", "endpoint"] {
+        if let Some(serial) = object.get(key).and_then(serde_json::Value::as_str) {
+            let serial = serial.trim();
+            if !serial.is_empty() {
+                return Some(serial.to_string());
+            }
+        }
+    }
+    for key in ["adb_port", "port"] {
+        let Some(port) = object.get(key) else {
+            continue;
+        };
+        let port = port
+            .as_u64()
+            .or_else(|| port.as_str().and_then(|text| text.trim().parse::<u64>().ok()))
+            .unwrap_or(0);
+        if (1..=65535).contains(&port) {
+            return Some(format!("127.0.0.1:{port}"));
+        }
+    }
+    None
+}
+
+fn run_json(exe: &Path, args: &[&str], timeout_secs: u64) -> Option<serde_json::Value> {
+    let mut command = Command::new(exe);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::processext::hide_window(&mut command);
+    let mut child = command.spawn().ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs.max(1));
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(_) => return None,
+        }
+    }
+    let output = child.wait_with_output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_json_stdout(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_json_stdout(text: &str) -> Option<serde_json::Value> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_str(trimmed) {
+        return Some(value);
+    }
+    for line in trimmed.lines().rev() {
+        let line = line.trim();
+        if line.starts_with('{') || line.starts_with('[') {
+            if let Ok(value) = serde_json::from_str(line) {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,6 +767,74 @@ mod tests {
         let missing = root.join("missing.exe");
         assert_eq!(locate(Some(&missing), Some(&project), None), Some(exe));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn devices_list_json_extracts_dynamic_ports_and_ignores_engines_without_adb() {
+        let value: serde_json::Value = serde_json::from_str(
+            r#"[
+                {"id":"phone1","state":"running","provider":"remu","engine":"standard","adb_port":41001},
+                {"id":"phone2","state":"running","provider":"remu","engine":"standard","adb_serial":"127.0.0.1:41002"},
+                {"id":"stopped","state":"stopped","adb_port":41003},
+                {"id":"lite1","state":"running","provider":"remu","engine":"lite"}
+            ]"#,
+        )
+        .unwrap();
+        let (endpoints, ids) = collect_device_entries(&value);
+        assert_eq!(ids, vec!["phone1", "phone2", "lite1"]);
+        assert_eq!(endpoints.len(), 2);
+        assert_eq!(endpoints[0].serial.as_deref(), Some("127.0.0.1:41001"));
+        assert_eq!(endpoints[0].engine, DeviceEngine::Standard);
+        assert_eq!(endpoints[1].serial.as_deref(), Some("127.0.0.1:41002"));
+    }
+
+    #[test]
+    fn live_instance_status_updates_ports_and_drops_shutdown_instances() {
+        let mut endpoints = vec![RemuEndpoint::from_engine(
+            "phone1",
+            DeviceEngine::Standard,
+            Some("127.0.0.1:41001".to_string()),
+        )];
+        // A live instance keeps its endpoint when status confirms running.
+        let running: serde_json::Value = serde_json::from_str(
+            r#"{"id":"phone1","state":"running","adb_port":41001}"#,
+        )
+        .unwrap();
+        apply_instance_status(&mut endpoints, "phone1", &running);
+        assert_eq!(endpoints.len(), 1);
+        assert_eq!(endpoints[0].serial.as_deref(), Some("127.0.0.1:41001"));
+
+        // Shutdown or stale metadata removes the endpoint.
+        let stopped: serde_json::Value = serde_json::from_str(
+            r#"{"id":"phone1","state":"stopped","adb_port":41001}"#,
+        )
+        .unwrap();
+        apply_instance_status(&mut endpoints, "phone1", &stopped);
+        assert!(endpoints.is_empty());
+
+        // Running without a bound port has no ADB endpoint yet.
+        let no_port: serde_json::Value =
+            serde_json::from_str(r#"{"id":"phone1","state":"running","adb_port":0}"#)
+                .unwrap();
+        endpoints.push(RemuEndpoint::from_engine(
+            "phone1",
+            DeviceEngine::Standard,
+            Some("127.0.0.1:41001".to_string()),
+        ));
+        apply_instance_status(&mut endpoints, "phone1", &no_port);
+        assert!(endpoints.is_empty());
+    }
+
+    #[test]
+    fn status_envelope_data_object_is_unwrapped() {
+        let mut endpoints = Vec::new();
+        let value: serde_json::Value = serde_json::from_str(
+            r#"{"protocol":1,"ok":true,"data":{"id":"phone1","state":"running","adb_port":42000}}"#,
+        )
+        .unwrap();
+        apply_instance_status(&mut endpoints, "phone1", &value);
+        assert_eq!(endpoints.len(), 1);
+        assert_eq!(endpoints[0].serial.as_deref(), Some("127.0.0.1:42000"));
     }
 
     #[test]

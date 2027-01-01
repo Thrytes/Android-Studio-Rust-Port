@@ -1,0 +1,15 @@
+id = "license-header-check"
+name = "License Header Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.license-header-check]
+label = "License Header"
+command = "rstudio-devtools license-header-check {project}"
+requires = ["project"]
+
+[contributes.run.license-header-check]
+label = "License Header"
+command = "rstudio-devtools license-header-check {project}"
+requires = ["project"]

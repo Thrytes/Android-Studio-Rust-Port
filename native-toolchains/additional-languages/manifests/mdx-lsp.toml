@@ -1,0 +1,16 @@
+id = "mdx-lsp"
+name = "MDX"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+mdx = "mdx"
+
+[contributes.lsp.mdx]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.mdx]
+keywords = ["import", "export", "const", "function", "return", "default"]
+comment = "slash"

@@ -1,0 +1,15 @@
+id = "stylelint"
+name = "Stylelint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.stylelint]
+label = "Stylelint"
+command = "rstudio-devtools stylelint {project}"
+requires = ["project"]
+
+[contributes.run.stylelint]
+label = "Stylelint"
+command = "rstudio-devtools stylelint {project}"
+requires = ["project"]

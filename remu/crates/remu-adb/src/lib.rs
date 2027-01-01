@@ -12,11 +12,29 @@ use std::{
 /// Default port for the local developer profile.
 pub const DEFAULT_PORT: u16 = 15555;
 
+/// Finds the first available loopback TCP port starting at `start` (stepping by 2
+/// to follow Android emulator odd-port conventions).
+pub fn pick_free_port(start: u16) -> Option<u16> {
+    let mut port = if start.is_multiple_of(2) {
+        start.saturating_add(1)
+    } else {
+        start
+    };
+    for _ in 0..128 {
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return Some(port);
+        }
+        port = port.checked_add(2)?;
+    }
+    None
+}
+
 /// A single local ADB target. Never falls back to the first attached device.
 #[derive(Debug, Clone)]
 pub struct Adb {
     program: PathBuf,
     serial: String,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 fn validate(value: &str) -> io::Result<()> {
@@ -59,6 +77,11 @@ fn reply(mut cmd: Command) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
 }
 
+mod apk;
+mod capture;
+pub use apk::{check_apk_abis, inspect_apks};
+pub use capture::BoundedCommand;
+
 impl Adb {
     /// Select platform-tools from REMU_ADB or PATH.
     pub fn new(port: u16) -> Self {
@@ -67,7 +90,16 @@ impl Adb {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| "adb".into()),
             serial: format!("127.0.0.1:{port}"),
+            cancel: None,
         }
+    }
+    /// Cancel a running local install or developer command. Already committed guest actions remain effective.
+    pub fn with_cancellation(
+        mut self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.cancel = Some(flag);
+        self
     }
     /// Device identifier for other development tools.
     pub fn serial(&self) -> &str {
@@ -165,11 +197,14 @@ impl Adb {
                 "expected an APK file",
             ));
         }
-        let output = self
-            .command()
-            .args(["install", "--no-incremental", "-r"])
-            .arg(apk)
-            .output()?;
+        check_apk_abis(std::slice::from_ref(&apk))?;
+        let output = capture::capture(
+            self.command()
+                .args(["install", "--no-incremental", "-r"])
+                .arg(apk),
+            self.cancel.as_deref(),
+            false,
+        )?;
         let combined = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -190,6 +225,7 @@ impl Adb {
                 "expected at least one APK file for split install",
             ));
         }
+        let mut canonical = Vec::with_capacity(paths.len());
         let mut cmd = self.command();
         cmd.args(["install-multiple", "--no-incremental", "-r"]);
         for path in paths {
@@ -200,9 +236,13 @@ impl Adb {
                     format!("expected an APK file: {}", path.display()),
                 ));
             }
+            canonical.push(apk);
+        }
+        check_apk_abis(&canonical)?;
+        for apk in canonical {
             cmd.arg(apk);
         }
-        let output = cmd.output()?;
+        let output = capture::capture(&mut cmd, self.cancel.as_deref(), false)?;
         let combined = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -243,13 +283,18 @@ impl Adb {
                 "expected a local file",
             ));
         }
-        if remote.is_empty() || remote.contains(['\0', '\r', '\n']) {
+        if remote.is_empty() || remote.starts_with('-') || remote.contains(['\0', '\r', '\n']) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid remote destination path",
             ));
         }
-        let output = self.command().arg("push").arg(src).arg(remote).output()?;
+        let output = self
+            .command()
+            .arg("push")
+            .arg(src)
+            .arg(remote)
+            .bounded_output()?;
         let combined = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -266,13 +311,18 @@ impl Adb {
     }
     /// Pull a remote guest file to a local host path.
     pub fn pull_file(&self, remote: &str, local: &Path) -> io::Result<String> {
-        if remote.is_empty() || remote.contains(['\0', '\r', '\n']) {
+        if remote.is_empty() || remote.starts_with('-') || remote.contains(['\0', '\r', '\n']) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid remote source path",
             ));
         }
-        let output = self.command().arg("pull").arg(remote).arg(local).output()?;
+        let output = self
+            .command()
+            .arg("pull")
+            .arg(remote)
+            .arg(local)
+            .bounded_output()?;
         let combined = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -361,7 +411,7 @@ impl Adb {
                 "android:mock_location",
                 "allow",
             ])
-            .output();
+            .bounded_output();
         let _ = self
             .command()
             .args(["shell", "cmd", "location", "set-location-enabled", "true"])
@@ -381,7 +431,7 @@ impl Adb {
                 "--accuracy",
                 "1",
             ])
-            .output();
+            .bounded_output();
         checked(
             self.command()
                 .args([
@@ -415,7 +465,7 @@ impl Adb {
                 "remove-test-provider",
                 "gps",
             ])
-            .output()?;
+            .bounded_output()?;
         let _ = self
             .command()
             .args([
@@ -426,7 +476,7 @@ impl Adb {
                 "android:mock_location",
                 "default",
             ])
-            .output()?;
+            .bounded_output()?;
         Ok(())
     }
     /// Launch a package/activity component, waiting for ActivityManager.
@@ -451,6 +501,123 @@ impl Adb {
         validate(activity)?;
         self.install(apk)?;
         self.launch(component)
+    }
+    /// Execute a fixed developer operation. All shell arguments are validated before spawning.
+    pub fn developer(&self, args: &[&str]) -> io::Result<String> {
+        fn bad() -> io::Error {
+            io::Error::new(io::ErrorKind::InvalidInput, "invalid developer arguments")
+        }
+        fn port(p: &str) -> io::Result<String> {
+            let n = p.parse::<u16>().ok().filter(|n| *n != 0).ok_or_else(bad)?;
+            Ok(format!("tcp:{n}"))
+        }
+        let mut cmd = self.command();
+        match args {
+            ["resolve" | "inspect" | "pid", pkg] => {
+                validate(pkg)?;
+                match args[0] {
+                    "resolve" => cmd.args([
+                        "shell",
+                        "cmd",
+                        "package",
+                        "resolve-activity",
+                        "--brief",
+                        "-a",
+                        "android.intent.action.MAIN",
+                        "-c",
+                        "android.intent.category.LAUNCHER",
+                        pkg,
+                    ]),
+                    "inspect" => cmd.args(["shell", "dumpsys", "package", pkg]),
+                    _ => cmd.args(["shell", "pidof", pkg]),
+                };
+            }
+            ["instrument", runner] => {
+                let (pkg, class) = runner.split_once('/').ok_or_else(bad)?;
+                validate(pkg)?;
+                validate(class)?;
+                cmd.args(["shell", "am", "instrument", "-w", "-r", runner]);
+            }
+            ["jdwp"] => {
+                cmd.arg("jdwp");
+            }
+            ["profile-tools"] => {
+                cmd.args([
+                    "shell",
+                    "for t in perfetto dumpsys simpleperf; do which $t; done; true",
+                ]);
+            }
+            ["forward" | "reverse", from, to] => {
+                cmd.args([args[0], "--no-rebind", &port(from)?, &port(to)?]);
+            }
+            ["debug-forward", from, pid] => {
+                let id = pid
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|id| *id != 0)
+                    .ok_or_else(bad)?;
+                cmd.args([
+                    "forward",
+                    "--no-rebind",
+                    &port(from)?,
+                    &format!("jdwp:{id}"),
+                ]);
+            }
+            ["unforward" | "unreverse", from] => {
+                let direction = &args[0][2..];
+                let endpoint = port(from)?;
+                if direction == "forward" {
+                    let list = self.query(&["forward", "--list"])?;
+                    if !list.lines().any(|l| {
+                        l.split_whitespace()
+                            .take(2)
+                            .eq([self.serial(), endpoint.as_str()])
+                    }) {
+                        return Err(bad());
+                    }
+                }
+                cmd.args([direction, "--remove", &endpoint]);
+            }
+            _ => return Err(bad()),
+        }
+        let snapshot = args[0] == "jdwp";
+        let o = capture::capture(&mut cmd, self.cancel.as_deref(), snapshot)?;
+        if snapshot && o.stderr.is_empty() {
+            let mut ids = std::collections::BTreeSet::new();
+            for line in String::from_utf8_lossy(&o.stdout).lines() {
+                ids.insert(
+                    line.trim()
+                        .parse::<u32>()
+                        .map_err(|_| io::Error::other("DEBUGGER_FAILED"))?,
+                );
+            }
+            if ids.is_empty() && !o.status.success() {
+                return Err(io::Error::other("TIMEOUT: no JDWP response"));
+            }
+            return Ok(ids
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        if !o.status.success() {
+            return Err(io::Error::other(text));
+        }
+        if args[0] == "instrument"
+            && (!text.lines().any(|s| s.trim() == "INSTRUMENTATION_CODE: -1")
+                || text.contains("FAILURES!!!")
+                || text.contains("INSTRUMENTATION_FAILED")
+                || text.contains("shortMsg="))
+        {
+            return Err(io::Error::other(format!("TEST_FAILED: {text}")));
+        }
+
+        Ok(text)
     }
     /// List user-installed applications on stdout.
     pub fn list(&self) -> io::Result<()> {
@@ -890,5 +1057,143 @@ mod tests {
         assert!((gpts[0].altitude_m - 12.3).abs() < 1e-6);
         assert!(parse_route_csv("bad").is_err());
         assert!(parse_route_gpx("<trkpt lat=\"x\" lon=\"1\"></trkpt>").is_err());
+    }
+    #[test]
+    fn apk_abi_preflight_allows_java_and_x64_and_rejects_arm64_only() {
+        let make_zip = |name: &str, entries: &[&str]| -> PathBuf {
+            let p = std::env::temp_dir().join(format!("remu_abi_{}_{name}", std::process::id()));
+            let mut cd = Vec::new();
+            let mut data = Vec::new();
+            for entry in entries {
+                let offset = data.len() as u32;
+                let nb = entry.as_bytes();
+                data.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+                data.extend_from_slice(&[0u8; 22]);
+                data.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+                data.extend_from_slice(&0u16.to_le_bytes());
+                data.extend_from_slice(nb);
+
+                cd.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
+                cd.extend_from_slice(&[0u8; 24]);
+                cd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+                cd.extend_from_slice(&[0u8; 12]);
+                cd.extend_from_slice(&offset.to_le_bytes());
+                cd.extend_from_slice(nb);
+            }
+            let cd_off = data.len() as u32;
+            let cd_size = cd.len() as u32;
+            data.extend_from_slice(&cd);
+            data.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+            data.extend_from_slice(&[0u8; 4]);
+            for _ in 0..2 {
+                data.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            }
+            data.extend_from_slice(&cd_size.to_le_bytes());
+            data.extend_from_slice(&cd_off.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            std::fs::write(&p, data).unwrap();
+            p
+        };
+        let java_only = make_zip("java.apk", &["AndroidManifest.xml", "classes.dex"]);
+        let x64_only = make_zip("x64.apk", &["classes.dex", "lib/x86_64/libfoo.so"]);
+        let multi = make_zip(
+            "multi.apk",
+            &["lib/arm64-v8a/libfoo.so", "lib/x86_64/libfoo.so"],
+        );
+        let arm_only = make_zip("arm.apk", &["classes.dex", "lib/arm64-v8a/libfoo.so"]);
+        let bad_zip = std::env::temp_dir().join(format!("remu_abi_{}_bad.apk", std::process::id()));
+        std::fs::write(&bad_zip, b"not-a-zip").unwrap();
+
+        assert!(check_apk_abis(std::slice::from_ref(&java_only)).is_ok());
+        assert!(check_apk_abis(std::slice::from_ref(&x64_only)).is_ok());
+        assert!(check_apk_abis(std::slice::from_ref(&multi)).is_ok());
+        let err = check_apk_abis(std::slice::from_ref(&arm_only))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("INSTALL_FAILED_NO_MATCHING_ABIS") && err.contains("arm64-v8a"));
+        // Split APK set combining base + x86_64 split is allowed.
+        assert!(check_apk_abis(&[java_only.clone(), x64_only.clone()]).is_ok());
+        // Invalid ZIP is distinct from a managed-only APK.
+        assert!(check_apk_abis(std::slice::from_ref(&bad_zip)).is_err());
+
+        let dup = make_zip("dup.apk", &["classes.dex", "classes.dex"]);
+        let false_paths = make_zip(
+            "notlib.apk",
+            &[
+                "assets/lib/arm64/libx.so",
+                "lib/arm64/foo/bar.so",
+                "lib/x86_64/notes.so",
+            ],
+        );
+        assert_eq!(
+            inspect_apks(std::slice::from_ref(&false_paths)).unwrap(),
+            "NO_NATIVE_LIBRARIES"
+        );
+        assert!(check_apk_abis(&[x64_only.clone(), dup.clone()]).is_err());
+        let bytes = std::fs::read(&x64_only).unwrap();
+        let end = bytes.len() - 22;
+        let cd = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        for pos in [0, 30, cd, cd + 28, end + 12, end + 16, end + 20] {
+            let mut data = bytes.clone();
+            data[pos] ^= 1;
+            std::fs::write(&bad_zip, &data).unwrap();
+            assert!(
+                inspect_apks(std::slice::from_ref(&bad_zip)).is_err(),
+                "offset {pos}"
+            );
+        }
+        let mut data = bytes.clone();
+        data[end + 8..end + 12].fill(255);
+        std::fs::write(&bad_zip, &data).unwrap();
+        assert_eq!(
+            inspect_apks(std::slice::from_ref(&bad_zip))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Unsupported
+        );
+        let mut data = bytes;
+        data[end + 20] = 4;
+        data.extend_from_slice(b"PK\x05\x06");
+        std::fs::write(&bad_zip, &data).unwrap();
+        assert_eq!(
+            inspect_apks(std::slice::from_ref(&bad_zip)).unwrap(),
+            "COMPATIBLE"
+        );
+        for p in [
+            java_only,
+            x64_only,
+            multi,
+            arm_only,
+            bad_zip,
+            dup,
+            false_paths,
+        ] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn developer_requests_validate_before_spawn() {
+        let adb = Adb::new(12345);
+        for bad in [
+            &["resolve", "a;b"][..],
+            &["instrument", "pkg/$(id)"],
+            &["reverse", "0", "22"],
+            &["debug-forward", "1234", "0"],
+            &["unforward", "-1"],
+        ] {
+            assert_eq!(
+                adb.developer(bad).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            )
+        }
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        assert_eq!(
+            adb.with_cancellation(flag)
+                .developer(&["jdwp"])
+                .unwrap_err()
+                .to_string(),
+            "CANCELLED"
+        );
     }
 }

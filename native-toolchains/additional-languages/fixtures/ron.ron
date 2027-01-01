@@ -1,0 +1,5 @@
+// RON config
+(
+    title: "Rust Studio",
+    window_width: 1280,
+)

@@ -1,0 +1,16 @@
+id = "purescript-lsp"
+name = "PureScript"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+purs = "purescript"
+
+[contributes.lsp.purescript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.purs]
+keywords = ["module", "where", "import", "data", "newtype", "type", "class", "instance", "derive", "do", "let", "in", "case", "of", "if", "then", "else", "forall"]
+comment = "dash"

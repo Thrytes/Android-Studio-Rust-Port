@@ -149,8 +149,29 @@ impl Backend for Native {
     fn unmap_ring(&mut self, id: u32, slot: Slot) -> Result<()> {
         self.revoke(id, slot)
     }
+    fn needs_notification(&self, id: u32) -> bool {
+        self.live_aperture.is_some()
+            && self
+                .rings
+                .get(&id)
+                .is_some_and(shared::Ring::sleeping_with_input)
+    }
     fn asg(&mut self, ctx: u32, id: u32, op: asg::Operation) -> Result<()> {
         self.notify(ctx, id, op)
+    }
+    fn submit_raw(&mut self, ctx: u32, payload: &[u8]) -> Result<()> {
+        if payload.is_empty() || payload.len() > 64 || !payload.len().is_multiple_of(4) {
+            return Err("invalid raw submit length".into());
+        }
+        let mut buf = payload.to_vec();
+        let mut cmd = Command {
+            ctx,
+            size: buf.len() as u32,
+            cmd: buf.as_mut_ptr(),
+            ..Default::default()
+        };
+        // SAFETY: validated gfxstream sync/placeholder command, copied synchronously.
+        check("submit_raw", unsafe { (self.api().submit_cmd)(&mut cmd) })
     }
     fn begin_fence(&mut self, key: FenceKey) -> Result<()> {
         let mut f = Fence {

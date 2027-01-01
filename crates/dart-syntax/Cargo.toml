@@ -1,0 +1,8 @@
+[package]
+name = "dart-syntax"
+version = "0.1.0"
+edition = "2021"
+description = "Original Rust-native Dart 3 lexer, lossless CST, error-recovering parser, position index, and formatter."
+license = "MIT OR Apache-2.0"
+
+[dependencies]

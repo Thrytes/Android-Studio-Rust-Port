@@ -1,0 +1,15 @@
+id = "android-resource-names"
+name = "Android Resource Name Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.android-resource-names]
+label = "Resource Names"
+command = "rstudio-devtools android-resource-names {project}"
+requires = ["project"]
+
+[contributes.run.android-resource-names]
+label = "Resource Names"
+command = "rstudio-devtools android-resource-names {project}"
+requires = ["project"]

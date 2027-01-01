@@ -1,0 +1,15 @@
+id = "fd-find"
+name = "fd File Finder"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.fd-find]
+label = "fd"
+command = "rstudio-devtools fd {project}"
+requires = ["project"]
+
+[contributes.run.fd-find]
+label = "fd"
+command = "rstudio-devtools fd {project}"
+requires = ["project"]

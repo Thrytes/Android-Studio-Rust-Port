@@ -1,0 +1,15 @@
+id = "android-strings-lint"
+name = "Android Strings Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.android-strings-lint]
+label = "Strings Lint"
+command = "rstudio-devtools android-strings-lint {project}"
+requires = ["project"]
+
+[contributes.run.android-strings-lint]
+label = "Strings Lint"
+command = "rstudio-devtools android-strings-lint {project}"
+requires = ["project"]

@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Virtio devices and transports for the remu Android emulator"
 
 [features]
+balloon-lab = []
 gpu-lab = ["remu-gpu/gpu-lab"]
 
 [dev-dependencies]

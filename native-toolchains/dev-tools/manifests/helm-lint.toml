@@ -1,0 +1,15 @@
+id = "helm-lint"
+name = "Helm Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.helm-lint]
+label = "Helm lint"
+command = "rstudio-devtools helm-lint {project}"
+requires = ["project"]
+
+[contributes.run.helm-lint]
+label = "Helm lint"
+command = "rstudio-devtools helm-lint {project}"
+requires = ["project"]

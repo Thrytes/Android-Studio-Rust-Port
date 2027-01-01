@@ -1,0 +1,15 @@
+id = "sql-injection-lint"
+name = "SQL Interpolation Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-injection-lint]
+label = "SQLi Lint"
+command = "rstudio-devtools sql-injection-lint {project}"
+requires = ["project"]
+
+[contributes.run.sql-injection-lint]
+label = "SQLi Lint"
+command = "rstudio-devtools sql-injection-lint {project}"
+requires = ["project"]

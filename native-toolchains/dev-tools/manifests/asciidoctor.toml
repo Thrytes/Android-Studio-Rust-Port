@@ -1,0 +1,15 @@
+id = "asciidoctor"
+name = "Asciidoctor (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.asciidoctor]
+label = "AsciiDoc HTML"
+command = "rstudio-devtools asciidoctor {project}"
+requires = ["project"]
+
+[contributes.run.asciidoctor]
+label = "AsciiDoc HTML"
+command = "rstudio-devtools asciidoctor {project}"
+requires = ["project"]

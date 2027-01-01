@@ -1,0 +1,15 @@
+id = "csv-lint"
+name = "CSV Column Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.csv-lint]
+label = "CSV Lint"
+command = "rstudio-devtools csv-lint {project}"
+requires = ["project"]
+
+[contributes.run.csv-lint]
+label = "CSV Lint"
+command = "rstudio-devtools csv-lint {project}"
+requires = ["project"]

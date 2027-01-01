@@ -4,7 +4,12 @@
 //! set), then waits for one byte or end of input on stdin, which is how real
 //! REMU reads its stop request. It never starts a VM.
 //!
-//! Optional behaviour switches (all env vars, read once at startup):
+//! Discovery subcommands used by Rust Studio's device classifier:
+//! - `devices list --json`      print `FAKE_REMU_DEVICES_JSON` (default `[]`)
+//! - `instances list --json`    print `FAKE_REMU_INSTANCES_JSON` (default `[]`)
+//! - `instances status ID --json` print `FAKE_REMU_STATUS_JSON` or fail
+//!
+//! Optional start behaviour switches (all env vars, read once at startup):
 //! - `FAKE_REMU_FAIL`          print a startup error and exit 3 at once.
 //! - `FAKE_REMU_EXIT_AFTER_MS` exit after N ms even without a stop request;
 //!                             `FAKE_REMU_EXIT_CODE` sets the code (default 0).
@@ -19,6 +24,26 @@ use std::time::Duration;
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["devices", "list", "--json"] => {
+            println!("{}", env::var("FAKE_REMU_DEVICES_JSON").unwrap_or_else(|_| "[]".to_string()));
+            return;
+        }
+        ["instances", "list", "--json"] => {
+            println!("{}", env::var("FAKE_REMU_INSTANCES_JSON").unwrap_or_else(|_| "[]".to_string()));
+            return;
+        }
+        ["instances", "status", _id, "--json"] => {
+            if let Ok(status) = env::var("FAKE_REMU_STATUS_JSON") {
+                println!("{status}");
+                return;
+            }
+            eprintln!("fake-remu: no status fixture");
+            std::process::exit(2);
+        }
+        _ => {}
+    }
     if let Ok(path) = env::var("FAKE_REMU_ARGS") {
         let _ = std::fs::write(&path, args.join(" "));
     }

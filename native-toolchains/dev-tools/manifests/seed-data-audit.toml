@@ -1,0 +1,15 @@
+id = "seed-data-audit"
+name = "SQL Seed Size Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.seed-data-audit]
+label = "Seed Audit"
+command = "rstudio-devtools seed-data-audit {project}"
+requires = ["project"]
+
+[contributes.run.seed-data-audit]
+label = "Seed Audit"
+command = "rstudio-devtools seed-data-audit {project}"
+requires = ["project"]

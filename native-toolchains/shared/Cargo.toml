@@ -1,0 +1,17 @@
+[package]
+name = "rstudio-toolchain"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio native toolchains: shared source/diagnostics and the headless language-server."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio_toolchain"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rstudio-native-lsp"
+path = "src/bin/rstudio-native-lsp.rs"
+
+[dependencies]
+serde_json = "1.0.154"

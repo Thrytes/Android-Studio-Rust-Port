@@ -1,0 +1,15 @@
+id = "tsc"
+name = "TypeScript (tsc)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.tsc]
+label = "tsc --noEmit"
+command = "rstudio-devtools tsc {project}"
+requires = ["project"]
+
+[contributes.run.tsc]
+label = "tsc --noEmit"
+command = "rstudio-devtools tsc {project}"
+requires = ["project"]

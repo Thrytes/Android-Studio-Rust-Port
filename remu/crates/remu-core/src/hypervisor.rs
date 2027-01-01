@@ -93,6 +93,17 @@ impl VmConfig {
         self
     }
 
+    /// Validate the currently supported partition sizes before native setup.
+    /// Multi-processor partitions are for backend diagnostics only.
+    pub fn validate_processor_count(&self) -> crate::error::Result<u32> {
+        match self.processor_count {
+            n @ (1 | 2 | 4) => Ok(n),
+            n => Err(crate::error::Error::invalid_config(format!(
+                "unsupported processor_count {n}, expected 1, 2 or 4"
+            ))),
+        }
+    }
+
     /// Enables or disables local APIC emulation.
     pub fn with_local_apic(mut self, local_apic: bool) -> Self {
         self.local_apic = local_apic;
@@ -109,6 +120,10 @@ pub struct InterruptRequest {
     pub destination: u32,
     /// Whether the interrupt is level-triggered instead of edge-triggered.
     pub level_triggered: bool,
+    /// Use xAPIC logical addressing instead of a physical ID.
+    pub logical: bool,
+    /// Ask the LAPIC fabric to choose the lowest priority target.
+    pub lowest_priority: bool,
 }
 
 impl InterruptRequest {
@@ -118,6 +133,8 @@ impl InterruptRequest {
             vector,
             destination: 0,
             level_triggered: false,
+            logical: false,
+            lowest_priority: false,
         }
     }
 }
@@ -173,6 +190,22 @@ pub trait Hypervisor {
 /// Memory regions are owned by the VM. Calling [`VirtualMachine::shutdown`] (or
 /// dropping the VM) releases every mapping and the underlying partition.
 pub trait VirtualMachine {
+    /// Configured virtual processor count for firmware and boot.
+    fn processor_count(&self) -> u32 {
+        1
+    }
+
+    /// A boot runner presenting one exit at a time. A multi-VP backend
+    /// must quiesce *all* runners before returning to the device loop.
+    fn create_boot_cpu(&mut self) -> Result<Box<dyn VirtualCpu>> {
+        if self.processor_count() != 1 {
+            return Err(crate::Error::invalid_config(
+                "backend lacks SMP boot support",
+            ));
+        }
+        self.create_vcpu(0)
+    }
+
     /// Allocates host memory and maps it into the guest physical address space.
     ///
     /// The range must be page aligned and must not overlap an existing region.
@@ -200,6 +233,37 @@ pub trait VirtualMachine {
     /// Fails with [`crate::Error::ResourceBusy`] if virtual CPU handles are still
     /// alive. Calling it more than once is harmless.
     fn shutdown(&mut self) -> Result<()>;
+
+    /// Explicitly enables guarded page-level reclamation on a mapped RAM region.
+    fn enable_reclaimable_ram(&mut self, _gpa: GuestAddress, _size: u64) -> Result<()> {
+        Err(crate::Error::invalid_config(
+            "backend does not support reclaimable RAM",
+        ))
+    }
+
+    /// Reclaims `[gpa, gpa + len)` pages with DMA-pin and vCPU exclusion.
+    fn reclaim_pages(
+        &mut self,
+        _gpa: GuestAddress,
+        _len: u64,
+        _dma: &crate::DmaRegistry,
+    ) -> Result<()> {
+        Err(crate::Error::invalid_config(
+            "backend does not support page reclamation",
+        ))
+    }
+
+    /// Restores `[gpa, gpa + len)` pages with zeroed backing and original permissions.
+    fn restore_pages(
+        &mut self,
+        _gpa: GuestAddress,
+        _len: u64,
+        _dma: &crate::DmaRegistry,
+    ) -> Result<()> {
+        Err(crate::Error::invalid_config(
+            "backend does not support page restoration",
+        ))
+    }
 }
 
 /// A single virtual CPU.
@@ -228,6 +292,46 @@ pub trait VirtualCpu {
     /// caller is responsible for not injecting into a guest that cannot
     /// receive interrupts (for example while `IF` is clear).
     fn request_interrupt(&mut self, request: InterruptRequest) -> Result<()>;
+
+    /// Native canceled completions from SMP workers, excluding inline execution.
+    fn worker_cancellations(&self) -> u64 {
+        0
+    }
+
+    /// Optional aggregated SMP cancellation/quiescence summary (empty on 1 VP).
+    fn smp_stats(&self) -> String {
+        String::new()
+    }
+
+    /// Runs SMP workers without automatically quiescing peers on return.
+    ///
+    /// Returns `Ok(None)` on backends or states (1 VP, pre-SIPI BSP-only) that
+    /// should use the normal [`Self::run`] path. Callers MUST invoke
+    /// [`Self::quiesce`] before any global operation (`VmMemory`, `host_notify`,
+    /// LAPIC snapshots, mapping changes, reset, or shutdown).
+    fn run_selective(&mut self) -> Result<Option<ExitReason>> {
+        Ok(None)
+    }
+
+    /// Stops all peer SMP workers outside guest execution. No-op on 1 VP.
+    fn quiesce(&mut self) {}
+
+    /// Fallible, deadline-bounded SMP quiescence barrier.
+    ///
+    /// Fails closed if any worker disconnects or fails to return before the
+    /// deadline so callers never proceed with GPA unmapping or teardown while
+    /// a vCPU may still execute.
+    fn try_quiesce(&mut self) -> Result<()> {
+        self.quiesce();
+        Ok(())
+    }
+
+    /// Sample a parked LAPIC. A failed read must never look like an idle vector.
+    fn is_vector_busy(&mut self, _apic_id: u32, _vector: u8) -> Result<bool> {
+        Err(crate::error::Error::invalid_config(
+            "LAPIC snapshot unavailable",
+        ))
+    }
 
     /// Emulates the instruction that caused the last memory-access exit,
     /// dispatching the guest memory operation through `dispatcher`.

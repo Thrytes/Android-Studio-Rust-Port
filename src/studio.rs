@@ -72,6 +72,7 @@ impl Drop for Studio {
 fn run_emulator_probe(
     adb: Option<PathBuf>,
     remu: Option<String>,
+    remu_exe: Option<PathBuf>,
     boot_serials: Vec<String>,
     resolve_avds: bool,
 ) -> EmulatorProbeResult {
@@ -94,14 +95,12 @@ fn run_emulator_probe(
         boot: Vec::new(),
     };
     match crate::adb::ensure_adb_running(&adb) {
-        Ok(_) => match crate::adb::devices_long(&adb) {
-            Ok(output) => {
-                let mut devices = crate::devices::parse_devices(&output);
+        Ok(_) => match crate::devices::discover(&adb, remu_exe.as_deref(), remu.as_deref()) {
+            Ok(mut devices) => {
                 if resolve_avds {
-                    for device in devices
-                        .iter_mut()
-                        .filter(|device| device.kind == crate::devices::DeviceKind::Emulator)
-                    {
+                    for device in devices.iter_mut().filter(|device| {
+                        device.provider == crate::devices::DeviceProvider::AndroidEmulator
+                    }) {
                         if let Ok(output) = crate::adb::avd_name(&adb, &device.serial) {
                             device.avd = crate::devices::avd_name_from_console(&output);
                         }
@@ -880,6 +879,31 @@ impl Document {
             anchor: 0,
             language: None,
         })
+    }
+
+    /// Create a buffer from text without reading disk.
+    ///
+    /// The buffer starts dirty: its saved copy is empty, so a later save
+    /// requires an explicit overwrite. Used for live-session snapshots and
+    /// other in-memory documents that have no trustworthy disk baseline.
+    pub fn from_text(
+        path: &Path,
+        text: String,
+        encoding: crate::encoding::Encoding,
+    ) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            id: next_document_id(),
+            version: 1,
+            encoding,
+            saved_text: String::new(),
+            mirror: text.clone(),
+            text,
+            history: EditHistory::new(),
+            caret: 0,
+            anchor: 0,
+            language: None,
+        }
     }
 
     pub fn dirty(&self) -> bool {
@@ -1922,6 +1946,8 @@ pub enum BuildTab {
     Preview,
     TestResults,
     Logcat,
+    DartDebug,
+    FlutterPreview,
 }
 
 /// A text transformation from the editor's line commands.
@@ -3326,6 +3352,8 @@ pub struct Studio {
     pub catalog_verified: HashMap<String, String>,
     /// Server/manifest fingerprint recorded at verification time per plugin.
     catalog_verification_fingerprints: HashMap<String, String>,
+    /// In-flight batch "Verify all" worker channel: `(ok_count, fail_count, verified_entries, elapsed_ms)`.
+    verify_all_rx: Option<Receiver<(usize, usize, Vec<(String, String, String)>, u128)>>,
     /// Import from VS Code wizard state.
     pub vscode_import_open: bool,
     pub vscode_import_path: String,
@@ -3532,6 +3560,8 @@ pub struct Studio {
     pub lsp_error: Option<String>,
     /// Language of the running language server, when one is up.
     lsp_serving: Option<String>,
+    /// Identity of the plugin server that owns `lsp` (plugin, command, args).
+    lsp_provider: Option<String>,
     /// Text last sent to the language server, per document.
     lsp_sent: HashMap<PathBuf, String>,
     /// Local inspection diagnostics per document, refreshed on every change.
@@ -4635,6 +4665,14 @@ pub struct Studio {
     pub(crate) dap_language: Option<String>,
     /// Bounded adapter `output` event lines, newest last.
     pub dap_output: Vec<String>,
+    /// Live native `dart-rust-dap` debug session for `BuildTab::DartDebug`.
+    pub dart_dap: Option<crate::dart_dap_client::DartDapClient>,
+    /// Last program path started in `BuildTab::DartDebug` (enables Restart).
+    pub dart_debug_program: Option<PathBuf>,
+    /// Last error from launching or controlling `dart-rust-dap`.
+    pub dart_debug_error: Option<String>,
+    /// Live `flutter-render` preview state for `BuildTab::FlutterPreview`.
+    pub flutter_preview: crate::dart_preview::FlutterPreviewState,
     /// Binary file shown as a hex dump instead of an editor tab.
     pub hex_view: Option<(PathBuf, String)>,
     /// On-disk stamps of open tabs, to notice outside edits.
@@ -5251,6 +5289,7 @@ impl Studio {
             catalog_setup: None,
             catalog_verified,
             catalog_verification_fingerprints,
+            verify_all_rx: None,
             vscode_import_open: false,
             vscode_import_path: String::new(),
             vscode_import_plan: None,
@@ -5384,6 +5423,7 @@ impl Studio {
             lsp_enabled: crate::kotlin_lsp::enabled(),
             lsp_error: None,
             lsp_serving: None,
+            lsp_provider: None,
             lsp_sent: HashMap::new(),
             local_diagnostics: HashMap::new(),
             inspection_hits: Vec::new(),
@@ -6131,6 +6171,10 @@ impl Studio {
             dap_pending: Vec::new(),
             dap_language: None,
             dap_output: Vec::new(),
+            dart_dap: None,
+            dart_debug_program: None,
+            dart_debug_error: None,
+            flutter_preview: crate::dart_preview::FlutterPreviewState::new(),
             hex_view: None,
             disk_stamps: HashMap::new(),
             project_stamps: Arc::new(Vec::new()),
@@ -7183,6 +7227,40 @@ impl Studio {
             None
         };
         let Some(name) = reference else {
+            // Generalized Android resource Go to Declaration for all 9 resource
+            // kinds (`drawable`, `layout`, `id`/`@+id/`, `color`, `style`, `dimen`,
+            // `bool`, `integer`) across multi-module `res/` and qualifiers.
+            if matches!(ext.as_str(), "xml" | "java" | "kt") {
+                if let Some((kind, res_name)) =
+                    crate::resources::resource_ref_at(&doc.text, offset)
+                {
+                    if let Some(root) = self.project.clone() {
+                        let decls = crate::resources::find_resource_declarations(
+                            &root, &kind, &res_name,
+                        );
+                        if let Some(first) = decls.first() {
+                            self.open_at_line(&first.file, first.line);
+                            if decls.len() > 1 {
+                                let quals: Vec<&str> =
+                                    decls.iter().map(|d| d.qualifier.as_str()).collect();
+                                self.banner = Some(Banner::Info(format!(
+                                    "Opened {kind}/{res_name} ({}); {} qualifier(s) found: {}.",
+                                    first.qualifier,
+                                    decls.len(),
+                                    quals.join(", ")
+                                )));
+                            }
+                            return Ok(());
+                        } else {
+                            let msg = format!(
+                                "No declaration found for Android resource {kind}/{res_name}."
+                            );
+                            self.banner = Some(Banner::Error(msg.clone()));
+                            return Err(msg);
+                        }
+                    }
+                }
+            }
             // No local resource reference: try the Java/Kotlin interop names
             // (getFoo() <-> foo) before asking the language server.
             if (ext == "java" || ext == "kt") && self.goto_interop_declaration(path, offset) {
@@ -7426,10 +7504,10 @@ impl Studio {
     }
 
     fn lsp_did_open(&mut self, path: &Path, text: &str) {
-        let language = if crate::lsp::language_id(path) == Some("kotlin") {
-            if !self.lsp_enabled {
-                return;
-            }
+        // The built-in Kotlin server is opt-in (RUSTUDIO_KOTLIN_LSP). When it
+        // is off, a `.kt` file must still reach an installed plugin provider,
+        // such as the native `kotlin-lsp` catalog plugin.
+        let language = if crate::lsp::language_id(path) == Some("kotlin") && self.lsp_enabled {
             if self.lsp_serving.as_deref() != Some("kotlin") {
                 self.stop_lsp();
                 self.lsp_serving = Some("kotlin".to_string());
@@ -7443,6 +7521,9 @@ impl Studio {
         } else {
             return;
         };
+        if self.lsp_sent.get(path).map(String::as_str) == Some(text) {
+            return;
+        }
         let Some(client) = self.lsp.as_ref() else {
             return;
         };
@@ -7474,18 +7555,41 @@ impl Studio {
     /// Drop the running client; `LspClient::drop` kills the child.
     fn stop_lsp(&mut self) {
         self.lsp = None;
+        self.lsp_provider = None;
         self.lsp_sent.clear();
     }
 
+    /// Stable identity of a plugin server, so a provider replacement restarts
+    /// even when the language id is unchanged.
+    fn server_provider_key(server: &crate::pluginregistry::ServerSpec) -> String {
+        format!(
+            "{}|{}|{}|{}",
+            server.plugin,
+            server.language,
+            server.command,
+            server.args.join("\u{1f}")
+        )
+    }
+
     /// Start the registry server for `server.language`, restarting the client
-    /// when another language was being served.
+    /// when another language or another provider for the same language was
+    /// being served.
     fn ensure_plugin_lsp(&mut self, server: &crate::pluginregistry::ServerSpec) {
-        if self.lsp.is_some() && !self.lsp_restarts_for(&server.language) {
+        let provider = Self::server_provider_key(server);
+        if self.lsp.is_some()
+            && !self.lsp_restarts_for(&server.language)
+            && self.lsp_provider.as_deref() == Some(provider.as_str())
+        {
             return;
         }
         self.stop_lsp();
         self.lsp_serving = Some(server.language.clone());
+        self.lsp_provider = Some(provider);
         if let Err(message) = self.require_plugin_capability(&server.plugin, "project-read") {
+            self.lsp_error = Some(message);
+            return;
+        }
+        if let Err(message) = self.require_plugin_capability(&server.plugin, "spawn") {
             self.lsp_error = Some(message);
             return;
         }
@@ -7797,7 +7901,7 @@ impl Studio {
     /// get completion, hover, definition and the rest from their own server.
     fn lsp_language_for(&self, path: &Path) -> Option<String> {
         self.lsp.as_ref()?;
-        if crate::lsp::language_id(path) == Some("kotlin") {
+        if crate::lsp::language_id(path) == Some("kotlin") && self.lsp_enabled {
             return Some("kotlin".to_string());
         }
         let server = self.plugin_lsp_for(path)?;
@@ -8173,8 +8277,74 @@ impl Studio {
     /// Reformat the active document with server edits, as one undo step
     /// (Ctrl+Alt+L).
     pub fn lsp_format_active(&mut self) -> Result<(), String> {
-        // JSON and XML are formatted locally: there is no server for them.
         let extension = self.doc().map(|doc| doc.extension()).unwrap_or_default();
+        // A running plugin server that serves this file and advertises
+        // formatting owns the edit, before the local JSON/XML formatters.
+        let plugin_route = {
+            let Some(doc) = self.doc() else {
+                return Ok(());
+            };
+            let path = doc.path.clone();
+            let has_selection = doc.caret.min(doc.anchor) != doc.caret.max(doc.anchor);
+            match self.plugin_lsp_for(&path).cloned() {
+                Some(server)
+                    if self.lsp_serving.as_deref() == Some(server.language.as_str()) =>
+                {
+                    self.lsp.as_ref().and_then(|client| {
+                        let caps = client.capabilities();
+                        let document = caps.supports_document_formatting();
+                        let range = caps.supports_range_formatting();
+                        Some((path.clone(), document, range, has_selection))
+                    })
+                }
+                _ => None,
+            }
+        };
+        if let Some((path, document, range, has_selection)) = plugin_route {
+            let edits = {
+                let Some(client) = self.lsp.as_ref() else {
+                    return Ok(());
+                };
+                let Some(doc) = self.doc() else {
+                    return Ok(());
+                };
+                let (start, end) = (doc.caret.min(doc.anchor), doc.caret.max(doc.anchor));
+                if has_selection && range {
+                    // Range-only providers keep their selection semantics; a
+                    // failed range request does not fall back to whole-document.
+                    client
+                        .range_formatting(&path, &doc.text, start, end)
+                        .unwrap_or_default()
+                } else if document {
+                    // A whole-document provider formats the document even
+                    // when the editor has a selection.
+                    client.formatting(&path)?
+                } else {
+                    Vec::new()
+                }
+            };
+            if !edits.is_empty() {
+                let index = self.active_tab;
+                let Some(doc) = self.tabs.get_mut(index) else {
+                    return Ok(());
+                };
+                let old = doc.text.clone();
+                let Some(new) = crate::lsp::apply_text_edits(&old, &edits) else {
+                    return Err("Language server returned an invalid edit range.".to_string());
+                };
+                if new != old {
+                    let before = doc.caret_state();
+                    doc.text = new;
+                    let (caret, anchor) = (doc.caret, doc.anchor);
+                    doc.set_caret(caret, anchor);
+                    let after = doc.caret_state();
+                    doc.record_command(&old, before, after);
+                    self.lsp_did_change(&path);
+                }
+            }
+            return Ok(());
+        }
+        // JSON and XML are formatted locally when no plugin server serves them.
         if extension == "json" {
             return self.format_json_active();
         }
@@ -9442,6 +9612,7 @@ impl Studio {
         }
         self.active_tab = index;
         let path = self.tabs[index].path.clone();
+        let text = self.tabs[index].text.clone();
         let caret = self.tabs[index].caret;
         let anchor = self.tabs[index].anchor;
         self.cursor = line_col_at(&self.tabs[index].text, caret);
@@ -9451,6 +9622,9 @@ impl Studio {
         if changed {
             self.record_history(&path, caret);
             self.remember_tabs();
+            // Switching tabs moves the language server to the new buffer. A
+            // restarted client receives the unsaved buffer text, not disk.
+            self.lsp_did_open(&path, &text);
         }
     }
 
@@ -10563,6 +10737,9 @@ impl Studio {
         }
         // Adapter messages from the DAP reader thread: bounded per frame.
         self.poll_dap_events();
+        if let Some(dart_dap) = self.dart_dap.as_mut() {
+            dart_dap.poll();
+        }
         self.poll_template_job();
         self.poll_catalog_setup();
         self.poll_plugin_discovery();
@@ -10880,11 +11057,12 @@ impl Studio {
                     boot_serials.push(serial.clone());
                 }
             }
+            let remu_exe = self.remu_executable();
             let (tx, rx) = channel();
             self.emulator_checked = Some(std::time::Instant::now());
             self.probe_rx = Some(rx);
             thread::spawn(move || {
-                let result = run_emulator_probe(adb, remu, boot_serials, avd_busy);
+                let result = run_emulator_probe(adb, remu, remu_exe, boot_serials, avd_busy);
                 let _ = tx.send(result);
             });
         }
@@ -11194,10 +11372,35 @@ impl Studio {
     /// Logcat is opened, never on every frame.
     pub fn refresh_devices(&mut self) {
         self.devices_loaded = true;
+        let remu_exe = self.remu_executable();
+        let managed = if self.remu_process_alive {
+            self.remu_serial()
+        } else {
+            None
+        };
         let listed = crate::adb::locate(None).and_then(|adb| {
             // A dead server is restarted once before the list is trusted.
             crate::adb::ensure_adb_running(&adb)?;
-            crate::adb::list_devices(&adb)
+            match crate::devices::discover(&adb, remu_exe.as_deref(), managed.as_deref()) {
+                Ok(infos) => {
+                    self.device_infos = infos;
+                    Ok(self
+                        .device_infos
+                        .iter()
+                        .map(|info| crate::adb::Device {
+                            serial: info.serial.clone(),
+                            state: match info.state {
+                                crate::devices::DeviceState::Online => "device",
+                                crate::devices::DeviceState::Unauthorized => "unauthorized",
+                                crate::devices::DeviceState::Offline => "offline",
+                                _ => "offline",
+                            }
+                            .to_string(),
+                        })
+                        .collect::<Vec<crate::adb::Device>>())
+                }
+                Err(message) => Err(message),
+            }
         });
         match listed {
             Ok(devices) => {
@@ -11660,6 +11863,7 @@ impl Studio {
         // The Dart adapter is a child process too: stop it (and any JDWP
         // session) before the project it belongs to disappears.
         self.stop_debug_session();
+        self.stop_dart_debug();
         // Save the layout of the project being left before clearing it.
         self.remember_layout();
         // Cancel project-watch work and release its snapshot.
@@ -12628,7 +12832,7 @@ impl Studio {
             .filter(|index| {
                 cards
                     .get(**index)
-                    .is_some_and(|card| !card.verified.is_empty())
+                    .is_some_and(|card| !card.verified_capabilities.is_empty())
             })
             .count();
         let ready_count = base
@@ -12642,7 +12846,7 @@ impl Studio {
                     return false;
                 };
                 (!installed_only || entry.installed)
-                    && (!verified_only || !entry.verified.is_empty())
+                    && (!verified_only || !entry.verified_capabilities.is_empty())
                     && (!ready_only || entry.ready)
             })
             .collect();
@@ -12676,15 +12880,43 @@ impl Studio {
     }
 
     /// Reload the registry from `dir` and refresh the run configurations.
-    fn reload_plugins_from(&mut self, dir: &Path) -> Result<(), String> {
+    pub fn reload_plugins_from(&mut self, dir: &Path) -> Result<(), String> {
         self.invalidate_plugin_discovery();
         self.plugin_registry.reload_from_dir(dir)?;
         self.refresh_plugin_configs();
         self.sync_plugged_grammars();
+        self.sync_plugin_lsp_after_reload();
         if self.plugin_registry.errors.is_empty() {
             Ok(())
         } else {
             Err(self.plugin_registry.errors.join("\n"))
+        }
+    }
+
+    /// Restart a running plugin server after the registry changed and resend
+    /// the active buffer when its provider was replaced or removed.
+    fn sync_plugin_lsp_after_reload(&mut self) {
+        if self.lsp.is_none() || (self.lsp_serving.as_deref() == Some("kotlin") && self.lsp_enabled) {
+            return;
+        }
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let (path, text) = (doc.path.clone(), doc.text.clone());
+        if crate::lsp::language_id(&path) == Some("kotlin") && self.lsp_enabled {
+            return;
+        }
+        match self.plugin_lsp_for(&path).cloned() {
+            Some(server) => {
+                let provider = Self::server_provider_key(&server);
+                if self.lsp_provider.as_deref() != Some(provider.as_str()) {
+                    self.lsp_did_open(&path, &text);
+                }
+            }
+            None => {
+                self.stop_lsp();
+                self.lsp_serving = None;
+            }
         }
     }
 
@@ -12697,6 +12929,20 @@ impl Studio {
             return Err("APPDATA is not set, so there is no plugin folder.".to_string());
         };
         self.install_catalog_plugin_into(id, &dir)
+    }
+
+    /// Uninstall an installed catalog plugin and reload the registry.
+    ///
+    /// Mirrors [`crate::plugininstall::uninstall`]: a native install with a
+    /// `plugin.external.toml` backup restores the external provider; any other
+    /// plugin folder is removed.
+    pub fn uninstall_catalog_plugin(&mut self, id: &str) -> Result<String, String> {
+        let Some(dir) = plugins_dir() else {
+            return Err("APPDATA is not set, so there is no plugin folder.".to_string());
+        };
+        let message = crate::plugininstall::uninstall(&dir, id)?;
+        self.reload_plugins_from(&dir)?;
+        Ok(message)
     }
 
     /// Available marketplace entries (catalog + external listing).
@@ -12972,6 +13218,228 @@ impl Studio {
         Ok(format!("Removed {id}."))
     }
 
+    /// Install a `.rstudio-plugin` package file into the per-user plugin folder
+    /// and reload the registry immediately without restarting.
+    pub fn install_plugin_package_file(&mut self, package_path: &Path) -> Result<String, String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        self.install_plugin_package_into(package_path, &dir)
+    }
+
+    /// Install a `.rstudio-plugin` package into `dir` and reload the registry.
+    pub fn install_plugin_package_into(
+        &mut self,
+        package_path: &Path,
+        dir: &Path,
+    ) -> Result<String, String> {
+        let message = crate::pluginpackage::install_package(dir, package_path)?;
+        self.reload_plugins_from(dir)?;
+        Ok(message)
+    }
+
+    /// Validate and install a local plugin directory (containing `plugin.toml`)
+    /// into the per-user plugin folder and reload the registry immediately.
+    pub fn install_plugin_directory(&mut self, source_dir: &Path) -> Result<String, String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        self.install_plugin_directory_into(source_dir, &dir)
+    }
+
+    /// Validate and install a local plugin directory into `dir` and reload.
+    pub fn install_plugin_directory_into(
+        &mut self,
+        source_dir: &Path,
+        dir: &Path,
+    ) -> Result<String, String> {
+        let report =
+            crate::pluginsdk::validate_dir(source_dir, crate::pluginlifecycle::HOST_PLUGIN_API);
+        if !report.valid {
+            return Err(format!(
+                "Invalid plugin directory {}: {}",
+                source_dir.display(),
+                report.errors.join("; ")
+            ));
+        }
+        let id = crate::plugininstall::install_from(dir, source_dir)?;
+        self.reload_plugins_from(dir)?;
+        Ok(format!(
+            "Installed plugin '{id}' v{} from {}.",
+            report.version,
+            source_dir.display()
+        ))
+    }
+
+    /// Update an already-installed plugin from a newer `.rstudio-plugin` file
+    /// and reload the registry immediately.
+    pub fn update_plugin_package_file(&mut self, package_path: &Path) -> Result<String, String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        let message = crate::pluginpackage::update_from_package(
+            &dir,
+            package_path,
+            crate::pluginlifecycle::HOST_PLUGIN_API,
+        )?;
+        self.reload_plugins_from(&dir)?;
+        Ok(message)
+    }
+
+    /// Scaffold a new plugin project using the Developer SDK.
+    pub fn scaffold_new_plugin(
+        &mut self,
+        id: &str,
+        name: &str,
+        template: &str,
+        out_dir: &Path,
+    ) -> Result<String, String> {
+        let tpl = crate::pluginsdk::PluginTemplate::parse(template).ok_or_else(|| {
+            format!("Unknown template '{template}'. Use basic-tool, lsp, theme-pack, or rust-cli.")
+        })?;
+        let files = crate::pluginsdk::scaffold_plugin(out_dir, id, name, tpl)?;
+        Ok(format!(
+            "Created plugin '{id}' ({}) with {} file(s) in {}.",
+            tpl.name(),
+            files.len(),
+            out_dir.display()
+        ))
+    }
+
+    /// Configured custom plugin repositories, browsed entries, and any errors.
+    pub fn plugin_repos_browse(
+        &self,
+    ) -> (
+        Vec<crate::pluginrepo::RepoConfig>,
+        Vec<crate::pluginrepo::RepoBrowseEntry>,
+        Vec<String>,
+    ) {
+        let Some(home) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+            return (Vec::new(), Vec::new(), vec!["APPDATA is not set.".to_string()]);
+        };
+        let cfg = crate::pluginrepo::repos_config_path(&home);
+        let dir = crate::plugininstall::plugins_dir(&home);
+        let repos = match crate::pluginrepo::load_repos(&cfg) {
+            Ok(r) => r,
+            Err(e) => return (Vec::new(), Vec::new(), vec![e]),
+        };
+        let (entries, errors) =
+            crate::pluginrepo::browse(&repos, &dir, crate::pluginlifecycle::HOST_PLUGIN_API);
+        (repos, entries, errors)
+    }
+
+    /// Add or update a custom plugin repository in `%APPDATA%\RustStudio\plugin-repos.json`.
+    pub fn add_plugin_repo(&mut self, name: &str, url: &str) -> Result<String, String> {
+        let home = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .ok_or_else(|| "APPDATA is not set.".to_string())?;
+        let cfg = crate::pluginrepo::repos_config_path(&home);
+        let repos = crate::pluginrepo::add_repo(&cfg, name, url)?;
+        Ok(format!(
+            "Saved repository '{name}' ({} total).",
+            repos.len()
+        ))
+    }
+
+    /// Remove a custom plugin repository by name.
+    pub fn remove_plugin_repo(&mut self, name: &str) -> Result<String, String> {
+        let home = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .ok_or_else(|| "APPDATA is not set.".to_string())?;
+        let cfg = crate::pluginrepo::repos_config_path(&home);
+        let repos = crate::pluginrepo::remove_repo(&cfg, name)?;
+        Ok(format!(
+            "Removed repository '{name}' ({} remaining).",
+            repos.len()
+        ))
+    }
+
+    /// Install or update a plugin by id from a configured local custom repository.
+    pub fn install_plugin_from_repo(
+        &mut self,
+        repo_url: &str,
+        plugin_id: &str,
+    ) -> Result<String, String> {
+        let dir = plugins_dir()
+            .ok_or_else(|| "APPDATA is not set, so there is no plugin folder.".to_string())?;
+        let message = crate::pluginrepo::install_from_repo(
+            repo_url,
+            plugin_id,
+            &dir,
+            crate::pluginlifecycle::HOST_PLUGIN_API,
+        )?;
+        self.reload_plugins_from(&dir)?;
+        Ok(message)
+    }
+
+    /// Themes contributed by currently loaded plugins.
+    pub fn plugin_themes(&self) -> &[crate::pluginregistry::PluginTheme] {
+        self.plugin_registry.themes()
+    }
+
+    /// Icon packs contributed by currently loaded plugins.
+    pub fn plugin_icons(&self) -> &[crate::pluginregistry::PluginIconPack] {
+        self.plugin_registry.icons()
+    }
+
+    /// Formatters contributed by currently loaded plugins.
+    pub fn plugin_formatters(&self) -> &[crate::pluginregistry::PluginFormatter] {
+        self.plugin_registry.formatters()
+    }
+
+    /// Key of the currently active plugin theme, if any.
+    pub fn active_plugin_theme_key(&self) -> Option<String> {
+        let key = self.plugin_setting_value("__host__", "active_theme");
+        (!key.trim().is_empty()).then_some(key)
+    }
+
+    /// Currently active plugin theme contribution, if still loaded.
+    pub fn active_plugin_theme(&self) -> Option<&crate::pluginregistry::PluginTheme> {
+        let key = self.active_plugin_theme_key()?;
+        self.plugin_registry.themes().iter().find(|t| t.key == key)
+    }
+
+    /// Activate or clear (`None`) a plugin-contributed theme immediately.
+    pub fn set_active_plugin_theme(&mut self, key: Option<&str>) {
+        self.set_plugin_setting("__host__", "active_theme", key.unwrap_or(""));
+    }
+
+    /// Key of the currently active plugin icon pack, if any.
+    pub fn active_plugin_icon_pack_key(&self) -> Option<String> {
+        let key = self.plugin_setting_value("__host__", "active_icon_pack");
+        (!key.trim().is_empty()).then_some(key)
+    }
+
+    /// Currently active plugin icon pack contribution, if still loaded.
+    pub fn active_plugin_icon_pack(&self) -> Option<&crate::pluginregistry::PluginIconPack> {
+        let key = self.active_plugin_icon_pack_key()?;
+        self.plugin_registry.icons().iter().find(|i| i.key == key)
+    }
+
+    /// Activate or clear (`None`) a plugin-contributed icon pack immediately.
+    pub fn set_active_plugin_icon_pack(&mut self, key: Option<&str>) {
+        self.set_plugin_setting("__host__", "active_icon_pack", key.unwrap_or(""));
+    }
+
+    /// Active icon-pack style applied to project tree and editor badges.
+    pub fn active_icon_pack_style(&self) -> crate::fileicons::IconPackStyle {
+        match self.active_plugin_icon_pack() {
+            Some(pack) => crate::fileicons::IconPackStyle::from_plugin(&pack.key, &pack.style),
+            None => crate::fileicons::IconPackStyle::Default,
+        }
+    }
+
+    /// Find a plugin-contributed formatter matching `path`'s extension.
+    pub fn plugin_formatter_for(&self, path: &Path) -> Option<&crate::pluginregistry::PluginFormatter> {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())?;
+        self.plugin_registry.formatters().iter().find(|f| {
+            f.extensions
+                .iter()
+                .any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&ext))
+                || f.language.eq_ignore_ascii_case(&ext)
+        })
+    }
+
     /// Start guided setup for a catalog entry.
     ///
     /// The manifest is written first when missing, then the guided install
@@ -12998,8 +13466,23 @@ impl Studio {
                 ));
             }
         }
-        // Stage the manifest before probing/installing. The registry stays
-        // untouched until the server has been verified on this machine.
+        // Stage the manifest before probing/installing. For bundled native plugins,
+        // extract & SHA-256-verify the embedded executable(s) directly into the
+        // managed tools folder instead of failing with "Guided setup is not available"
+        // or calling an external package manager.
+        if let Some(dir) = plugins_dir() {
+            let primary = crate::plugincatalog::native_binary(id);
+            let extras = crate::plugincatalog::extra_native_binaries(id);
+            if primary.is_some() || !extras.is_empty() {
+                let installed_bins = Self::stage_native_catalog_entry(entry, &dir)?;
+                self.invalidate_plugin_discovery();
+                let output = format!(
+                    "Installed native executable(s): {}",
+                    installed_bins.join(", ")
+                );
+                return self.begin_setup_verification(id, output);
+            }
+        }
         self.ensure_catalog_manifest(id)?;
         if crate::plugincatalog::server_available(entry) {
             return self.begin_setup_verification(id, String::new());
@@ -13151,8 +13634,111 @@ impl Studio {
         }
     }
 
+    /// True while a batch "Verify all" run is active on a background thread.
+    pub fn verify_all_pending(&self) -> bool {
+        self.verify_all_rx.is_some()
+    }
+
+    /// Deduplicate and verify all installed, enabled, unverified plugins whose
+    /// server executable resolves on disk. Performs ZERO filesystem I/O on the
+    /// GUI thread: all resolution, probing, metadata caching, and per-binary
+    /// deduplication happen inside the background worker (~4 probes total
+    /// instead of 400+, zero UI lag).
+    pub fn start_verify_all_plugins(&mut self) -> Result<usize, String> {
+        if self.verify_all_rx.is_some() {
+            return Ok(0);
+        }
+        let Some(dir) = plugins_dir() else {
+            return Err("APPDATA is not set, so there is no plugin folder.".to_string());
+        };
+        let existing_fps = self.catalog_verification_fingerprints.clone();
+        let (tx, rx) = channel();
+        self.verify_all_rx = Some(rx);
+        self.banner = Some(Banner::Info(
+            "Verifying installed plugins in the background…".to_string(),
+        ));
+        thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let mut resolve_cache: HashMap<&'static str, Option<PathBuf>> = HashMap::new();
+            let mut verify_cache: HashMap<(PathBuf, bool), Result<String, String>> = HashMap::new();
+            let mut verified = Vec::new();
+            let mut ok = 0usize;
+            let mut failed = 0usize;
+
+            for entry in crate::plugincatalog::entries() {
+                let folder = dir.join(entry.id);
+                if !folder.join("plugin.toml").is_file() || folder.join("disabled").exists() {
+                    continue;
+                }
+                let path = resolve_cache
+                    .entry(entry.server)
+                    .or_insert_with(|| crate::pluginlsp::resolve(entry.server))
+                    .clone();
+                let Some(path) = path else {
+                    continue;
+                };
+                let Some(fp) = crate::pluginverify::server_fingerprint_at(entry, &path) else {
+                    failed += 1;
+                    continue;
+                };
+                if existing_fps.get(entry.id).is_some_and(|saved| saved == &fp) {
+                    continue;
+                }
+                let manifest = crate::plugincatalog::manifest(entry);
+                let is_lsp = !manifest.lsp.is_empty();
+                let key = (path.clone(), is_lsp);
+                let res = verify_cache
+                    .entry(key)
+                    .or_insert_with(|| {
+                        crate::pluginverify::verify_entry_cancellable(entry, None)
+                            .map(|v| v.evidence)
+                    })
+                    .clone();
+                match res {
+                    Ok(evidence) => {
+                        verified.push((entry.id.to_string(), evidence, fp));
+                        ok += 1;
+                    }
+                    Err(_) => {
+                        failed += 1;
+                    }
+                }
+            }
+            let elapsed_ms = started.elapsed().as_millis();
+            let _ = tx.send((ok, failed, verified, elapsed_ms));
+        });
+        Ok(1)
+    }
+
     /// Poll the guided install process; called from [`Self::poll`].
     pub fn poll_catalog_setup(&mut self) {
+        let batch_done = self.verify_all_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(payload) => Some(payload),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some((0, 0, Vec::new(), 0)),
+        });
+        if let Some((ok, failed, entries, elapsed_ms)) = batch_done {
+            self.verify_all_rx = None;
+            if !entries.is_empty() {
+                for (id, evidence, fp) in entries {
+                    self.catalog_verified.insert(id.clone(), evidence);
+                    self.catalog_verification_fingerprints.insert(id, fp);
+                }
+                self.persist_catalog_verifications();
+                self.invalidate_plugin_discovery();
+                self.banner = Some(Banner::Info(format!(
+                    "Verified {ok} plugin(s) in {elapsed_ms} ms ({failed} failed)."
+                )));
+            } else if failed > 0 {
+                self.banner = Some(Banner::Error(format!(
+                    "Verification failed for {failed} plugin(s) ({elapsed_ms} ms)."
+                )));
+            } else {
+                self.banner = Some(Banner::Info(
+                    "All available installed plugins are already verified.".to_string(),
+                ));
+            }
+        }
         let verification = self.catalog_setup.as_mut().and_then(|job| {
             let receiver = job.verification.as_ref()?;
             match receiver.try_recv() {
@@ -13330,10 +13916,99 @@ impl Studio {
         }
         fs::create_dir_all(&target)
             .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
-        fs::write(&manifest_path, entry.manifest)
-            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        if let Err(error) = Self::install_catalog_binary(entry, dir) {
+            let _ = fs::remove_dir_all(&target);
+            return Err(error);
+        }
+        // A native install replaces an existing external manifest; keep the
+        // original as `plugin.external.toml` so uninstall can restore it.
+        if let Some(external) = crate::plugincatalog::external_manifest(entry.id) {
+            if external != entry.manifest {
+                if let Err(error) = fs::write(target.join("plugin.external.toml"), external) {
+                    let _ = fs::remove_dir_all(&target);
+                    return Err(format!(
+                        "Could not write {}: {error}",
+                        target.join("plugin.external.toml").display()
+                    ));
+                }
+            }
+        }
+        if let Err(error) = fs::write(&manifest_path, entry.manifest) {
+            let _ = fs::remove_dir_all(&target);
+            return Err(format!("Could not write {}: {error}", manifest_path.display()));
+        }
         self.reload_plugins_from(dir)?;
         Ok(format!("Installed {}.", entry.name))
+    }
+
+    /// Stage a native catalog plugin's manifest (preserving any differing external
+    /// manifest as `plugin.external.toml`) and extract its verified native binaries.
+    fn stage_native_catalog_entry(
+        entry: &crate::plugincatalog::CatalogEntry,
+        plugins_dir: &Path,
+    ) -> Result<Vec<String>, String> {
+        let target = plugins_dir.join(entry.id);
+        let manifest_path = target.join("plugin.toml");
+        fs::create_dir_all(&target)
+            .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+        let installed = Self::install_catalog_binary(entry, plugins_dir)?;
+        if let Some(external) = crate::plugincatalog::external_manifest(entry.id) {
+            let ext_path = target.join("plugin.external.toml");
+            if external != entry.manifest && !ext_path.exists() {
+                fs::write(&ext_path, external)
+                    .map_err(|error| format!("Could not write {}: {error}", ext_path.display()))?;
+            }
+        }
+        fs::write(&manifest_path, entry.manifest)
+            .map_err(|error| format!("Could not write {}: {error}", manifest_path.display()))?;
+        Ok(installed)
+    }
+
+    /// Write the catalog's embedded native executable(s) into the managed tools
+    /// folder after checking each SHA-256. Entries without one are unchanged.
+    /// Existing files that already match the expected SHA-256 are left untouched
+    /// so shared binaries running on Windows never fail with a sharing violation.
+    fn install_catalog_binary(
+        entry: &crate::plugincatalog::CatalogEntry,
+        plugins_dir: &Path,
+    ) -> Result<Vec<String>, String> {
+        let primary = crate::plugincatalog::native_binary(entry.id);
+        let extras = crate::plugincatalog::extra_native_binaries(entry.id);
+        if primary.is_none() && extras.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tools_root = plugins_dir
+            .parent()
+            .map(|root| root.join("tools"))
+            .or_else(crate::plugincatalog::managed_tools_root)
+            .ok_or_else(|| {
+                "APPDATA is not set, so there is no managed tools folder.".to_string()
+            })?;
+        let bin_dir = tools_root.join("bin");
+        fs::create_dir_all(&bin_dir)
+            .map_err(|error| format!("Could not create {}: {error}", bin_dir.display()))?;
+        let mut names = Vec::new();
+        for binary in primary.iter().chain(extras.iter()) {
+            let actual = crate::sha256::hex(binary.executable);
+            if !actual.eq_ignore_ascii_case(binary.sha256) {
+                return Err(format!(
+                    "Bundled {} executable ({}) failed checksum verification: expected {}, got {actual}.",
+                    entry.name, binary.file_name, binary.sha256
+                ));
+            }
+            let target = bin_dir.join(binary.file_name);
+            let already_current = fs::read(&target)
+                .ok()
+                .is_some_and(|existing| {
+                    crate::sha256::hex(&existing).eq_ignore_ascii_case(binary.sha256)
+                });
+            if !already_current {
+                fs::write(&target, binary.executable)
+                    .map_err(|error| format!("Could not write {}: {error}", target.display()))?;
+            }
+            names.push(binary.file_name.to_string());
+        }
+        Ok(names)
     }
 
     /// Start the verification worker for a catalog plugin. Returns the result
@@ -29513,10 +30188,20 @@ impl Studio {
     /// would otherwise look like "no devices attached" when the real problem
     /// is a dead adb server.
     pub fn refresh_devices_from_sdk(&mut self, adb: &Path) {
+        let remu_exe = self.remu_executable();
+        let managed = if self.remu_process_alive {
+            self.remu_serial()
+        } else {
+            None
+        };
         match crate::adb::ensure_adb_running(adb) {
-            Ok(_) => match crate::adb::devices_long(adb) {
-                Ok(output) => {
-                    self.device_infos = crate::devices::parse_devices(&output);
+            Ok(_) => match crate::devices::discover(
+                adb,
+                remu_exe.as_deref(),
+                managed.as_deref(),
+            ) {
+                Ok(devices) => {
+                    self.device_infos = devices;
                     self.devices = self
                         .device_infos
                         .iter()
@@ -29570,10 +30255,12 @@ impl Studio {
         let sdk = self.sdk_location.clone().unwrap();
         if let Some(adb) = sdk.adb.clone() {
             self.refresh_devices_from_sdk(&adb);
-            // Resolve the AVD behind each emulator serial instead of assuming
-            // the first emulator is emulator-5554.
+            // Resolve the AVD behind each official emulator serial instead of
+            // assuming the first emulator is emulator-5554. REMU has no AVD.
             for index in 0..self.device_infos.len() {
-                if self.device_infos[index].kind != crate::devices::DeviceKind::Emulator {
+                if self.device_infos[index].provider
+                    != crate::devices::DeviceProvider::AndroidEmulator
+                {
                     continue;
                 }
                 let serial = self.device_infos[index].serial.clone();
@@ -31726,6 +32413,75 @@ impl Studio {
         crate::cancelworker::confirm(before, after).map(str::to_string)
     }
 
+    /// Start a native `dart-rust-dap` debug session for `program` using the
+    /// breakpoints currently set on that file in `Studio`.
+    pub fn start_native_dart_debug(&mut self, program: &Path) -> Result<(), String> {
+        self.stop_dart_debug();
+        let bps: Vec<u32> = self
+            .breakpoints_for(program)
+            .into_iter()
+            .map(|l| l as u32)
+            .collect();
+        match crate::dart_dap_client::DartDapClient::start(program, &bps, None) {
+            Ok(client) => {
+                self.dart_debug_program = Some(program.to_path_buf());
+                self.dart_debug_error = None;
+                self.dart_dap = Some(client);
+                self.build_tab = BuildTab::DartDebug;
+                self.show_build = true;
+                Ok(())
+            }
+            Err(err) => {
+                self.dart_debug_program = Some(program.to_path_buf());
+                self.dart_debug_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    /// Restart the last native Dart debug session (or the active `.dart` tab).
+    pub fn restart_dart_debug(&mut self) -> Result<(), String> {
+        let target = self
+            .dart_debug_program
+            .clone()
+            .or_else(|| self.dart_debug_target_path())
+            .ok_or_else(|| "Open a .dart file to start debugging.".to_string())?;
+        self.start_native_dart_debug(&target)
+    }
+
+    /// Stop the native `dart-rust-dap` session cleanly, if running.
+    pub fn stop_dart_debug(&mut self) {
+        if let Some(mut client) = self.dart_dap.take() {
+            client.disconnect();
+        }
+    }
+
+    /// Best `.dart` target for `BuildTab::DartDebug` (active tab if Dart, else remembered).
+    pub fn dart_debug_target_path(&self) -> Option<PathBuf> {
+        if let Some(doc) = self.doc() {
+            if doc.extension() == "dart" {
+                return Some(doc.path.clone());
+            }
+        }
+        self.dart_debug_program.clone()
+    }
+
+    /// Refresh the Flutter preview from the active `.dart` tab (if any).
+    pub fn refresh_flutter_preview(&mut self) {
+        let active_dart = self.doc().and_then(|doc| {
+            if doc.extension() == "dart" {
+                Some((doc.path.clone(), doc.text.clone()))
+            } else {
+                None
+            }
+        });
+        if let Some((path, text)) = active_dart {
+            self.flutter_preview.load_dart_source(path, &text);
+        } else if self.flutter_preview.host.is_none() {
+            self.flutter_preview.load_demo_counter();
+        }
+    }
+
     /// Toggle a breakpoint on the active file's line (gutter click).
     pub fn toggle_breakpoint_at_line(&mut self, line: usize) {
         let Some(path) = self.doc().map(|doc| doc.path.clone()) else {
@@ -31737,6 +32493,18 @@ impl Studio {
         if self.dap_client.is_some() {
             if let Err(message) = self.sync_dap_breakpoints_for(&path) {
                 self.banner = Some(Banner::Error(message));
+            }
+        }
+        if let Some(dart_dap) = self.dart_dap.as_mut() {
+            let lines: Vec<u32> = self
+                .debug
+                .breakpoints
+                .iter()
+                .filter(|bp| bp.path == path)
+                .map(|bp| bp.line as u32)
+                .collect();
+            if let Err(err) = dart_dap.set_breakpoints(&path, &lines) {
+                self.dart_debug_error = Some(err);
             }
         }
     }
@@ -34048,6 +34816,262 @@ while ($true) {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Fake server for formatting dispatch and provider replacement tests.
+    /// Mode `doc` advertises whole-document formatting, `range` advertises
+    /// range formatting only. Logs starts, opens and formatting method calls.
+    #[cfg(windows)]
+    const FAKE_FORMAT_LSP: &str = r#"param([string]$Mode = 'doc', [string]$Label = 'A')
+$ErrorActionPreference = 'Stop'
+$stdin = [Console]::OpenStandardInput()
+$stdout = [Console]::OpenStandardOutput()
+$log = Join-Path $PSScriptRoot "$Label.log"
+$script:docText = ''
+
+function Read-Line([System.IO.Stream]$stream) {
+    $line = ''
+    while ($true) {
+        $b = $stream.ReadByte()
+        if ($b -lt 0) { return $null }
+        if ($b -eq 10) { break }
+        if ($b -ne 13) { $line += [char]$b }
+    }
+    return $line
+}
+
+function Read-Body([System.IO.Stream]$stream, [int]$length) {
+    $buffer = New-Object byte[] $length
+    $read = 0
+    while ($read -lt $length) {
+        $n = $stream.Read($buffer, $read, $length - $read)
+        if ($n -le 0) { return $null }
+        $read += $n
+    }
+    return [System.Text.Encoding]::UTF8.GetString($buffer)
+}
+
+function Send([hashtable]$message) {
+    $json = $message | ConvertTo-Json -Compress -Depth 20
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $header = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($bytes.Length)`r`n`r`n")
+    $stdout.Write($header, 0, $header.Length)
+    $stdout.Write($bytes, 0, $bytes.Length)
+    $stdout.Flush()
+}
+
+Add-Content -Path $log -Value "$Label started"
+while ($true) {
+    $length = 0
+    while ($true) {
+        $line = Read-Line $stdin
+        if ($null -eq $line) { exit 0 }
+        if ($line -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] }
+        if ($line -eq '') { break }
+    }
+    if ($length -le 0) { continue }
+    $body = Read-Body $stdin $length
+    if ($null -eq $body) { exit 0 }
+    $message = $body | ConvertFrom-Json
+    $method = $message.method
+    $id = $message.id
+    switch ($method) {
+        'initialize' {
+            $caps = @{ textDocumentSync = 1; hoverProvider = $true }
+            if ($Mode -eq 'range') {
+                $caps['rangeFormattingProvider'] = $true
+            } else {
+                $caps['documentFormattingProvider'] = $true
+            }
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @{ capabilities = $caps } })
+        }
+        'initialized' { }
+        'textDocument/didOpen' {
+            $script:docText = $message.params.textDocument.text
+            Add-Content -Path $log -Value "$Label open $($message.params.textDocument.uri) $($script:docText)"
+        }
+        'textDocument/didChange' {
+            $changes = @($message.params.contentChanges)
+            if ($changes.Count -gt 0 -and $null -eq $changes[0].range) {
+                $script:docText = $changes[0].text
+            }
+        }
+        'textDocument/hover' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = @{ contents = @{ kind = 'plaintext'; value = $script:docText } } })
+        }
+        'textDocument/formatting' {
+            Add-Content -Path $log -Value "$Label formatting"
+            if ($Mode -eq 'doc') {
+                $lines = $script:docText -split "`n", -1
+                $endLine = $lines.Length - 1
+                $endChar = $lines[$endLine].Length
+                $edits = @(@{ range = @{ start = @{ line = 0; character = 0 }; end = @{ line = $endLine; character = $endChar } }; newText = 'PLUGIN WHOLE' })
+                Send (@{ jsonrpc = '2.0'; id = $id; result = $edits })
+            } else {
+                Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+            }
+        }
+        'textDocument/rangeFormatting' {
+            Add-Content -Path $log -Value "$Label rangeFormatting"
+            $r = $message.params.range
+            $edits = @(@{ range = @{ start = @{ line = $r.start.line; character = $r.start.character }; end = @{ line = $r.end.line; character = $r.end.character } }; newText = 'PLUGIN RANGE' })
+            Send (@{ jsonrpc = '2.0'; id = $id; result = $edits })
+        }
+        'shutdown' {
+            Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+        }
+        'exit' { exit 0 }
+        default {
+            if ($null -ne $id) {
+                Send (@{ jsonrpc = '2.0'; id = $id; result = $null })
+            }
+        }
+    }
+}
+"#;
+
+    #[cfg(windows)]
+    #[test]
+    fn plugin_formatting_precedes_local_json_and_xml_formatters() {
+        let root = scratch("plugin-format-route");
+        let script = root.join("fake-format.ps1");
+        fs::write(&script, FAKE_FORMAT_LSP).unwrap();
+        let script_arg = script.display().to_string().replace('\\', "/");
+        let mut studio = studio_for(&root);
+        studio.lsp_enabled = false;
+        let manifest = crate::pluginmanifest::parse(&format!(
+            "id = \"fmt\"\napi = 305\ncapabilities = [\"spawn\", \"project-read\"]\n\
+             [contributes.lsp.json]\ncommand = \"powershell\"\nargs = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\", \"doc\", \"doc\"]\n\
+             [contributes.lsp.xml]\ncommand = \"powershell\"\nargs = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\", \"doc\", \"doc\"]\n"
+        ))
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+
+        for (name, text) in [("data.json", "{\"a\":1}"), ("layout.xml", "<a>1</a>")] {
+            let file = root.join(name);
+            fs::write(&file, text).unwrap();
+            studio.open_tab(&file);
+            // Select part of the document: a document-only provider still
+            // receives the whole-document formatting request.
+            studio.doc_mut().unwrap().set_caret(0, 4);
+            studio.lsp_format_active().unwrap();
+            assert_eq!(
+                studio.doc().unwrap().text,
+                "PLUGIN WHOLE",
+                "{name} {:?}",
+                studio.lsp_status()
+            );
+        }
+        let log = fs::read_to_string(root.join("doc.log")).unwrap_or_default();
+        assert!(log.contains("doc open"), "{log}");
+        assert_eq!(log.matches("doc formatting").count(), 2, "{log}");
+        assert!(!log.contains("rangeFormatting"), "{log}");
+        studio.stop_lsp();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn range_only_plugin_formatting_keeps_selection_semantics() {
+        let root = scratch("plugin-range-format");
+        let script = root.join("fake-range.ps1");
+        fs::write(&script, FAKE_FORMAT_LSP).unwrap();
+        let script_arg = script.display().to_string().replace('\\', "/");
+        let mut studio = studio_for(&root);
+        studio.lsp_enabled = false;
+        let manifest = crate::pluginmanifest::parse(&format!(
+            "id = \"rangefmt\"\napi = 305\ncapabilities = [\"spawn\", \"project-read\"]\n\
+             [contributes.lsp.json]\ncommand = \"powershell\"\nargs = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\", \"range\", \"range\"]\n"
+        ))
+        .unwrap();
+        studio.plugin_registry.add_manifest(&manifest);
+        let file = root.join("data.json");
+        fs::write(&file, "{\"a\":1}").unwrap();
+        studio.open_tab(&file);
+
+        // With a selection the range request is sent and only the selection
+        // changes.
+        studio.doc_mut().unwrap().set_caret(0, 4);
+        studio.lsp_format_active().unwrap();
+        assert_eq!(studio.doc().unwrap().text, "PLUGIN RANGE1}");
+
+        // Without a selection a range-only server is not asked for a whole
+        // document edit, and the local JSON formatter does not bypass it.
+        studio.doc_mut().unwrap().set_caret(0, 0);
+        let before = studio.doc().unwrap().text.clone();
+        studio.lsp_format_active().unwrap();
+        assert_eq!(studio.doc().unwrap().text, before);
+
+        let log = fs::read_to_string(root.join("range.log")).unwrap_or_default();
+        assert_eq!(log.matches("range rangeFormatting").count(), 1, "{log}");
+        assert!(!log.contains("range formatting"), "{log}");
+        studio.stop_lsp();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn provider_replacement_restarts_and_resends_the_unsaved_active_buffer() {
+        use std::time::{Duration, Instant};
+        let root = scratch("plugin-provider-replace");
+        let script = root.join("fake-provider.ps1");
+        fs::write(&script, FAKE_FORMAT_LSP).unwrap();
+        let script_arg = script.display().to_string().replace('\\', "/");
+        let plugins = root.join("plugins");
+        let write_provider = |folder: &str, id: &str, label: &str| {
+            let dir = plugins.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("plugin.toml"),
+                format!(
+                    "id = \"{id}\"\napi = 305\ncapabilities = [\"spawn\", \"project-read\"]\n\
+                     [contributes.lsp.json]\ncommand = \"powershell\"\nargs = [\"-NoProfile\", \"-ExecutionPolicy\", \"Bypass\", \"-File\", \"{script_arg}\", \"doc\", \"{label}\"]\n"
+                ),
+            )
+            .unwrap();
+        };
+        write_provider("a-json", "provider-a", "A");
+        let mut studio = studio_for(&root);
+        studio.lsp_enabled = false;
+        studio.reload_plugins_from(&plugins).unwrap();
+        let file = root.join("data.json");
+        fs::write(&file, "{\"disk\": true}").unwrap();
+        studio.open_tab(&file);
+        assert!(studio.lsp_provider.as_deref().is_some_and(|key| key.contains("provider-a")));
+        assert!(fs::read_to_string(root.join("A.log")).unwrap_or_default().contains("A open"));
+
+        // Unsaved edit stays only in the buffer.
+        studio.doc_mut().unwrap().text = "{\"unsaved\": true}".to_string();
+        studio.lsp_did_change(&file);
+
+        // Reload replaces the same-language provider. The old client must be
+        // restarted and the active unsaved buffer sent to the new server.
+        fs::remove_dir_all(plugins.join("a-json")).unwrap();
+        write_provider("b-json", "provider-b", "B");
+        studio.reload_plugins_from(&plugins).unwrap();
+        assert!(studio.lsp_provider.as_deref().is_some_and(|key| key.contains("provider-b")));
+        assert_eq!(
+            studio.lsp_sent.get(&file).map(String::as_str),
+            Some("{\"unsaved\": true}")
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = String::new();
+        while Instant::now() < deadline {
+            seen = fs::read_to_string(root.join("B.log")).unwrap_or_default();
+            if seen.contains("B open") && seen.contains("unsaved") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen.contains("B open"), "new provider log: {seen:?}");
+        assert!(seen.contains("{\"unsaved\": true}"), "new provider log: {seen:?}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "{\"disk\": true}",
+            "the disk file must stay unchanged"
+        );
+        studio.stop_lsp();
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn plugin_run_configs_join_the_synced_variants() {
         let root = scratch("plugin-run-configs");
@@ -34381,7 +35405,7 @@ while ($true) {
         let root = scratch("plugin-lsp-project-read");
         let mut studio = studio_for(&root);
         let manifest = crate::pluginmanifest::parse(
-            "id = \"no-read\"\napi = 305\n\
+            "id = \"no-read\"\napi = 305\ncapabilities = [\"spawn\"]\n\
              [contributes.lsp.glorn]\ncommand = \"server\"\nargs = [\"--stdio\"]\n",
         )
         .expect("manifest parses");
@@ -34390,6 +35414,24 @@ while ($true) {
         studio.ensure_plugin_lsp(&server);
         let error = studio.lsp_error.clone().unwrap_or_default();
         assert!(error.contains("`project-read`"), "{error}");
+        assert!(studio.lsp.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lsp_serving_requires_the_spawn_capability() {
+        let root = scratch("plugin-lsp-spawn");
+        let mut studio = studio_for(&root);
+        let manifest = crate::pluginmanifest::parse(
+            "id = \"no-spawn\"\napi = 305\ncapabilities = [\"project-read\"]\n\
+             [contributes.lsp.glorn]\ncommand = \"server\"\nargs = [\"--stdio\"]\n",
+        )
+        .expect("manifest parses");
+        studio.plugin_registry.add_manifest(&manifest);
+        let server = studio.plugin_registry.lsp_for("glorn").unwrap().clone();
+        studio.ensure_plugin_lsp(&server);
+        let error = studio.lsp_error.clone().unwrap_or_default();
+        assert!(error.contains("`spawn`"), "{error}");
         assert!(studio.lsp.is_none());
         let _ = fs::remove_dir_all(&root);
     }
@@ -34786,6 +35828,36 @@ while ($true) {
             "Unknown catalog plugin 'nope'."
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_catalog_setup_stages_manifest_and_verified_binaries() {
+        let root = scratch("native-setup-dart");
+        let plugins = root.join("plugins");
+        let entry = crate::plugincatalog::entry("dart-flutter").unwrap();
+        let bins = Studio::stage_native_catalog_entry(entry, &plugins)
+            .expect("dart-flutter native setup stages binaries");
+        assert_eq!(
+            bins,
+            vec!["dart-rust-lsp.exe", "dart-rust-dap.exe", "dart-rust.exe"]
+        );
+        let bin_dir = root.join("tools").join("bin");
+        for name in &bins {
+            assert!(bin_dir.join(name).is_file(), "missing {name}");
+        }
+        assert!(plugins.join("dart-flutter").join("plugin.toml").is_file());
+        assert!(
+            plugins
+                .join("dart-flutter")
+                .join("plugin.external.toml")
+                .is_file(),
+            "external manifest backup must be preserved"
+        );
+        // Re-running setup when binaries already match SHA-256 succeeds without error.
+        let bins_again = Studio::stage_native_catalog_entry(entry, &plugins)
+            .expect("idempotent re-setup succeeds");
+        assert_eq!(bins_again, bins);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -45310,6 +46382,9 @@ annotation class MyPreviews {
         studio.device_infos.push(crate::devices::DeviceInfo {
             serial: "emulator-5554".to_string(),
             kind: crate::devices::DeviceKind::Emulator,
+            connection: crate::devices::DeviceConnection::Tcp,
+            provider: crate::devices::DeviceProvider::AndroidEmulator,
+            engine: Some(crate::devices::DeviceEngine::Standard),
             state: crate::devices::DeviceState::Online,
             model: "Pixel Fold".to_string(),
             android_version: "14".to_string(),
@@ -45503,6 +46578,9 @@ annotation class MyPreviews {
         studio.device_infos.push(crate::devices::DeviceInfo {
             serial: "emulator-5554".to_string(),
             kind: crate::devices::DeviceKind::Emulator,
+            connection: crate::devices::DeviceConnection::Tcp,
+            provider: crate::devices::DeviceProvider::AndroidEmulator,
+            engine: Some(crate::devices::DeviceEngine::Standard),
             state: crate::devices::DeviceState::Online,
             model: "Pixel".to_string(),
             android_version: "14".to_string(),
@@ -45525,6 +46603,9 @@ annotation class MyPreviews {
         studio.device_infos.push(crate::devices::DeviceInfo {
             serial: "emulator-5556".to_string(),
             kind: crate::devices::DeviceKind::Emulator,
+            connection: crate::devices::DeviceConnection::Tcp,
+            provider: crate::devices::DeviceProvider::AndroidEmulator,
+            engine: Some(crate::devices::DeviceEngine::Standard),
             state: crate::devices::DeviceState::Online,
             model: "Pixel".to_string(),
             android_version: "14".to_string(),

@@ -1,0 +1,15 @@
+id = "cobertura-check"
+name = "Cobertura Coverage Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.cobertura-check]
+label = "Cobertura Check"
+command = "rstudio-devtools cobertura-check {project}"
+requires = ["project"]
+
+[contributes.run.cobertura-check]
+label = "Cobertura Check"
+command = "rstudio-devtools cobertura-check {project}"
+requires = ["project"]

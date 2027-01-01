@@ -68,7 +68,12 @@ impl Backend for Mock {
         upload: bool,
         data: &mut [u8],
     ) -> Check<()> {
-        assert!(self.owners[&id].contains(&ctx));
+        if ctx == 0 {
+            assert!(upload && !self.owners.contains_key(&id));
+            assert!(data.iter().all(|&b| b == 0));
+        } else {
+            assert!(self.owners[&id].contains(&ctx));
+        }
         if upload {
             self.resources.insert(id, data.to_vec());
         } else {
@@ -96,7 +101,17 @@ impl Backend for Mock {
         self.log.borrow_mut().push("revoke");
         Ok(())
     }
-    fn asg(&mut self, ctx: u32, id: u32, _: asg::Operation) -> Check<()> {
+    fn submit_raw(&mut self, _ctx: u32, payload: &[u8]) -> Check<()> {
+        assert_eq!(&payload[..4], &0xa002_u32.to_le_bytes());
+        Ok(())
+    }
+    fn needs_notification(&self, _id: u32) -> bool {
+        true
+    }
+    fn asg(&mut self, ctx: u32, id: u32, op: asg::Operation) -> Check<()> {
+        if op == asg::Operation::Ping && self.delayed {
+            self.log.borrow_mut().push("wake");
+        }
         assert!(self.owners[&id].contains(&ctx));
         assert!(self.slots.contains_key(&id));
         Ok(())
@@ -143,6 +158,9 @@ fn session(mock: Mock) -> Gpu3d {
         })
         .collect();
     Gpu3d::new(Box::new(mock), caps).unwrap()
+}
+pub(in crate::gpu) fn mock_session() -> Gpu3d {
+    session(Mock::default())
 }
 fn harness() -> Harness {
     Harness::new(session(Mock::default())).unwrap()
@@ -750,6 +768,89 @@ fn mmio_shm_registers_and_ranchu_capset_prefix_negotiation() {
 }
 
 #[test]
+fn live_screenshot_context_survives_android_context_pressure() {
+    let mut h = harness();
+    h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+    // Replay the 16 resident guest IDs from gfxsoak, then render and screencap.
+    for id in (1..=7).chain(9..=11).chain(13..=18).chain([19, 20]) {
+        h.check(&context(id), 0x1100, 24).unwrap();
+    }
+    h.check(&texture(), 0x1100, 24).unwrap();
+    h.check(&backing(), 0x1100, 24).unwrap();
+    for id in [19, 20] {
+        h.check(&packet(0x202, id, &[2, 0]), 0x1100, 24).unwrap();
+    }
+    h.mem.0.borrow_mut()[BACKING as usize..].fill(0x5a);
+    h.check(&change(transfer(0x205), 16, 19), 0x1100, 24)
+        .unwrap();
+    h.check(&packet(0x201, 19, &[]), 0x1100, 24).unwrap();
+    let read = |id| change(transfer(0x206), 16, id);
+    h.check(&read(19), 0x1204, 24).unwrap();
+    h.check(&context(19), 0x1100, 24).unwrap();
+    h.check(&read(19), 0x1204, 24).unwrap();
+    // Additional background apps and two more outstanding screencaps.
+    for id in 21..=24 {
+        h.check(&context(id), 0x1100, 24).unwrap();
+    }
+    for id in [23, 24] {
+        h.check(&packet(0x202, id, &[2, 0]), 0x1100, 24).unwrap();
+    }
+    for id in [20, 23, 24] {
+        h.mem.0.borrow_mut()[BACKING as usize..].fill(0);
+        h.check(&read(id), 0x1100, 24).unwrap();
+        let bytes = h.mem.0.borrow();
+        assert_eq!(&bytes[0x10004..0x11004], &[0x5a; 4096]);
+        assert_eq!(&bytes[0x14000..0x17000], &[0x5a; 12288]);
+    }
+}
+
+#[test]
+fn context_limits_are_bounded_and_released_only_on_destroy() {
+    for (live, limit) in [(false, 16), (true, 22)] {
+        let mut h = harness();
+        h.gpu.lab.as_mut().unwrap().set_shared_attachments(live);
+        for id in 1..=limit {
+            h.check(&context(id), 0x1100, 24).unwrap();
+        }
+        h.check(&context(1), 0x1204, 24).unwrap();
+        h.check(&context(99), 0x1201, 24).unwrap();
+        h.check(&packet(0x201, 99, &[]), 0x1204, 24).unwrap();
+        h.check(&packet(0x201, 1, &[]), 0x1100, 24).unwrap();
+        h.check(&context(99), 0x1100, 24).unwrap();
+        h.check(&context(1), 0x1201, 24).unwrap();
+    }
+}
+
+#[test]
+fn retired_fence_cannot_complete_reused_guest_context() {
+    let mock = Mock {
+        delayed: true,
+        ..Default::default()
+    };
+    let done = mock.done.clone();
+    let mut h = Harness::new(session(mock)).unwrap();
+    h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+    h.check(&context(20), 0x1100, 24).unwrap();
+    let old = h
+        .gpu
+        .lab
+        .as_mut()
+        .unwrap()
+        .issue_guest_fence(20, 0)
+        .unwrap();
+    h.check(&packet(0x201, 20, &[]), 0x1100, 24).unwrap();
+    h.check(&context(20), 0x1100, 24).unwrap();
+    let lab = h.gpu.lab.as_mut().unwrap();
+    let new = lab.issue_guest_fence(20, 0).unwrap();
+    assert_ne!(old.timeline, new.timeline);
+    done.borrow_mut().insert(old);
+    assert!(lab.poll_fences(std::time::Instant::now()).is_empty());
+    assert_eq!(lab.pending_fences(), 1);
+    done.borrow_mut().insert(new);
+    assert_eq!(lab.poll_fences(std::time::Instant::now()), vec![new]);
+}
+
+#[test]
 fn multi_context_shared_attachment_and_destroy() {
     let mut h = harness();
     h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
@@ -771,4 +872,249 @@ fn multi_context_shared_attachment_and_destroy() {
     h.check(&packet(0x201, 5, &[]), 0x1100, 24).unwrap();
     h.check(&packet(0x203, 4, &[6, 0]), 0x1100, 24).unwrap();
     h.check(&packet(0x102, 0, &[6, 0]), 0x1100, 24).unwrap();
+}
+
+#[test]
+fn live_gem_unmap_and_unref_may_follow_context_exit() {
+    for explicit in [false, true] {
+        let mock = Mock::default();
+        let log = mock.log.clone();
+        let mut h = Harness::new(session(mock)).unwrap();
+        h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+        ring_setup(&mut h);
+        h.check(&map(2, 0), 0x1106, 32).unwrap();
+        h.check(&submit_asg(0x1001), 0x1100, 24).unwrap();
+        if explicit {
+            h.check(&packet(0x203, 1, &[2, 0]), 0x1100, 24).unwrap();
+            h.check(&packet(0x207, 1, &[8, 0, 0x1002, 2]), 0x1205, 24)
+                .unwrap();
+            h.check(&packet(0x202, 1, &[2, 0]), 0x1205, 24).unwrap();
+        }
+        h.check(&packet(0x201, 1, &[]), 0x1100, 24).unwrap();
+        assert_eq!(*log.borrow(), ["fence", "detach", "destroy"]);
+        h.check(&context(1), 0x1100, 24).unwrap();
+        h.check(&packet(0x202, 1, &[2, 0]), 0x1204, 24).unwrap();
+        h.check(&packet(0x209, 0, &[2, 0]), 0x1100, 24).unwrap();
+        h.check(&map(2, 0), 0x1205, 24).unwrap();
+        h.check(&packet(0x102, 0, &[2, 0]), 0x1100, 24).unwrap();
+        assert_eq!(
+            *log.borrow(),
+            ["fence", "detach", "destroy", "revoke", "unref"]
+        );
+    }
+}
+
+fn live_queue() -> Harness {
+    let mut h = harness();
+    h.gpu.lab_advertise = true;
+    h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+    h
+}
+
+#[test]
+fn android_dumb_gem_open_close_sequence() {
+    let mut h = live_queue();
+    h.check(&context(1), 0x1100, 24).unwrap();
+    for id in [2, 3] {
+        h.check(&packet(0x101, 0, &[id, 1, 64, 64]), 0x1100, 24)
+            .unwrap();
+    }
+    // Native Mock::attachment would panic on either software resource.
+    for (op, id) in [
+        (0x202, 2),
+        (0x203, 2),
+        (0x202, 2),
+        (0x202, 3),
+        (0x203, 3),
+        (0x202, 3),
+        (0x203, 3),
+        (0x203, 2),
+    ] {
+        h.check(&packet(op, 1, &[id, 0]), 0x1100, 24).unwrap();
+    }
+    assert_eq!(h.gpu.lab.as_ref().unwrap().live(), (1, 0));
+}
+
+#[test]
+fn software_gem_owners_and_namespace_follow_lifetime() {
+    let mut h = live_queue();
+    let create = packet(0x101, 0, &[2, 1, 64, 64]);
+    let attach = packet(0x202, 1, &[2, 0]);
+    h.check(&create, 0x1100, 24).unwrap();
+    h.check(&attach, 0x1204, 24).unwrap();
+    h.check(&context(1), 0x1100, 24).unwrap();
+    h.check(&texture(), 0x1203, 24).unwrap();
+    h.check(&ring(2, 4096), 0x1203, 24).unwrap();
+    h.check(&attach, 0x1100, 24).unwrap();
+    h.check(&attach, 0x1205, 24).unwrap();
+    h.check(&packet(0x201, 1, &[]), 0x1100, 24).unwrap();
+    h.check(&context(1), 0x1100, 24).unwrap();
+    h.check(&packet(0x203, 1, &[2, 0]), 0x1204, 24).unwrap();
+    h.check(&attach, 0x1100, 24).unwrap();
+    h.check(&packet(0x102, 0, &[2, 0]), 0x1100, 24).unwrap();
+    h.check(&attach, 0x1203, 24).unwrap();
+    h.check(&texture(), 0x1100, 24).unwrap();
+    h.check(&create, 0x1203, 24).unwrap();
+}
+
+#[test]
+fn unref_disables_only_bound_native_scanout() {
+    let mut h = live_queue();
+    h.check(&packet(0x101, 0, &[4, 1, 64, 64]), 0x1100, 24)
+        .unwrap();
+    h.check(&packet(0x103, 0, &[0, 0, 64, 64, 0, 4]), 0x1100, 24)
+        .unwrap();
+    h.check(&texture(), 0x1100, 24).unwrap();
+    h.check(&packet(0x103, 0, &[0, 0, 64, 64, 0, 2]), 0x1100, 24)
+        .unwrap();
+    h.check(&packet(0x102, 0, &[3, 0]), 0x1203, 24).unwrap();
+    h.check(&packet(0x102, 0, &[4, 0]), 0x1100, 24).unwrap();
+    assert!(h.gpu.gpu.display().scanout().enabled);
+    h.check(&packet(0x102, 0, &[2, 0]), 0x1100, 24).unwrap();
+    assert!(!h.gpu.gpu.display().scanout().enabled);
+    assert!(h.gpu.lab_scanout.is_none());
+}
+
+#[test]
+fn live_unref_revokes_once_and_late_fence_cannot_complete_new_owner() {
+    let mock = Mock::default();
+    let log = mock.log.clone();
+    let done = mock.done.clone();
+    let mut h = Harness::new(session(mock)).unwrap();
+    h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+    ring_setup(&mut h);
+    h.check(&map(2, 0), 0x1106, 32).unwrap();
+    h.check(&submit_asg(0x1001), 0x1100, 24).unwrap();
+    h.check(&packet(0x102, 0, &[2, 0]), 0x1100, 24).unwrap();
+    assert_eq!(*log.borrow(), ["fence", "revoke", "detach", "unref"]);
+    let old = h.gpu.lab.as_mut().unwrap().issue_guest_fence(1, 0).unwrap();
+    done.borrow_mut().remove(&old);
+    h.check(&packet(0x201, 1, &[]), 0x1100, 24).unwrap();
+    ring_setup(&mut h);
+    h.check(&map(2, 0), 0x1106, 32).unwrap();
+    let lab = h.gpu.lab.as_mut().unwrap();
+    let fresh = lab.issue_guest_fence(1, 0).unwrap();
+    done.borrow_mut().remove(&fresh);
+    done.borrow_mut().insert(old);
+    assert!(lab.poll_fences(std::time::Instant::now()).is_empty());
+    assert_eq!(lab.pending_fences(), 1);
+    lab.reset();
+    assert_eq!(lab.live(), (0, 0));
+    assert_eq!(lab.pending_fences(), 0);
+    assert_eq!(log.borrow().iter().filter(|&&e| e == "revoke").count(), 2);
+}
+
+#[test]
+fn full_fence_queue_cannot_retire_resource_on_error() {
+    let mock = Mock {
+        delayed: true,
+        ..Default::default()
+    };
+    let mut h = Harness::new(session(mock)).unwrap();
+    h.check(&texture(), 0x1100, 24).unwrap();
+    let lab = h.gpu.lab.as_mut().unwrap();
+    for _ in 0..remu_gpu::experimental::MAX_PENDING_FENCES {
+        lab.issue_fence(None).unwrap();
+    }
+    let mut unref = packet(0x102, 0, &[2, 0]);
+    unref[4] = 1;
+    h.check(&unref, 0x1201, 24).unwrap();
+    assert_eq!(h.gpu.lab.as_ref().unwrap().texture_size(2), Some([64, 64]));
+}
+
+#[test]
+fn delayed_present_wakes_only_mapped_owner_once_and_waits_for_callback() {
+    let mock = Mock {
+        delayed: true,
+        ..Default::default()
+    };
+    let (log, done, issued) = (mock.log.clone(), mock.done.clone(), mock.issued.clone());
+    let mut h = Harness::new(session(mock)).unwrap();
+    h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+    for ctx in [1, 2] {
+        let id = ctx + 1;
+        h.check(&context(ctx), 0x1100, 24).unwrap();
+        h.check(&change(ring(id, asg::SIZE as u32), 16, ctx), 0x1100, 24)
+            .unwrap();
+        h.check(&packet(0x202, ctx, &[id, 0]), 0x1100, 24).unwrap();
+        h.check(&map(id, (ctx - 1) as u64 * asg::SIZE), 0x1106, 32)
+            .unwrap();
+        h.check(&packet(0x207, ctx, &[8, 0, 0x1001, id]), 0x1100, 24)
+            .unwrap();
+    }
+    let mut cmd = packet(0x207, 1, &[12, 0, 0xa002, 1, 0]);
+    cmd[4] = 3;
+    let lab = h.gpu.lab.as_mut().unwrap();
+    let start = std::time::Instant::now();
+    let reply = lab.process(&cmd, &Ram(&h.mem), 24);
+    assert_eq!(&reply[..4], &0x1100_u32.to_le_bytes());
+    assert!(!lab.ready(start));
+    assert_eq!(*log.borrow(), ["fence"]);
+    let later = std::time::Instant::now() + std::time::Duration::from_millis(150);
+    assert!(!lab.ready(later));
+    assert!(!lab.ready(later));
+    assert_eq!(*log.borrow(), ["fence", "wake"]);
+    done.borrow_mut().insert(issued.borrow().unwrap());
+    assert!(lab.ready(later));
+}
+
+#[test]
+fn live_fragmentation_headroom_is_sparse_bounded_and_reusable() {
+    let mut h = live_queue();
+    assert_eq!(
+        h.gpu.shared_memory(1),
+        Some((aperture::BASE, aperture::LIVE_LENGTH))
+    );
+    ring_setup(&mut h);
+    let high = aperture::LIVE_LENGTH - asg::SIZE;
+    assert!(high >= aperture::LENGTH);
+    h.check(&map(2, high + 4096), 0x1205, 24).unwrap();
+    h.check(&map(2, high), 0x1106, 32).unwrap();
+    h.check(&ring(3, 4096), 0x1100, 24).unwrap();
+    h.check(&map(3, high), 0x1205, 24).unwrap();
+    h.check(&packet(0x209, 0, &[2, 0]), 0x1100, 24).unwrap();
+    h.check(&map(3, high), 0x1106, 32).unwrap();
+    let mut isolated = harness();
+    ring_setup(&mut isolated);
+    isolated.check(&map(2, high), 0x1205, 24).unwrap();
+}
+
+#[test]
+fn offscreen_flush_defers_used_entry_until_real_completion() {
+    let mock = Mock {
+        delayed: true,
+        ..Default::default()
+    };
+    let (done, issued) = (mock.done.clone(), mock.issued.clone());
+    let mut h = Harness::new(session(mock)).unwrap();
+    h.gpu.lab_advertise = true;
+    h.gpu.lab.as_mut().unwrap().set_shared_attachments(true);
+    h.check(&texture(), 0x1100, 24).unwrap();
+    let mut flush = packet(0x104, 0, &[0, 0, 64, 64, 2, 0]);
+    flush[4] = 1;
+    flush[8] = 17;
+    h.mem
+        .write_guest(GuestAddress::new(REQUEST), &flush)
+        .unwrap();
+    h.descriptor(0, REQUEST, 48, 1).unwrap();
+    h.descriptor(1, RESPONSE, 24, 2).unwrap();
+    h.idx += 1;
+    h.mem
+        .write_guest(GuestAddress::new(AVAIL + 2), &h.idx.to_le_bytes())
+        .unwrap();
+    assert!(!h.gpu.handle_notify(0, &h.mem).unwrap());
+    assert_eq!(h.gpu.control.indices().1, h.idx - 1);
+    assert_eq!(h.gpu.lab_skipped, 1);
+    done.borrow_mut().insert(issued.borrow().unwrap());
+    assert!(h
+        .gpu
+        .poll_deferred(&h.mem, std::time::Instant::now())
+        .unwrap());
+    assert_eq!(h.gpu.control.indices().1, h.idx);
+    let mut resp = [0; 24];
+    h.mem
+        .read_guest(GuestAddress::new(RESPONSE), &mut resp)
+        .unwrap();
+    assert_eq!(resp[..4], 0x1100u32.to_le_bytes());
+    assert_eq!(resp[4..], flush[4..24]);
 }

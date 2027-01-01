@@ -36,11 +36,11 @@
 //! Delivery model: `set_line_level` latches an edge (rising) for
 //! edge-triggered entries and tracks the level for level-triggered ones. An
 //! unmasked entry with a pending request is deliverable; `acknowledge` returns
-//! the lowest vector among deliverable entries (highest APIC priority),
+//! the lowest vector among deliverable entries for the legacy path,
 //! consumes an edge request, and marks a level-triggered entry in service. `eoi`
 //! clears the in-service state for that vector and re-arms a level-triggered
-//! entry whose line is still asserted. Delivery is fixed-mode, physical
-//! destination only; other delivery modes are reported but not delivered.
+//! entry whose line is still asserted. The single-VP path uses fixed physical delivery. The SMP path selects
+//! a fixed or lowest-priority route and commits it after injection.
 //!
 //! # Model choices
 //!
@@ -234,6 +234,65 @@ impl IoApic {
         })
     }
 
+    /// Select an SMP route without consuming it until WHPX accepts it.
+    pub fn route(
+        &self,
+        count: u32,
+    ) -> Result<Option<(usize, remu_core::hypervisor::InterruptRequest)>> {
+        self.route_excluding_timer(count, false)
+    }
+
+    /// Leave a blocked PIT edge latched while other pins remain deliverable.
+    pub fn route_excluding_timer(
+        &self,
+        count: u32,
+        blocked: bool,
+    ) -> Result<Option<(usize, remu_core::hypervisor::InterruptRequest)>> {
+        let Some((pin, e)) = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(pin, e)| (!blocked || *pin != 0) && !e.masked && e.requested())
+            .max_by_key(|(_, e)| e.vector)
+        else {
+            return Ok(None);
+        };
+        let dest = u32::from(e.destination);
+        if !(1..=4).contains(&count)
+            || e.vector < 16
+            || e.delivery_mode > 1
+            || (dest != 255
+                && if e.destination_logical {
+                    dest == 0 || dest >= (1 << count)
+                } else {
+                    dest >= count
+                })
+        {
+            return Err(Error::InvalidState(format!("invalid IOAPIC route GSI {pin} vector {} destination {dest} logical={} delivery={}",e.vector,e.destination_logical,e.delivery_mode)));
+        }
+        Ok(Some((
+            pin,
+            remu_core::hypervisor::InterruptRequest {
+                vector: e.vector,
+                destination: dest,
+                level_triggered: e.trigger_level,
+                logical: e.destination_logical,
+                lowest_priority: e.delivery_mode == 1,
+            },
+        )))
+    }
+
+    /// Consume the selected pin after successful injection.
+    pub fn commit_route(&mut self, pin: usize) {
+        if let Some(e) = self.entries.get_mut(pin) {
+            if e.trigger_level {
+                e.remote_irr = true;
+            } else {
+                e.latched = false;
+            }
+        }
+    }
+
     /// Diagnostic: the vector that [`IoApic::acknowledge`] would return now.
     pub fn pending_vector(&self) -> Option<u8> {
         self.entries
@@ -260,9 +319,16 @@ impl IoApic {
     /// destination. An edge request is consumed; a level-triggered entry stays
     /// in service (remote IRR) until [`IoApic::eoi`].
     pub fn acknowledge(&mut self) -> Option<u8> {
+        let (pin, vector) = self.single_route(false)?;
+        self.commit_route(pin);
+        Some(vector)
+    }
+
+    /// Preserve the legacy single-CPU priority order without consuming an edge.
+    pub fn single_route(&self, blocked: bool) -> Option<(usize, u8)> {
         let mut best: Option<(usize, u8)> = None;
         for (index, entry) in self.entries.iter().enumerate() {
-            if !entry.is_deliverable() {
+            if (blocked && index == 0) || !entry.is_deliverable() {
                 continue;
             }
             match best {
@@ -270,14 +336,7 @@ impl IoApic {
                 _ => best = Some((index, entry.vector)),
             }
         }
-        let (index, vector) = best?;
-        let entry = self.entries.get_mut(index)?;
-        if entry.trigger_level {
-            entry.remote_irr = true;
-        } else {
-            entry.latched = false;
-        }
-        Some(vector)
+        best
     }
 
     /// Retires an in-service level-triggered interrupt.
@@ -517,6 +576,26 @@ mod tests {
         write_reg(apic, REG_REDIRECTION_START + 2 * gsi + 1, 0);
     }
 
+    #[test]
+    fn smp_route_checks_destinations_and_rearms_after_eoi() {
+        let mut a = IoApic::new();
+        program(&mut a, 0, 0x8041);
+        a.set_line_level(0, true);
+        write_reg(&mut a, 0x11, 2 << 24);
+        assert!(a.route(2).is_err());
+        let (pin, r) = a.route(4).unwrap().unwrap();
+        assert_eq!(r.destination, 2);
+        assert!(r.level_triggered);
+        assert_eq!(a.route(4).unwrap().unwrap().0, pin);
+        a.commit_route(pin);
+        assert!(a.route(4).unwrap().is_none());
+        a.eoi(0x41);
+        write_reg(&mut a, 0x10, 0x8941);
+        let (_, r) = a.route(2).unwrap().unwrap();
+        assert!(r.logical && r.lowest_priority);
+        write_reg(&mut a, 0x11, 0);
+        assert!(a.route(2).is_err());
+    }
     /// Low half of a redirection entry as the guest sees it.
     fn entry_low(apic: &mut IoApic, gsi: u32) -> u32 {
         read_reg(apic, REG_REDIRECTION_START + 2 * gsi)

@@ -1,0 +1,16 @@
+id = "nix-nil"
+name = "Nix"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+nix = "nix"
+
+[contributes.lsp.nix]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.nix]
+keywords = ["let", "in", "with", "rec", "inherit", "if", "then", "else", "assert", "or", "import", "builtins", "true", "false", "null", "throw", "abort"]
+comment = "hash"

@@ -1,4 +1,4 @@
-//! Rust-native toolchain foundations: shared source model, diagnostics,
+﻿//! Rust-native toolchain foundations: shared source model, diagnostics,
 //! language analysis and the per-language analysis server.
 //!
 //! This is the shared infrastructure for the native Rust ecosystems. It is
@@ -6,13 +6,15 @@
 //!
 //! - [`source`] - source text, spans and zero-based line/column positions.
 //! - [`diag`] - shared diagnostics (severities, related info, LSP shape).
-//! - [`kotlin`] - lexer, error-tolerant parser and symbol index.
-//! - [`java`] - lexer, error-tolerant parser and symbol index.
-//! - [`server`] - the headless LSP server shared by both languages.
+//! - [kotlin] - lexer, error-tolerant parser and symbol index.
+//! - [java] - lexer, error-tolerant parser and symbol index.
+//! - [cpp] - C/C++ lexer, error-tolerant parser and symbol index.
+//! - [server] - the headless LSP server shared by all three languages.
 
 pub mod diag;
 pub mod java;
 pub mod kotlin;
+pub mod cpp;
 pub mod server;
 pub mod source;
 
@@ -49,6 +51,8 @@ pub enum SymbolKind {
     TypeAlias,
     Import,
     Package,
+    Namespace,
+    Constant,
 }
 
 impl SymbolKind {
@@ -66,6 +70,8 @@ impl SymbolKind {
             Self::TypeAlias => "typealias",
             Self::Import => "import",
             Self::Package => "package",
+            Self::Namespace => "namespace",
+            Self::Constant => "constant",
         }
     }
 }

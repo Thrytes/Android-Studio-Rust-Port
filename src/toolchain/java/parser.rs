@@ -1,12 +1,12 @@
-//! Error-tolerant Java parser for the declared supported subset.
+﻿//! Error-tolerant Java parser for the declared supported subset.
 //!
 //! Understands `package`, `import`, top-level `class` / `interface` / `enum` /
 //! `record` declarations, constructors, methods and fields. Everything it
 //! does not model is reported as a diagnostic and skipped. Never panics.
 
-use crate::native_toolchain::diag::{Diagnostic, Severity};
-use crate::native_toolchain::java::lexer::{lex, Token, TokenKind};
-use crate::native_toolchain::source::Span;
+use super::super::diag::{Diagnostic, Severity};
+use super::lexer::{lex, Token, TokenKind};
+use super::super::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationKind {
@@ -27,6 +27,16 @@ impl DeclarationKind {
     }
 }
 
+/// One annotation captured on a declaration (`@Override`, `@Nullable`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Annotation {
+    /// The full annotation text as written, excluding the leading `@` and
+    /// any argument list.
+    pub name: String,
+    /// Span covering the annotation, excluding the argument list (if any).
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDecl {
     pub kind: DeclarationKind,
@@ -34,6 +44,8 @@ pub struct ClassDecl {
     pub span: Span,
     pub name_span: Span,
     pub members: Vec<Member>,
+    /// Leading annotations, e.g. `@Override`.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +54,8 @@ pub enum Member {
     Field(FieldDecl),
     /// Constructor: `public Foo(...)`.
     Constructor(Span),
+    /// A nested class / interface / enum / record inside the class body.
+    NestedClass(ClassDecl),
     /// Anything the subset did not model (skipped, span recorded).
     Other(Span),
 }
@@ -56,6 +70,8 @@ pub struct FunctionDecl {
     pub params: Vec<Param>,
     /// The body span, if one was parsed.
     pub body: Option<Span>,
+    /// Leading annotations, e.g. `@Override`.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +87,8 @@ pub struct FieldDecl {
     pub name_span: Span,
     /// The declared type text as written, if present.
     pub type_text: Option<String>,
+    /// Leading annotations, e.g. `@Override`.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,11 +143,8 @@ impl<'a> Parser<'a> {
         let mut declarations = Vec::new();
 
         while !self.at_eof() {
-            // Member annotations at the top level are always skipped.
-            if self.peek_kind() == Some(TokenKind::Annotation) {
-                self.advance();
-                continue;
-            }
+            // Capture leading annotations; attach them to the next declaration.
+            let annotations = self.take_pending_annotations();
             let start = self.peek_span();
             match self.peek_kind() {
                 Some(TokenKind::Keyword) => {
@@ -143,7 +158,7 @@ impl<'a> Parser<'a> {
                         }
                         "class" | "interface" | "enum" | "record" | "public" | "private"
                         | "protected" | "abstract" | "final" | "sealed" | "strictfp" => {
-                            if let Some(decl) = self.parse_class(start) {
+                            if let Some(decl) = self.parse_class(start, annotations) {
                                 declarations.push(Declaration::Class(decl));
                             }
                         }
@@ -259,6 +274,52 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // ---- annotations ----
+
+    /// Consume and return all leading annotations: `@Foo`, `@bar.baz.Foo`,
+    /// `@Foo(1, x = "y")`.
+    fn take_pending_annotations(&mut self) -> Vec<Annotation> {
+        let mut annotations = Vec::new();
+        while self.peek_kind() == Some(TokenKind::Annotation) {
+            if let Some(annotation) = self.parse_annotation() {
+                annotations.push(annotation);
+            } else {
+                break;
+            }
+        }
+        annotations
+    }
+
+    /// Parse one annotation starting at the current token: `@Name` possibly
+    /// followed by a balanced argument list `(...)`.
+    fn parse_annotation(&mut self) -> Option<Annotation> {
+        if self.peek_kind() != Some(TokenKind::Annotation) {
+            return None;
+        }
+        let start = self.peek_span();
+        let raw = self.peek_text();
+        let name = raw.trim_start_matches('@').to_string();
+        self.advance();
+        // Optional argument list: skip balanced parens.
+        if self.peek_text() == "(" {
+            let mut depth = 1usize;
+            while !self.at_eof() && depth > 0 {
+                let text = self.peek_text();
+                if text == "(" {
+                    depth += 1;
+                } else if text == ")" {
+                    depth -= 1;
+                }
+                self.advance();
+            }
+        }
+        let end = self.peek_span().end;
+        Some(Annotation {
+            name,
+            span: Span::new(start.start, end),
+        })
+    }
+
     // ---- top-level statements ----
 
     fn parse_package(&mut self) -> Option<String> {
@@ -326,8 +387,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_class(&mut self, start: Span) -> Option<ClassDecl> {
-        self.member_buffer.clear();
+    fn parse_class(&mut self, start: Span, annotations: Vec<Annotation>) -> Option<ClassDecl> {
+        let outer_len = self.member_buffer.len();
+        let outer_class_name = self.class_name.clone();
         self.skip_modifiers();
         let kind = if self.consume_keyword("class") {
             DeclarationKind::Class
@@ -370,6 +432,7 @@ impl<'a> Parser<'a> {
                     span: start,
                     name_span: start,
                     members: Vec::new(),
+                    annotations: annotations.clone(),
                 });
             }
         };
@@ -382,7 +445,7 @@ impl<'a> Parser<'a> {
             }
         }
 
-        // `record Foo(String x, int y)` — the parameter list is skipped.
+        // `record Foo(String x, int y)` â€” the parameter list is skipped.
         if matches!(kind, DeclarationKind::Record) && self.peek_text() == "(" {
             self.advance();
             let mut depth = 1usize;
@@ -403,13 +466,15 @@ impl<'a> Parser<'a> {
         }
 
         let end = body_span.map(|s| s.end).unwrap_or(name_span.end);
-        let members = std::mem::take(&mut self.member_buffer);
+        let members = self.member_buffer.split_off(outer_len);
+        self.class_name = outer_class_name;
         Some(ClassDecl {
             kind,
             name,
             span: Span::new(start.start, end),
             name_span,
             members,
+            annotations: annotations.clone(),
         })
     }
 
@@ -486,21 +551,17 @@ impl<'a> Parser<'a> {
             self.advance();
             return None;
         }
-        while self.peek_kind() == Some(TokenKind::Annotation) {
-            self.advance();
-        }
+        // Capture leading annotations; attach them to whatever follows.
+        let annotations = self.take_pending_annotations();
         self.skip_modifiers();
-        // `class Inner {` — nested type. Skip it.
+        // `class Inner {` â€” nested type. Skip it.
         if self.peek_kind() == Some(TokenKind::Keyword) {
             match self.peek_text().as_str() {
                 "class" | "interface" | "enum" | "record" => {
-                    let nested_start = self.peek_span();
-                    self.advance();
-                    let _ = self.take_identifier();
-                    if self.peek_text() == "{" {
-                        let _ = self.parse_block_skip();
+                    if let Some(decl) = self.parse_class(start, annotations) {
+                        return Some(Member::NestedClass(decl));
                     }
-                    return Some(Member::Other(nested_start));
+                    return None;
                 }
                 _ => {}
             }
@@ -572,6 +633,7 @@ impl<'a> Parser<'a> {
                 return_type,
                 params,
                 body,
+                annotations: annotations.clone(),
             }));
         }
 
@@ -597,6 +659,7 @@ impl<'a> Parser<'a> {
                 span,
                 name_span,
                 type_text,
+                annotations: annotations.clone(),
             }));
         }
 

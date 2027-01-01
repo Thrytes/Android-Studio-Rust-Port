@@ -1,0 +1,16 @@
+id = "gleam-lsp"
+name = "Gleam"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+gleam = "gleam"
+
+[contributes.lsp.gleam]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.gleam]
+keywords = ["import", "pub", "fn", "type", "opaque", "const", "let", "case", "if", "todo", "panic", "as", "use", "assert", "true", "false"]
+comment = "slash"

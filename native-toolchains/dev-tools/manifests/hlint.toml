@@ -1,0 +1,15 @@
+id = "hlint"
+name = "HLint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.hlint]
+label = "HLint"
+command = "rstudio-devtools hlint {project}"
+requires = ["project"]
+
+[contributes.run.hlint]
+label = "HLint"
+command = "rstudio-devtools hlint {project}"
+requires = ["project"]

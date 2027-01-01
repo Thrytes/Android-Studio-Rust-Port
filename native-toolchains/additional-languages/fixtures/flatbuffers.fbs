@@ -1,0 +1,7 @@
+namespace Demo;
+
+table Monster {
+  name: string;
+  hp: int;
+}
+root_type Monster;

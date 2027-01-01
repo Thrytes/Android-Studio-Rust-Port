@@ -1,0 +1,15 @@
+id = "mailmap-lint"
+name = ".mailmap Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.mailmap-lint]
+label = ".mailmap Lint"
+command = "rstudio-devtools mailmap-lint {project}"
+requires = ["project"]
+
+[contributes.run.mailmap-lint]
+label = ".mailmap Lint"
+command = "rstudio-devtools mailmap-lint {project}"
+requires = ["project"]

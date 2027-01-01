@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "rstudio-lang-lsp"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio native additional language service: shared lexical/structural LSP server and marketplace manifests."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio_lang_lsp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rstudio-lang-lsp"
+path = "src/main.rs"
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

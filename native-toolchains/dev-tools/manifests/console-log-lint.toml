@@ -1,0 +1,15 @@
+id = "console-log-lint"
+name = "JS/TS Console Log Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.console-log-lint]
+label = "Console Lint"
+command = "rstudio-devtools console-log-lint {project}"
+requires = ["project"]
+
+[contributes.run.console-log-lint]
+label = "Console Lint"
+command = "rstudio-devtools console-log-lint {project}"
+requires = ["project"]

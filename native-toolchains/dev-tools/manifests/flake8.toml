@@ -1,0 +1,15 @@
+id = "flake8"
+name = "Flake8"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.flake8]
+label = "Flake8"
+command = "rstudio-devtools flake8 {project}"
+requires = ["project"]
+
+[contributes.run.flake8]
+label = "Flake8"
+command = "rstudio-devtools flake8 {project}"
+requires = ["project"]

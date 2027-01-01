@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<catalog id="main">
+  <widget id="first">
+    <name>Widget</name>
+  </widget>
+</catalog>

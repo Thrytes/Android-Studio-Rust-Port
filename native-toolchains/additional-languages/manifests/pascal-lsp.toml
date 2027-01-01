@@ -1,0 +1,31 @@
+id = "pascal-lsp"
+name = "Pascal"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+pas = "pascal"
+dpr = "pascal"
+dpk = "pascal"
+lpr = "pascal"
+
+[contributes.lsp.pascal]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.pas]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.dpr]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.dpk]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"
+
+[contributes.grammars.lpr]
+keywords = ["program", "unit", "interface", "implementation", "uses", "type", "var", "const", "procedure", "function", "begin", "end", "class", "record", "object", "property", "constructor", "destructor", "if", "then", "else", "for", "to", "downto", "while", "do", "repeat", "until", "case", "of", "try", "except", "finally", "raise", "array", "string", "integer", "boolean", "true", "false"]
+comment = "slash"

@@ -1,0 +1,16 @@
+id = "tinymist"
+name = "Typst"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+typ = "typst"
+
+[contributes.lsp.typst]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.typ]
+keywords = ["let", "set", "show", "import", "include", "if", "else", "for", "while", "in", "return", "context", "calc", "sys", "none", "auto", "true", "false", "strong", "emph", "figure", "table"]
+comment = "slash"

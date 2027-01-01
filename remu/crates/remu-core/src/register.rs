@@ -83,6 +83,8 @@ pub enum RegisterName {
     Idtr,
     /// Page attribute table MSR.
     Pat,
+    /// Architectural startup, halt and idle suspension flags (diagnostics).
+    InternalActivity,
     /// Local APIC identifier.
     ApicId,
     /// Local APIC version.
@@ -188,6 +190,7 @@ impl RegisterName {
             Self::Gdtr => "GDTR",
             Self::Idtr => "IDTR",
             Self::Pat => "PAT",
+            Self::InternalActivity => "INTERNAL_ACTIVITY",
             Self::ApicId => "APIC_ID",
             Self::ApicVersion => "APIC_VERSION",
             Self::ApicBase => "APIC_BASE",

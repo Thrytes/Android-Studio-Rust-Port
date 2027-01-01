@@ -1,0 +1,15 @@
+id = "databinding-lint"
+name = "Data Binding Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.databinding-lint]
+label = "Data Binding"
+command = "rstudio-devtools databinding-lint {project}"
+requires = ["project"]
+
+[contributes.run.databinding-lint]
+label = "Data Binding"
+command = "rstudio-devtools databinding-lint {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "clang-tidy"
+name = "clang-tidy"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.clang-tidy]
+label = "clang-tidy"
+command = "rstudio-devtools clang-tidy {project}"
+requires = ["project"]
+
+[contributes.run.clang-tidy]
+label = "clang-tidy"
+command = "rstudio-devtools clang-tidy {project}"
+requires = ["project"]

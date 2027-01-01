@@ -110,6 +110,54 @@ pub fn set_enabled(dir: &Path, id: &str, enabled: bool) -> Result<(), String> {
     }
 }
 
+/// Uninstall the plugin `id` from `dir`.
+///
+/// A native install keeps the original external manifest as
+/// `plugin.external.toml`. When that backup exists, uninstall restores it as
+/// `plugin.toml` and re-enables the plugin, so the external provider comes
+/// back exactly as it was before the native install. Otherwise the plugin
+/// directory is removed. Returns a short status message.
+pub fn uninstall(dir: &Path, id: &str) -> Result<String, String> {
+    let plugin = list(dir)
+        .into_iter()
+        .find(|installed| installed.id == id)
+        .ok_or_else(|| format!("plugin '{id}' is not installed"))?;
+    let backup = plugin.dir.join("plugin.external.toml");
+    if backup.exists() {
+        let text = fs::read_to_string(&backup)
+            .map_err(|error| format!("cannot read {}: {error}", backup.display()))?;
+        if let Some((external_id, external_version)) = pluginmanifest::parse(&text)
+            .into_iter()
+            .next()
+            .map(|manifest| (manifest.id, manifest.version))
+        {
+            if external_id != id || external_version.trim().is_empty() {
+                return Err(format!(
+                    "backup manifest for '{id}' is invalid; refusing to restore it"
+                ));
+            }
+        } else {
+            return Err(format!(
+                "backup manifest for '{id}' is invalid; refusing to restore it"
+            ));
+        }
+        fs::write(plugin.dir.join(MANIFEST), text)
+            .map_err(|error| format!("cannot restore external manifest for '{id}': {error}"))?;
+        let _ = fs::remove_file(&backup);
+        let marker = plugin.dir.join(DISABLED_MARKER);
+        if marker.exists() {
+            let _ = fs::remove_file(&marker);
+        }
+        Ok(format!(
+            "uninstalled native plugin '{id}' and restored the external provider"
+        ))
+    } else {
+        fs::remove_dir_all(&plugin.dir)
+            .map_err(|error| format!("cannot uninstall plugin '{id}': {error}"))?;
+        Ok(format!("uninstalled plugin '{id}'"))
+    }
+}
+
 /// Copy the plugin directory `source` into `dir`, under its manifest id.
 ///
 /// An existing install is only replaced by a strictly newer version; the same
@@ -237,7 +285,7 @@ pub fn summary(items: &[Installed]) -> String {
 ///
 /// The id comes from a downloaded manifest, so it is untrusted input: `..` or a
 /// separator would let an install write outside the plugin directory.
-fn check_id(id: &str) -> Result<(), String> {
+pub(crate) fn check_id(id: &str) -> Result<(), String> {
     let invalid = id.is_empty()
         || id.starts_with('.')
         || id.contains("..")
@@ -285,7 +333,7 @@ fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
 /// `0`, so `1.2` equals `1.2.0` and `1.10` is newer than `1.9`. This is the
 /// loose form plugins actually write (`0.1.0`, `1.2`, `v2`); strict semver
 /// would be overkill for a local install directory.
-fn version_cmp(left: &str, right: &str) -> Ordering {
+pub(crate) fn version_cmp(left: &str, right: &str) -> Ordering {
     let left = left.trim().trim_start_matches('v');
     let right = right.trim().trim_start_matches('v');
     let left_parts: Vec<&str> = left.split('.').collect();

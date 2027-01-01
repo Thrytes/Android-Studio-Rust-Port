@@ -1,0 +1,15 @@
+id = "marp-cli"
+name = "Marp Presentations"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.marp-cli]
+label = "Marp CLI"
+command = "rstudio-devtools marp {project}"
+requires = ["project"]
+
+[contributes.run.marp-cli]
+label = "Marp CLI"
+command = "rstudio-devtools marp {project}"
+requires = ["project"]

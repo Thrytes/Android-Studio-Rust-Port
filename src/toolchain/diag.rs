@@ -5,7 +5,7 @@
 //! the LSP server need is in one place: a diagnostic is plain data that
 //! serializes to the LSP shape directly.
 
-use crate::native_toolchain::source::{Position, Span, SourceText};
+use super::source::{Position, Span, SourceText};
 
 /// Diagnostic severity. Error is worst; `Ord` orders worst-first so `min`
 /// picks the most severe item.

@@ -1,0 +1,15 @@
+id = "i18n-json-lint"
+name = "i18n Locale JSON Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.i18n-json-lint]
+label = "i18n JSON"
+command = "rstudio-devtools i18n-json-lint {project}"
+requires = ["project"]
+
+[contributes.run.i18n-json-lint]
+label = "i18n JSON"
+command = "rstudio-devtools i18n-json-lint {project}"
+requires = ["project"]

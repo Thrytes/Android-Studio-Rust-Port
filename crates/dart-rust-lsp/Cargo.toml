@@ -1,0 +1,19 @@
+[package]
+name = "dart-rust-lsp"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone native Rust Dart language server (JSON-RPC 2.0 over stdio)."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "dart_rust_lsp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dart-rust-lsp"
+path = "src/main.rs"
+
+[dependencies]
+dart-syntax = { path = "../dart-syntax" }
+dart-analysis = { path = "../dart-analysis" }
+serde_json = "1.0.154"

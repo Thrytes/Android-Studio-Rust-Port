@@ -1,0 +1,15 @@
+id = "package-json-lint"
+name = "package.json Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.package-json-lint]
+label = "package.json Lint"
+command = "rstudio-devtools package-json-lint {project}"
+requires = ["project"]
+
+[contributes.run.package-json-lint]
+label = "package.json Lint"
+command = "rstudio-devtools package-json-lint {project}"
+requires = ["project"]

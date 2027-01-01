@@ -1,0 +1,15 @@
+id = "mermaid-cli"
+name = "Mermaid CLI (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.mermaid-cli]
+label = "Mermaid SVG"
+command = "rstudio-devtools mermaid-cli {project}"
+requires = ["project"]
+
+[contributes.run.mermaid-cli]
+label = "Mermaid SVG"
+command = "rstudio-devtools mermaid-cli {project}"
+requires = ["project"]

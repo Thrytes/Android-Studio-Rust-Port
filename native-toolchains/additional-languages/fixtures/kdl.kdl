@@ -1,0 +1,5 @@
+// KDL config
+package name="rust-studio" version="1.0.0"
+dependencies {
+  serde "1.0"
+}

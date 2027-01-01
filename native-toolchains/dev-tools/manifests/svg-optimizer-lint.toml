@@ -1,0 +1,15 @@
+id = "svg-optimizer-lint"
+name = "SVG Optimizer Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.svg-optimizer-lint]
+label = "SVG Lint"
+command = "rstudio-devtools svg-optimizer-lint {project}"
+requires = ["project"]
+
+[contributes.run.svg-optimizer-lint]
+label = "SVG Lint"
+command = "rstudio-devtools svg-optimizer-lint {project}"
+requires = ["project"]

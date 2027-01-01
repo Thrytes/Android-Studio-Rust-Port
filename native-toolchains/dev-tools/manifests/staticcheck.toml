@@ -1,0 +1,15 @@
+id = "staticcheck"
+name = "staticcheck"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.staticcheck]
+label = "staticcheck"
+command = "rstudio-devtools staticcheck {project}"
+requires = ["project"]
+
+[contributes.run.staticcheck]
+label = "staticcheck"
+command = "rstudio-devtools staticcheck {project}"
+requires = ["project"]

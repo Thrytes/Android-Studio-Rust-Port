@@ -1,0 +1,3 @@
+# Hjson config
+name: rust-studio
+enabled: true

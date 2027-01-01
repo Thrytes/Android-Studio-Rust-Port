@@ -17,6 +17,115 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// Presentation path used to display accelerated guest frames on the host.
+///
+/// [`Self::Framebuffer`] is the default, universally supported CPU readback
+/// path. [`Self::NativeWindow`] reserves the opt-in direct host-window path
+/// backed by `gfxstream_backend_setup_window` + `stream_renderer_flush`; callers
+/// must fall back to [`Self::Framebuffer`] when the native renderer is
+/// unavailable or not initialized for a live window surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentationMode {
+    /// Read scanout pixels into [`FramebufferDisplay`] and blit via Win32 DIB.
+    #[default]
+    Framebuffer,
+    /// Experimental direct renderer presentation into a host child window.
+    NativeWindow,
+}
+
+impl PresentationMode {
+    /// Stable name used in CLI output and diagnostics.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Framebuffer => "framebuffer",
+            Self::NativeWindow => "native-window",
+        }
+    }
+
+    /// Parses a presentation mode name, rejecting unknown values explicitly.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "framebuffer" | "cpu" => Ok(Self::Framebuffer),
+            "native-window" | "native" => Ok(Self::NativeWindow),
+            other => Err(format!(
+                "unknown presentation mode `{other}` (expected `framebuffer` or `native-window`)"
+            )),
+        }
+    }
+}
+
+/// Bounded presentation and GPU-to-CPU readback telemetry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentationStats {
+    /// Frames submitted for presentation.
+    pub frames_submitted: u64,
+    /// Frames actually presented to the host display surface.
+    pub frames_presented: u64,
+    /// CPU readbacks executed from GPU VRAM to host RAM.
+    pub readbacks: u64,
+    /// Total bytes copied GPU-to-CPU.
+    pub readback_bytes: u64,
+    /// Total time spent in GPU-to-CPU readbacks (microseconds).
+    pub readback_us: u64,
+    /// Total time spent converting pixel formats (microseconds).
+    pub convert_us: u64,
+    /// Total time spent presenting to the host surface (microseconds).
+    pub present_us: u64,
+    /// Superseded frames coalesced or skipped before presentation.
+    pub coalesced: u64,
+    /// Host staging buffer allocations or resizes.
+    pub allocations: u64,
+    /// Explicit synchronization/fence waits before presentation.
+    pub sync_waits: u64,
+}
+
+impl PresentationStats {
+    /// Records a single CPU readback + optional conversion timing sample.
+    pub fn record_readback(
+        &mut self,
+        bytes: u64,
+        readback_us: u64,
+        convert_us: u64,
+        resized_alloc: bool,
+    ) {
+        self.readbacks = self.readbacks.saturating_add(1);
+        self.readback_bytes = self.readback_bytes.saturating_add(bytes);
+        self.readback_us = self.readback_us.saturating_add(readback_us);
+        self.convert_us = self.convert_us.saturating_add(convert_us);
+        if resized_alloc {
+            self.allocations = self.allocations.saturating_add(1);
+        }
+    }
+
+    /// Records a frame submission and presentation outcome.
+    pub fn record_present(&mut self, presented: bool, present_us: u64) {
+        self.frames_submitted = self.frames_submitted.saturating_add(1);
+        if presented {
+            self.frames_presented = self.frames_presented.saturating_add(1);
+            self.present_us = self.present_us.saturating_add(present_us);
+        } else {
+            self.coalesced = self.coalesced.saturating_add(1);
+        }
+    }
+
+    /// Compact single-line diagnostic summary.
+    pub fn summary(&self) -> String {
+        format!(
+            "submitted={} presented={} coalesced={} readbacks={} readback_bytes={} readback_ms={:.3} convert_ms={:.3} present_ms={:.3} allocs={} sync_waits={}",
+            self.frames_submitted,
+            self.frames_presented,
+            self.coalesced,
+            self.readbacks,
+            self.readback_bytes,
+            self.readback_us as f64 / 1_000.0,
+            self.convert_us as f64 / 1_000.0,
+            self.present_us as f64 / 1_000.0,
+            self.allocations,
+            self.sync_waits,
+        )
+    }
+}
+
 /// Graphics backend that executes virtio-gpu commands.
 ///
 /// REMU currently ships only the host-side software 2D renderer: guest pixels
@@ -96,6 +205,30 @@ pub struct BackendCapabilities {
 }
 
 impl BackendCapabilities {
+    /// Effective capabilities when a live `gfxstream` session is attached to
+    /// the virtio-gpu transport (with `VIRTIO_GPU_F_VIRGL` and capsets
+    /// advertised to the guest).
+    pub const fn live_gfxstream() -> Self {
+        Self {
+            backend: GpuBackendKind::Software2d,
+            host_presentation: true,
+            virtio_gpu_2d: true,
+            guest_gles_acceleration: true,
+            guest_vulkan_acceleration: true,
+            virgl_advertised: true,
+            capset_advertised: true,
+        }
+    }
+
+    /// Effective renderer name matching these runtime capabilities.
+    pub const fn effective_backend(&self) -> &'static str {
+        if self.guest_gles_acceleration || self.guest_vulkan_acceleration {
+            "gfxstream"
+        } else {
+            self.backend.name()
+        }
+    }
+
     /// Compact diagnostic summary.
     pub fn summary(&self) -> String {
         fn yn(value: bool) -> &'static str {
@@ -107,7 +240,7 @@ impl BackendCapabilities {
         }
         format!(
             "backend={} host_presentation={} guest_2d={} guest_gles_accel={} guest_vulkan_accel={} virgl_advertised={} capsets_advertised={}",
-            self.backend.name(),
+            self.effective_backend(),
             yn(self.host_presentation),
             yn(self.virtio_gpu_2d),
             yn(self.guest_gles_acceleration),
@@ -729,6 +862,34 @@ impl HostDisplay for FramebufferDisplay {
         }
     }
 
+    #[cfg(feature = "gpu-lab")]
+    fn flush_owned(&mut self, rect: Rect, pixels: &mut Vec<u32>) {
+        let mut state = lock(&self.state);
+        if rect.x != 0
+            || rect.y != 0
+            || rect.width != state.panel.width
+            || rect.height != state.panel.height
+            || state.pixels.len() != pixels.len()
+            || pixels.is_empty()
+        {
+            drop(state);
+            return self.flush(rect, pixels);
+        }
+        // Readers hold this same mutex. Recycle the previous panel storage
+        // only after they have released it, then notify outside the lock.
+        std::mem::swap(&mut state.pixels, pixels);
+        state.flushes = state.flushes.saturating_add(1);
+        state.pixels_flushed = state.pixels_flushed.saturating_add(pixels.len() as u64);
+        state.last_pixel = state.pixels[0];
+        if let Some(notify) = state.on_flush.clone() {
+            state.dirty_rect = None;
+            drop(state);
+            notify(rect)
+        } else {
+            state.dirty_rect = Some(rect);
+        }
+    }
+
     fn framebuffer(&self) -> Vec<u32> {
         lock(&self.state).pixels.clone()
     }
@@ -746,6 +907,11 @@ pub trait HostDisplay: Send {
     fn set_scanout(&mut self, scanout: Scanout);
     /// Called with the pixels of a flushed rectangle (row-major, top-left).
     fn flush(&mut self, rect: Rect, pixels: &[u32]);
+    /// May exchange full-frame storage. Caller must overwrite before reuse.
+    #[cfg(feature = "gpu-lab")]
+    fn flush_owned(&mut self, rect: Rect, pixels: &mut Vec<u32>) {
+        self.flush(rect, pixels)
+    }
     /// Copies the current framebuffer contents (rows of `panel().width` pixels).
     fn framebuffer(&self) -> Vec<u32>;
     /// Active guest scanout.
@@ -1026,6 +1192,63 @@ mod tests {
         assert!(summary.contains("backend=software-2d"), "{summary}");
         assert!(summary.contains("guest_gles_accel=no"), "{summary}");
         assert!(summary.contains("virgl_advertised=no"), "{summary}");
+
+        let live = BackendCapabilities::live_gfxstream();
+        assert_eq!(live.effective_backend(), "gfxstream");
+        assert!(live.guest_gles_acceleration);
+        assert!(live.guest_vulkan_acceleration);
+        assert!(live.virgl_advertised);
+        assert!(live.capset_advertised);
+        let live_summary = live.summary();
+        assert!(live_summary.contains("backend=gfxstream"), "{live_summary}");
+        assert!(
+            live_summary.contains("guest_gles_accel=yes"),
+            "{live_summary}"
+        );
+        assert!(
+            live_summary.contains("guest_vulkan_accel=yes"),
+            "{live_summary}"
+        );
+        assert!(
+            live_summary.contains("virgl_advertised=yes"),
+            "{live_summary}"
+        );
+        assert!(
+            live_summary.contains("capsets_advertised=yes"),
+            "{live_summary}"
+        );
+    }
+
+    #[test]
+    fn presentation_mode_and_stats_track_readbacks_and_coalescing() {
+        assert_eq!(PresentationMode::default(), PresentationMode::Framebuffer);
+        assert_eq!(PresentationMode::Framebuffer.name(), "framebuffer");
+        assert_eq!(PresentationMode::NativeWindow.name(), "native-window");
+        assert_eq!(
+            PresentationMode::parse("framebuffer"),
+            Ok(PresentationMode::Framebuffer)
+        );
+        assert_eq!(
+            PresentationMode::parse("native-window"),
+            Ok(PresentationMode::NativeWindow)
+        );
+        assert!(PresentationMode::parse("vulkan-magic").is_err());
+
+        let mut stats = PresentationStats::default();
+        stats.record_readback(4_608_000, 2_150, 240, true);
+        stats.record_present(true, 10);
+        stats.record_present(false, 0);
+        assert_eq!(stats.readbacks, 1);
+        assert_eq!(stats.allocations, 1);
+        assert_eq!(stats.frames_submitted, 2);
+        assert_eq!(stats.frames_presented, 1);
+        assert_eq!(stats.coalesced, 1);
+        let summary = stats.summary();
+        assert!(
+            summary.contains("submitted=2 presented=1 coalesced=1"),
+            "{summary}"
+        );
+        assert!(summary.contains("readback_bytes=4608000"), "{summary}");
     }
 
     #[test]
@@ -1055,5 +1278,35 @@ mod tests {
         assert!(DisplayPanel::parse_size("64x1200").is_err());
         assert!(DisplayPanel::parse_size("5000x1200").is_err());
         assert!(DisplayPanel::parse_size("bad").is_err());
+    }
+
+    #[test]
+    #[cfg(feature = "gpu-lab")]
+    fn frame_exchange_preserves_partial_updates_and_recycles_storage() {
+        let mut d = FramebufferDisplay::with_size(2, 2);
+        let mut full = vec![1, 2, 3, 4];
+        let ptr = full.as_ptr();
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        d.flush_owned(rect, &mut full);
+        assert_eq!(d.framebuffer(), [1, 2, 3, 4]);
+        d.flush_owned(
+            Rect {
+                x: 1,
+                width: 1,
+                ..rect
+            },
+            &mut vec![8, 9],
+        );
+        assert_eq!(d.framebuffer(), [1, 8, 3, 9]);
+        full.fill(5);
+        d.flush_owned(rect, &mut full);
+        assert_eq!(full.as_ptr(), ptr);
+        assert_eq!(full, [1, 8, 3, 9]);
+        assert_eq!(d.framebuffer(), [5; 4]);
     }
 }

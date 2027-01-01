@@ -1,0 +1,26 @@
+id = "php-lsp"
+name = "PHP"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+php = "php"
+phtml = "php"
+php5 = "php"
+
+[contributes.lsp.php]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.php]
+keywords = ["function", "class", "interface", "trait", "enum", "namespace", "use", "const", "public", "private", "protected", "static", "abstract", "final", "readonly", "extends", "implements", "return", "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "new", "echo", "require", "include", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.phtml]
+keywords = ["function", "class", "interface", "trait", "enum", "namespace", "use", "const", "public", "private", "protected", "static", "abstract", "final", "readonly", "extends", "implements", "return", "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "new", "echo", "require", "include", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.php5]
+keywords = ["function", "class", "interface", "trait", "enum", "namespace", "use", "const", "public", "private", "protected", "static", "abstract", "final", "readonly", "extends", "implements", "return", "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "new", "echo", "require", "include", "true", "false", "null"]
+comment = "slash"

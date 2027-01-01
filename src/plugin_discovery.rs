@@ -162,25 +162,54 @@ fn manifest_version(manifest: &str) -> String {
 
 fn catalog_card_view(entry: &CatalogEntry) -> CatalogCardView {
     let is_lsp = entry.manifest.contains("[contributes.lsp");
-    let description = if is_lsp {
-        format!("{} language intelligence and editor tools.", entry.name)
+    let is_theme = entry.manifest.contains("[contributes.themes.");
+    let is_icons = entry.manifest.contains("[contributes.icons.");
+    let is_formatter = entry.manifest.contains("[contributes.formatters.");
+    let is_tool = entry.manifest.contains("[contributes.toolwindows.");
+    let kind = if is_lsp {
+        "Language Server"
+    } else if is_theme {
+        "Theme"
+    } else if is_icons {
+        "Icon Pack"
+    } else if is_formatter && !is_tool {
+        "Formatter"
+    } else if is_tool {
+        "Tool Window"
     } else {
-        format!(
-            "{} tool integration, ready to run in a tool window.",
-            entry.name
-        )
+        "Plugin"
     };
+    let description = entry
+        .manifest
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix("description")?.trim_start();
+            let val = rest.strip_prefix('=')?.trim();
+            Some(val.trim_matches('"').to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if is_lsp {
+                format!("{} language intelligence and editor tools.", entry.name)
+            } else if is_theme {
+                format!("{} color theme palette for Rust Studio.", entry.name)
+            } else if is_icons {
+                format!("{} icon pack contribution for Rust Studio.", entry.name)
+            } else {
+                format!(
+                    "{} tool integration, ready to run in a tool window.",
+                    entry.name
+                )
+            }
+        });
     let meta = crate::plugincatalog::metadata(entry.id);
     CatalogCardView {
         id: entry.id.to_string(),
         name: entry.name.to_string(),
         description,
         version: manifest_version(entry.manifest),
-        kind: if is_lsp {
-            "Language Server"
-        } else {
-            "Tool Window"
-        },
+        kind,
         category: meta.map(|meta| meta.category.label()).unwrap_or("Other"),
         search_text: format!(
             "{} {} {} {}",
@@ -188,7 +217,9 @@ fn catalog_card_view(entry: &CatalogEntry) -> CatalogCardView {
         )
         .to_lowercase(),
         badge_text: badge_text(entry.name),
-        guided: meta.is_some_and(|meta| meta.install.command().is_some()),
+        guided: crate::plugincatalog::native_binary(entry.id).is_some()
+            || !crate::plugincatalog::extra_native_binaries(entry.id).is_empty()
+            || meta.is_some_and(|meta| meta.install.command().is_some()),
     }
 }
 
@@ -563,7 +594,10 @@ pub fn build_marketplace_cards(
                 tool_available: tools
                     .and_then(|map| map.get(&entry.required_tool).copied())
                     .unwrap_or(true),
-                guided: meta.is_some_and(|meta| meta.install.command().is_some()),
+                guided: catalog_entry.is_some_and(|e| {
+                    crate::plugincatalog::native_binary(e.id).is_some()
+                        || !crate::plugincatalog::extra_native_binaries(e.id).is_empty()
+                }) || meta.is_some_and(|meta| meta.install.command().is_some()),
                 server_available,
                 ready: ready_ids.is_some_and(|set| set.contains(&entry.id)),
                 catalog_entry: catalog_entry.is_some(),

@@ -1,0 +1,15 @@
+id = "gitignore-audit"
+name = ".gitignore Audit"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.gitignore-audit]
+label = ".gitignore Audit"
+command = "rstudio-devtools gitignore-audit {project}"
+requires = ["project"]
+
+[contributes.run.gitignore-audit]
+label = ".gitignore Audit"
+command = "rstudio-devtools gitignore-audit {project}"
+requires = ["project"]

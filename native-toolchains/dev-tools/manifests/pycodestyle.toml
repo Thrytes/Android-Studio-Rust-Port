@@ -1,0 +1,15 @@
+id = "pycodestyle"
+name = "pycodestyle"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pycodestyle]
+label = "pycodestyle"
+command = "rstudio-devtools pycodestyle {project}"
+requires = ["project"]
+
+[contributes.run.pycodestyle]
+label = "pycodestyle"
+command = "rstudio-devtools pycodestyle {project}"
+requires = ["project"]

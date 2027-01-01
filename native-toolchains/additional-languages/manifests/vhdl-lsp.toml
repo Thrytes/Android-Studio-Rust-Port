@@ -1,0 +1,21 @@
+id = "vhdl-lsp"
+name = "VHDL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+vhd = "vhdl"
+vhdl = "vhdl"
+
+[contributes.lsp.vhdl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.vhd]
+keywords = ["library", "use", "entity", "architecture", "package", "body", "process", "function", "procedure", "type", "subtype", "signal", "variable", "constant", "begin", "end", "if", "then", "else", "elsif", "case", "when", "port", "generic", "map", "in", "out", "inout", "buffer", "downto", "to", "library", "all"]
+comment = "dash"
+
+[contributes.grammars.vhdl]
+keywords = ["library", "use", "entity", "architecture", "package", "body", "process", "function", "procedure", "type", "subtype", "signal", "variable", "constant", "begin", "end", "if", "then", "else", "elsif", "case", "when", "port", "generic", "map", "in", "out", "inout", "buffer", "downto", "to", "library", "all"]
+comment = "dash"

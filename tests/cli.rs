@@ -618,10 +618,13 @@ fn find_symbol_agrees_between_the_cli_and_the_gui_index() {
     studio.load_project(&project);
     studio.refresh_search_index();
     assert!(studio.wait_for_search_index(std::time::Duration::from_secs(10)));
+    // Compare equivalent paths: the CLI prints `/` separators while the GUI
+    // index keeps the platform separator, so normalize both to `/`.
+    let normalize = |text: String| text.replace('\\', "/");
     let gui: Vec<String> = studio
         .search_symbols()
         .into_iter()
-        .map(|(name, detail)| format!("{name} {detail}"))
+        .map(|(name, detail)| normalize(format!("{name} {detail}")))
         .collect();
 
     // CLI side: the MCP find_symbol tool. An empty query keeps the whole
@@ -633,7 +636,7 @@ fn find_symbol_agrees_between_the_cli_and_the_gui_index() {
         .map(|line| {
             let (name, rest) = line.split_once(" [").expect("name [kind]");
             let location = rest.split_once("] ").expect("kind] path:line").1;
-            format!("{name} {location}")
+            normalize(format!("{name} {location}"))
         })
         .collect();
 

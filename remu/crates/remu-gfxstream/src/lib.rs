@@ -112,8 +112,15 @@ fn check(op: &str, rc: i32) -> Result<()> {
 struct Renderer<'a>(&'a Api);
 impl Drop for Renderer<'_> {
     fn drop(&mut self) {
-        // SAFETY: only constructed after successful init, after all context drops.
+        let audit = std::env::var_os("REMU_GPU_AUDIT").as_deref() == Some("1".as_ref());
+        if audit {
+            let _ = host::sample("before teardown");
+        }
+        // SAFETY: successful init and all contexts have been dropped.
         unsafe { (self.0.teardown)() }
+        if audit {
+            let _ = host::sample("after teardown");
+        }
     }
 }
 impl<'a> Renderer<'a> {
@@ -433,7 +440,7 @@ pub fn open_live_session(path: &Path) -> Result<(Gpu3d, String)> {
 }
 
 /// Initialize one live gfxstream renderer session attached to a real VM's
-/// guest-physical SHM aperture (`[0xD800_0000, 0xDC00_0000)`).
+/// guest-physical SHM aperture (`[0xD800_0000, 0xDE00_0000)`).
 pub fn open_live_session_with_aperture(
     path: &Path,
     aperture: Box<dyn remu_gpu::experimental::aperture::LiveAperture>,
@@ -441,8 +448,10 @@ pub fn open_live_session_with_aperture(
     if STARTED.swap(true, Ordering::AcqRel) {
         return Err("renderer already consumed, restart REMU".into());
     }
+    let _ = host::sample("live before renderer");
     let lib = Box::leak(Box::new(host::Library::load(path)?));
     let renderer = Renderer::init(&lib.api)?;
+    let _ = host::sample("live initialized");
     let device = DEVICE
         .lock()
         .map_err(|_| "device lock")?

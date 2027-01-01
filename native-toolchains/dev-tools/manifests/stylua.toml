@@ -1,0 +1,15 @@
+id = "stylua"
+name = "StyLua"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.stylua]
+label = "StyLua --check"
+command = "rstudio-devtools stylua --check {project}"
+requires = ["project"]
+
+[contributes.run.stylua]
+label = "StyLua --check"
+command = "rstudio-devtools stylua --check {project}"
+requires = ["project"]

@@ -289,6 +289,13 @@ pub fn language_matches_with_filetypes(
     path: &Path,
     filetypes: &[(String, String)],
 ) -> bool {
+    // Recognized conventional names win over both the declared suffix table
+    // and the built-in table, so Dockerfile.json stays a Docker file.
+    if let Some(name) = crate::lsp::file_name_of(path) {
+        if let Some(language) = crate::lsp::special_basename_language(name) {
+            return language == spec.language;
+        }
+    }
     if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
         let mut declared = filetypes
             .iter()
@@ -365,6 +372,19 @@ mod lsp {
                 command.get_program().to_string_lossy()
             ))
         }
+    }
+
+    /// Conventional file name -> language (same table as the real client).
+    pub fn file_name_of(path: &Path) -> Option<&str> {
+        path.file_name()?.to_str()
+    }
+
+    /// Recognized conventional names (same table as the real client).
+    pub fn special_basename_language(name: &str) -> Option<&'static str> {
+        if name.eq_ignore_ascii_case("Dockerfile") {
+            return Some("dockerfile");
+        }
+        None
     }
 
     /// Language id for a file (same table as the real client).
@@ -658,6 +678,55 @@ mod tests {
         assert!(!language_matches_with_filetypes(
             &spec,
             Path::new("lib/main.dart"),
+            &filetypes
+        ));
+    }
+
+    #[test]
+    fn special_basenames_win_over_declared_suffixes() {
+        let filetypes = filetypes(&[("json", "json"), ("sh", "bash")]);
+        let json = spec("json", "rstudio-files", &[], "rstudio-files");
+        let docker = spec("dockerfile", "rstudio-files", &[], "rstudio-files");
+        let makefile = spec("makefile", "rstudio-files", &[], "rstudio-files");
+        let bash = spec("bash", "rstudio-files", &[], "rstudio-files");
+        let starlark = spec("starlark", "rstudio-files", &[], "rstudio-files");
+        let cmake = spec("cmake", "rstudio-files", &[], "rstudio-files");
+        let editorconfig = spec("editorconfig", "rstudio-files", &[], "rstudio-files");
+        assert!(!language_matches_with_filetypes(
+            &json,
+            Path::new("Dockerfile.json"),
+            &filetypes
+        ));
+        assert!(language_matches_with_filetypes(
+            &docker,
+            Path::new("Dockerfile.json"),
+            &filetypes
+        ));
+        for (spec, file) in [
+            (&docker, "Dockerfile.dev"),
+            (&docker, "C:\\work\\DOCKERFILE.DEV"),
+            (&makefile, "Makefile"),
+            (&makefile, "GNUmakefile"),
+            (&bash, ".bashrc"),
+            (&bash, ".bash_profile"),
+            (&cmake, "CMakeLists.txt"),
+            (&editorconfig, ".editorconfig"),
+            (&starlark, "BUILD"),
+            (&starlark, "WORKSPACE"),
+        ] {
+            assert!(
+                language_matches_with_filetypes(spec, Path::new(file), &filetypes),
+                "{file}"
+            );
+        }
+        assert!(!language_matches_with_filetypes(
+            &json,
+            Path::new("notes.txt"),
+            &filetypes
+        ));
+        assert!(!language_matches_with_filetypes(
+            &json,
+            Path::new(".gitignore"),
             &filetypes
         ));
     }

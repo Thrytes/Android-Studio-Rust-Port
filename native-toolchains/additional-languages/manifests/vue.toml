@@ -1,0 +1,16 @@
+id = "vue"
+name = "Vue"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+vue = "vue"
+
+[contributes.lsp.vue]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.vue]
+keywords = ["script", "template", "style", "export", "default", "defineComponent", "defineProps", "defineEmits", "ref", "reactive", "computed", "function", "const", "let", "return", "import", "from", "if", "else", "for", "while"]
+comment = "slash"

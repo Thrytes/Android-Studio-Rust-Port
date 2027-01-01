@@ -1,0 +1,15 @@
+id = "tsv-lint"
+name = "TSV Column Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.tsv-lint]
+label = "TSV Lint"
+command = "rstudio-devtools tsv-lint {project}"
+requires = ["project"]
+
+[contributes.run.tsv-lint]
+label = "TSV Lint"
+command = "rstudio-devtools tsv-lint {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "mongo-query-lint"
+name = "MongoDB Query Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.mongo-query-lint]
+label = "Mongo Lint"
+command = "rstudio-devtools mongo-query-lint {project}"
+requires = ["project"]
+
+[contributes.run.mongo-query-lint]
+label = "Mongo Lint"
+command = "rstudio-devtools mongo-query-lint {project}"
+requires = ["project"]

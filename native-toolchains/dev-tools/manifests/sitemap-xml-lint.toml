@@ -1,0 +1,15 @@
+id = "sitemap-xml-lint"
+name = "Sitemap XML Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sitemap-xml-lint]
+label = "Sitemap XML"
+command = "rstudio-devtools sitemap-xml-lint {project}"
+requires = ["project"]
+
+[contributes.run.sitemap-xml-lint]
+label = "Sitemap XML"
+command = "rstudio-devtools sitemap-xml-lint {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "indent-check"
+name = "Indentation Consistency"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.indent-check]
+label = "Indent Check"
+command = "rstudio-devtools indent-check {project}"
+requires = ["project"]
+
+[contributes.run.indent-check]
+label = "Indent Check"
+command = "rstudio-devtools indent-check {project}"
+requires = ["project"]

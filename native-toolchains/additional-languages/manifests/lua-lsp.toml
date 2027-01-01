@@ -1,0 +1,16 @@
+id = "lua-lsp"
+name = "Lua"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+lua = "lua"
+
+[contributes.lsp.lua]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.lua]
+keywords = ["local", "function", "end", "if", "then", "else", "elseif", "for", "in", "do", "while", "repeat", "until", "return", "break", "and", "or", "not", "nil", "true", "false", "goto"]
+comment = "dash"

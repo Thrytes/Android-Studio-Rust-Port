@@ -1,0 +1,15 @@
+id = "sql-tx-lint"
+name = "SQL Transaction Balance"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-tx-lint]
+label = "SQL Tx Lint"
+command = "rstudio-devtools sql-tx-lint {project}"
+requires = ["project"]
+
+[contributes.run.sql-tx-lint]
+label = "SQL Tx Lint"
+command = "rstudio-devtools sql-tx-lint {project}"
+requires = ["project"]

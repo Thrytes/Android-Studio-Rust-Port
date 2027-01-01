@@ -138,6 +138,10 @@ pub struct ServerCapabilities {
     labels: Vec<String>,
     /// textDocumentSync change kind: 1 full, 2 incremental.
     sync_kind: u8,
+    /// Whether the server advertised `documentFormattingProvider`.
+    document_formatting: bool,
+    /// Whether the server advertised `rangeFormattingProvider`.
+    range_formatting: bool,
 }
 
 impl ServerCapabilities {
@@ -145,6 +149,8 @@ impl ServerCapabilities {
     pub fn parse(initialized: &Value) -> Self {
         let sync_kind = server_sync_kind(initialized);
         let mut labels = Vec::new();
+        let mut document_formatting = false;
+        let mut range_formatting = false;
         if let Some(map) = initialized["capabilities"].as_object() {
             for (key, value) in map {
                 if key == "textDocumentSync" {
@@ -164,12 +170,23 @@ impl ServerCapabilities {
                 if !supported {
                     continue;
                 }
+                if key == "documentFormattingProvider" {
+                    document_formatting = true;
+                }
+                if key == "rangeFormattingProvider" {
+                    range_formatting = true;
+                }
                 let base = key.strip_suffix("Provider").unwrap_or(key);
                 labels.push(spaced_words(base));
             }
         }
         labels.sort();
-        Self { labels, sync_kind }
+        Self {
+            labels,
+            sync_kind,
+            document_formatting,
+            range_formatting,
+        }
     }
 
     /// Advertised capability labels, sorted.
@@ -185,6 +202,16 @@ impl ServerCapabilities {
     /// The server's textDocumentSync change kind: 1 full, 2 incremental.
     pub fn sync_kind(&self) -> u8 {
         self.sync_kind
+    }
+
+    /// Whether the server advertised whole-document formatting.
+    pub fn supports_document_formatting(&self) -> bool {
+        self.document_formatting
+    }
+
+    /// Whether the server advertised range formatting.
+    pub fn supports_range_formatting(&self) -> bool {
+        self.range_formatting
     }
 
     /// One-line list for the status bar.
@@ -841,6 +868,16 @@ impl LspClient {
     pub fn capability_summary(&self) -> String {
         self.capabilities().summary()
     }
+
+    /// Whether the server advertised whole-document formatting.
+    pub fn supports_document_formatting(&self) -> bool {
+        self.capabilities().supports_document_formatting()
+    }
+
+    /// Whether the server advertised range formatting.
+    pub fn supports_range_formatting(&self) -> bool {
+        self.capabilities().supports_range_formatting()
+    }
 }
 
 impl Drop for LspClient {
@@ -850,12 +887,50 @@ impl Drop for LspClient {
     }
 }
 
+/// Final path component, accepting both `/` and `\` separators.
+pub fn file_name_of(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let tail = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    (!tail.is_empty()).then_some(tail)
+}
+
+/// Language id for a conventional file name that has no useful suffix.
+///
+/// Recognized special names win over the suffix table, so `Dockerfile.json`
+/// stays Docker rather than reaching a JSON provider.
+pub fn special_basename_language(name: &str) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case("Dockerfile")
+        || name
+            .get(..11)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Dockerfile."))
+    {
+        return Some("dockerfile");
+    }
+    if name.eq_ignore_ascii_case("Makefile") || name.eq_ignore_ascii_case("GNUmakefile") {
+        return Some("makefile");
+    }
+    if name.eq_ignore_ascii_case("CMakeLists.txt") {
+        return Some("cmake");
+    }
+    if name.eq_ignore_ascii_case(".editorconfig") {
+        return Some("editorconfig");
+    }
+    if name.eq_ignore_ascii_case(".bashrc") || name.eq_ignore_ascii_case(".bash_profile") {
+        return Some("bash");
+    }
+    if name.eq_ignore_ascii_case("BUILD") || name.eq_ignore_ascii_case("WORKSPACE") {
+        return Some("starlark");
+    }
+    None
+}
+
 /// Language id for a file the client is willing to sync.
 pub fn language_id(path: &Path) -> Option<&'static str> {
-    // Dockerfile has no extension, so it is matched by its conventional name.
-    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-        if name.eq_ignore_ascii_case("Dockerfile") {
-            return Some("dockerfile");
+    // Conventional names have no extension or carry a suffix that does not
+    // describe the language, so they win over the suffix table.
+    if let Some(name) = file_name_of(path) {
+        if let Some(language) = special_basename_language(name) {
+            return Some(language);
         }
     }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -1989,6 +2064,18 @@ mod tests {
         assert_eq!(empty.sync_kind(), 1);
         assert!(empty.labels().is_empty());
         assert_eq!(empty.summary(), "");
+        assert!(!empty.supports_document_formatting());
+        assert!(!empty.supports_range_formatting());
+
+        let formatting = ServerCapabilities::parse(&json!({
+            "capabilities": {
+                "documentFormattingProvider": true,
+                "rangeFormattingProvider": {"workDoneProgress": false},
+                "hoverProvider": false
+            }
+        }));
+        assert!(formatting.supports_document_formatting());
+        assert!(formatting.supports_range_formatting());
 
         // The client side of the handshake asks for published diagnostics:
         // typescript-language-server suppresses them unless the client
@@ -2237,14 +2324,32 @@ mod tests {
     }
 
     #[test]
-    fn language_id_maps_dockerfile_by_name() {
-        assert_eq!(language_id(Path::new("Dockerfile")), Some("dockerfile"));
-        assert_eq!(
-            language_id(Path::new("docker/Dockerfile")),
-            Some("dockerfile")
-        );
-        // A name that only starts with Dockerfile is not extensionless.
-        assert_eq!(language_id(Path::new("Dockerfile.dev")), None);
+    fn language_id_maps_conventional_basenames() {
+        for (file, language) in [
+            ("Dockerfile", "dockerfile"),
+            ("docker/Dockerfile", "dockerfile"),
+            ("Dockerfile.dev", "dockerfile"),
+            ("dockerfile.prod", "dockerfile"),
+            ("Dockerfile.json", "dockerfile"),
+            ("Makefile", "makefile"),
+            ("GNUmakefile", "makefile"),
+            ("CMakeLists.txt", "cmake"),
+            (".editorconfig", "editorconfig"),
+            (".bashrc", "bash"),
+            (".bash_profile", "bash"),
+            ("BUILD", "starlark"),
+            ("WORKSPACE", "starlark"),
+            ("MAKEFILE", "makefile"),
+            ("dockerfile.DEV", "dockerfile"),
+            ("C:\\work\\Dockerfile.dev", "dockerfile"),
+            ("C:/work/Makefile", "makefile"),
+        ] {
+            assert_eq!(language_id(Path::new(file)), Some(language), "{file}");
+        }
+        assert_eq!(language_id(Path::new("notes.txt")), None);
+        assert_eq!(language_id(Path::new("README.txt")), None);
+        assert_eq!(language_id(Path::new(".gitignore")), None);
+        assert_eq!(language_id(Path::new(".env")), None);
     }
 
     #[test]

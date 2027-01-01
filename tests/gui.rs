@@ -3422,6 +3422,29 @@ fn assert_dialog_opens_and_closes(
 ) {
     h.get_by_label("Build").click();
     h.run();
+    // Sensor dialogs were consolidated into the "Sensors v" overflow menu in
+    // the Build bar so the bar stays legible without horizontal sprawl.
+    if matches!(
+        button,
+        "Temperature"
+            | "Fingerprint"
+            | "Call"
+            | "SMS"
+            | "Mic"
+            | "Proxy"
+            | "Latency"
+            | "Throughput"
+            | "Proximity"
+            | "Pressure"
+            | "DPad"
+            | "Charger"
+            | "Media"
+            | "Pinch"
+            | "Cellular"
+    ) {
+        h.get_by_label("Sensors v").click_accesskit();
+        h.run();
+    }
     // The action row is a horizontal ScrollArea; the accesskit click reaches
     // a button that is scrolled out of view, the pointer click would not.
     h.get_by_label(button).click_accesskit();
@@ -4114,6 +4137,8 @@ fn pinch_button_opens_the_two_finger_pinch_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("Pinch").click_accesskit();
     h.run();
     assert!(h.state().studio.pinch_open, "Pinch did not open");
@@ -4153,6 +4178,8 @@ fn proximity_button_opens_the_proximity_sensor_dialog() {
     assert!(!h.state().studio.proximity_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Proximity").click_accesskit();
     h.run();
@@ -4195,6 +4222,8 @@ fn pressure_button_opens_the_atmospheric_pressure_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("Pressure").click_accesskit();
     h.run();
     assert!(h.state().studio.pressure_open, "Pressure did not open");
@@ -4230,6 +4259,8 @@ fn fingerprint_button_opens_the_fingerprint_dialog() {
     assert!(!h.state().studio.fingerprint_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Fingerprint").click_accesskit();
     h.run();
@@ -4274,6 +4305,8 @@ fn sms_button_opens_the_incoming_sms_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("SMS").click_accesskit();
     h.run();
     assert!(h.state().studio.sms_open, "SMS did not open");
@@ -4311,6 +4344,8 @@ fn charger_button_opens_the_charger_connection_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("Charger").click_accesskit();
     h.run();
     assert!(h.state().studio.charger_open, "Charger did not open");
@@ -4343,6 +4378,8 @@ fn mic_button_opens_the_virtual_microphone_dialog() {
     assert!(!h.state().studio.mic_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Mic").click_accesskit();
     h.run();
@@ -4384,6 +4421,8 @@ fn proxy_button_opens_the_emulator_proxy_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("Proxy").click_accesskit();
     h.run();
     assert!(h.state().studio.proxy_open, "Proxy did not open");
@@ -4419,6 +4458,8 @@ fn latency_button_opens_the_network_latency_dialog() {
     assert!(!h.state().studio.latency_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Latency").click_accesskit();
     h.run();
@@ -4456,6 +4497,8 @@ fn throughput_button_opens_the_network_throughput_dialog() {
     assert!(!h.state().studio.throughput_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Throughput").click_accesskit();
     h.run();
@@ -4769,6 +4812,8 @@ fn dpad_button_opens_the_directional_pad_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("DPad").click_accesskit();
     h.run();
     assert!(h.state().studio.dpad_open, "DPad did not open");
@@ -4807,6 +4852,8 @@ fn media_button_opens_the_media_buttons_dialog() {
     assert!(!h.state().studio.media_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Media").click_accesskit();
     h.run();
@@ -7110,6 +7157,8 @@ fn temperature_button_opens_the_ambient_temperature_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("Temperature").click_accesskit();
     h.run();
     assert!(
@@ -7154,6 +7203,8 @@ fn call_button_opens_the_incoming_call_dialog() {
 
     h.get_by_label("Build").click();
     h.run();
+    h.get_by_label("Sensors v").click_accesskit();
+    h.run();
     h.get_by_label("Call").click_accesskit();
     h.run();
     assert!(h.state().studio.call_open, "Call did not open");
@@ -7193,6 +7244,8 @@ fn cellular_button_opens_the_cellular_radio_dialog() {
     assert!(!h.state().studio.cellular_open);
 
     h.get_by_label("Build").click();
+    h.run();
+    h.get_by_label("Sensors v").click_accesskit();
     h.run();
     h.get_by_label("Cellular").click_accesskit();
     h.run();
@@ -8515,7 +8568,7 @@ fn task_output_palette_action_opens_the_build_output_window() {
     h.state_mut().studio.command_palette_query = "Task Output".to_string();
     h.run();
     h.get_by_label("Task Output").click();
-    h.run();
+    h.run_steps(6);
     assert!(
         h.state().studio.task_output_open,
         "the Task Output action did not open the window"
@@ -10451,6 +10504,7 @@ fn marketplace_dialog_filters_categories_and_shows_setup_and_verification() {
     studio.load_project(&root);
     studio.marketplace_open = true;
     studio.marketplace_category = "Web & Frontend".to_string();
+    studio.marketplace_query = "vue".to_string();
     let mut h = wide_harness_for(studio);
     h.run();
 
@@ -10460,19 +10514,19 @@ fn marketplace_dialog_filters_categories_and_shows_setup_and_verification() {
     );
     // Technical details are collapsed by default; the toggle reveals them.
     assert!(
-        h.query_by_label_contains("Required tool: vue-language-server")
+        h.query_by_label_contains("Required tool: rstudio-lang-lsp")
             .is_none(),
         "technical details must stay collapsed by default"
     );
     h.get_by_label("Technical details").click();
     h.run();
     assert!(
-        h.query_by_label_contains("Required tool: vue-language-server")
+        h.query_by_label_contains("Required tool: rstudio-lang-lsp")
             .is_some(),
         "required tool row missing"
     );
     assert!(
-        h.query_by_label_contains("Setup: npm install -g @vue/language-server")
+        h.query_by_label_contains("Setup: Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.")
             .is_some(),
         "setup instructions missing"
     );
@@ -10493,18 +10547,21 @@ fn marketplace_dialog_filters_categories_and_shows_setup_and_verification() {
 
     // Switch to a category with a verified server entry.
     h.state_mut().studio.marketplace_category = "Backend & Languages".to_string();
+    h.state_mut().studio.marketplace_query = "toml".to_string();
     h.run();
     assert!(
         h.query_all_by_label_contains(
-            "Verified: real server run verified 2026-12-24: diagnostics, hover, document symbols"
+            "Verified: real server run verified 2026-12-30: native shared server 0.1.0"
         )
         .count()
             >= 1,
         "verified server evidence missing"
     );
     assert!(
-        h.query_all_by_label_contains("Tested capabilities: diagnostics, hover, document symbols")
-            .count()
+        h.query_all_by_label_contains(
+            "Tested capabilities: native shared server 0.1.0 (lexical/structural): init, diagnostics, hover, completion, definition, references, symbols, formatting, incremental sync, shutdown"
+        )
+        .count()
             >= 1,
         "verified capabilities missing"
     );

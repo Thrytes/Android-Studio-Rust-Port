@@ -52,8 +52,8 @@ pub const MMIO_HOLE_END: u64 = 0x1_0000_0000;
 /// devices (`0xD000_xxxx`) and below I/O APIC (`0xFEC0_0000`) / LAPIC (`0xFEE0_0000`).
 /// Never advertised or mapped unless an accelerated GPU backend is active.
 pub const GPU_SHM_BASE: u64 = 0xD800_0000;
-/// Size of the reserved opt-in virtio-gpu host-visible aperture (64 MiB).
-pub const GPU_SHM_SIZE: u64 = 64 * 1024 * 1024;
+/// Size of the reserved opt-in virtio-gpu host-visible aperture (96 MiB).
+pub const GPU_SHM_SIZE: u64 = 96 * 1024 * 1024;
 /// Maximum guest RAM supported by the layout planner (64 GiB safety cap).
 pub const MAX_GUEST_RAM: u64 = 64 * 1024 * 1024 * 1024;
 /// Minimum guest RAM required to boot a kernel.
@@ -443,7 +443,7 @@ pub fn load_guest_with_trailer(
         }
     }
     vm.write_memory(layout.gdt, &build_gdt())?;
-    crate::acpi::AcpiTables::build().load(vm)?;
+    crate::acpi::AcpiTables::for_processors(vm.processor_count())?.load(vm)?;
     Ok(())
 }
 
@@ -698,7 +698,7 @@ mod tests {
             assert!(end <= crate::acpi::LOCAL_APIC_ADDRESS as u64);
             // Must match the experimental aperture constants verbatim.
             assert!(GPU_SHM_BASE == remu_gpu::experimental::aperture::BASE);
-            assert!(GPU_SHM_SIZE == remu_gpu::experimental::aperture::LENGTH);
+            assert!(GPU_SHM_SIZE == remu_gpu::experimental::aperture::LIVE_LENGTH);
         }
     }
 }

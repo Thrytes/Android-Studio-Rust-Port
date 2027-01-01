@@ -1,0 +1,15 @@
+id = "postcss-config-lint"
+name = "PostCSS Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.postcss-config-lint]
+label = "PostCSS Config"
+command = "rstudio-devtools postcss-config-lint {project}"
+requires = ["project"]
+
+[contributes.run.postcss-config-lint]
+label = "PostCSS Config"
+command = "rstudio-devtools postcss-config-lint {project}"
+requires = ["project"]

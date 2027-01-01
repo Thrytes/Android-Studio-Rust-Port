@@ -1,3 +1,9 @@
+## Phase 13R–14 verification
+
+Verified developer subset and engine packages documented in DEVELOPER_PLATFORM_FINAL_REPORT.md. Remaining qualification includes launch-under-debugger, connectedAndroidTest, DevTools memory recording, broader frameworks, repeated large-APK performance, ANR/TSC investigation and a post-fix extended dual run. No GUI integration started.
+
+---
+
 # Roadmap
 
 Phased plan for the independent Rust Android emulator. Each phase has explicit
@@ -5,14 +11,14 @@ exit criteria; a phase is only marked complete when its tests are verified.
 
 Status legend: **complete**, **in progress**, **planned**, **blocked**.
 
-Current position: **Phases 0–9 and Phase 10 extended features verified**
+Current position: **Phases 0–9, 10E (GPU acceleration, SMP, automatic memory management), 10F.1 (ARM64 feasibility: NO-GO for v1.0), and 10G (multi-instance implementation & live 2-instance validation)** complete! See `AI_HANDOFF.md`, `MEMORY_PERFORMANCE_REPORT.md`, `ARM64_COMPATIBILITY_HANDOFF.md`, and `MULTI_INSTANCE_PERFORMANCE_REPORT.md`. Baseline: **620 passed, 0 failed, 10 ignored** (default & `--features gfxstream`).
 (Windows 11 x86-64, WHPX; see `EMULATOR_PROGRESS.md` sections 20–30 and
 `RELEASE_NOTES.md`). Android 17 Cuttlefish (`17174557`) runs as a
 **720×1600 @ 320 DPI portrait phone** with native APK picker + drag-and-drop
 (single/split/files), explicit `Ctrl+Shift+V` clipboard paste, `push`/`pull`/
 `battery` CLI, dual-slot multitouch + `Ctrl`+Wheel pinch-to-zoom, fullscreen
-(`F11`), durable `adb shell sync` shutdown, and **522** passing tests.
-See GPU_ACCELERATION_HANDOFF.md section 21 for the current graphics checkpoint.
+(`F11`), durable `adb shell sync` shutdown, and **542** passing tests in each graphics configuration.
+See GPU_ACCELERATION_HANDOFF.md section 35 for the current graphics checkpoint.
 
 ## Phase 0 - Project foundation (complete)
 
@@ -361,7 +367,7 @@ GLES/Vulkan capability is advertised.
   renderer identity, debugfs/GETPARAM truth, GPU engine counters, pixel checks,
   regression of the software-2d path).
 
-### 10E.2C.3 diagnostic verified, Android integration pending
+### Historical 10E.2C.3 diagnostic
 
 The worker now verifies WHPX blob visibility, revocation and the first
 ASG type-1 write. Deferred fences cover two serial context timelines.
@@ -369,3 +375,59 @@ Continue with 10E.2C.4 in the order in GPU_ACCELERATION_HANDOFF.md
 section 21.5. Establish VM ownership and decoder isolation, then event
 delivery, driver negotiation, the required imports and scanout.
 Keep production software-only until guest security and rendering checks pass.
+
+### 10E.2E.2 correctness and performance checkpoint verified
+
+Native image initialization, lifecycle tests, portable conversion,
+framebuffer exchange, GLES pixel proof and touch with audio passed.
+The 905.52 s accelerated workload and software persistence boot passed.
+Keep software-2d as the default. Next measure and explain the remaining
+ASG mappings, growing native thread count and inconsistent GPU memory
+counters. Trace eight startup attachment errors before expanding support.
+Then profile native readback with proven synchronization and damage.
+See GPU_ACCELERATION_HANDOFF.md sections 34.7 and 34.8.
+
+### 10E.2E.3 resource lifetime and long-session verification
+
+Verified the 30-minute workload, 96 MiB sparse live aperture, valid
+software GEM memberships, reset accounting, native interaction and
+default fallback. See GPU_ACCELERATION_HANDOFF.md section 35 for
+failed attempts, test gates and accounting limits.
+
+Next measure system_server ASG retention with separate launch-only,
+capture-only and idle intervals. Determine whether guest consumers
+can retire rings safely. Track largest free span and remaining ID
+budgets alongside peak bytes. Reconcile process-local and adapter
+measurements before setting a GPU memory target. Retain software
+as default, the pinned renderer process and existing safety checks.
+Guest Thread HAL remains a separate issue.
+
+## 2026-12-26 | Phase 10E.3A multi-vCPU preparation (design only)
+
+[Design checkpoint](MULTI_VCPU_HANDOFF.md) complete. Pending work covers 10E.3B WHPX workers and safe shutdown, 10E.3C SMP boot, ACPI and interrupt routing, 10E.3D live Android validation and 10E.3E matched 1/2/4-vCPU resource and performance measurements. Retain the one-vCPU default pending evidence. The subsequent graphics soak is recorded below.
+
+## 27 December 2026 | 10E.2E.5G.2 verified
+
+**10E.2E.5 complete.** The 660 s accelerated gate passed 29 cycles (669.08 s including final checks). All 15 workload GLES captures matched exactly, ten Settings captures were nonblank and both native window color checks passed. Zero context rejections, invalid readbacks or framework restarts. Contexts started at 13, peaked at 16/22 and ended at 13 before reset. Active ASG rings rose 20 to 45 and process private commit grew 107.38 MiB. Long-session growth remains a limitation. Reset cleared tracked GPU resources. Synced shutdown, encrypted software persistence, disk release and process/port cleanup passed. See [graphics handoff](GPU_ACCELERATION_HANDOFF.md) §40.
+
+The graphics gate for [10E.3B](MULTI_VCPU_HANDOFF.md) is closed. Begin the WHPX foundation in the next implementation session. Keep one vCPU and software rendering as defaults.
+
+## 27 December 2026 | Phase 10E.3B complete
+
+- [x] WHPX foundation for 1/2/4 VPs. Concurrent synthetic rendezvous, cancellation, scoped memory exclusion, rollback and one-CPU Android regressions passed.
+
+## Phase 10E.3C | 27 December 2026
+
+- [x] [Experimental SMP boot foundation](MULTI_VCPU_HANDOFF.md). Native xAPIC startup, MADT, IRQs and coordinated WHPX runs. Two and four CPUs booted Android and ran pinned workloads. One-VP software and accelerated regressions passed.
+- [x] Subsequent [3D.3 and 3E qualification](SMP_PERFORMANCE_REPORT.md) supersedes this early experimental status. Software and accelerated SMP passed, including extended accelerated workloads and the matched comparison. Keep one VP and software graphics as defaults.
+
+## 27 December 2026 | Memory reclamation
+
+- [x] [10E.4A feasibility and safety design](MEMORY_OPTIMIZATION_HANDOFF.md). WHPX subrange release and restoration demonstrated in isolation. No live Android savings claimed.
+- [x] 10E.4B isolated WHPX backing control, joined 1/2/4 VP barriers, checked host access, recovery and measured release through 48 MiB. See [memory evidence](MEMORY_OPTIMIZATION_HANDOFF.md).
+- [ ] Before live reclaim, prove persistent VP quiescence, shared DMA leases, retained buffer pins and reset safety. The diagnostic excludes devices.
+- [x] 10E.4C.1 [isolated virtio-balloon protocol](MEMORY_OPTIMIZATION_HANDOFF.md), mock backend and guest inventory. Packaged 6.18.32 module does not match the running 6.12.123 kernel.
+- [ ] 10E.4C.2 establish live memory protections, persistent VP barriers and DMA lifetime safety. Validate deflate and teardown ordering in isolation. Require trusted driver delivery and transport validation before opt-in Android exposure.
+- [ ] 10E.4D pressure-aware policy and recovery.
+- [ ] 10E.4E Android reliability, security and measured physical release under matched load.
+- [ ] 10E.4F tune and compare profiles. Preserve the one-VP 2048 MiB software default pending evidence.

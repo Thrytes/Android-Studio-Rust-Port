@@ -1,0 +1,15 @@
+id = "sql-ddl-audit"
+name = "SQL DDL Primary Key Audit"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-ddl-audit]
+label = "DDL Audit"
+command = "rstudio-devtools sql-ddl-audit {project}"
+requires = ["project"]
+
+[contributes.run.sql-ddl-audit]
+label = "DDL Audit"
+command = "rstudio-devtools sql-ddl-audit {project}"
+requires = ["project"]

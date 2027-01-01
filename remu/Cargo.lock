@@ -224,6 +224,7 @@ dependencies = [
  "remu-core",
  "remu-gpu",
  "remu-machine",
+ "remu-virtio",
  "windows",
 ]
 

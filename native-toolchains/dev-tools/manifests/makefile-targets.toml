@@ -1,0 +1,15 @@
+id = "makefile-targets"
+name = "Makefile Target Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.makefile-targets]
+label = "Makefile Targets"
+command = "rstudio-devtools makefile-targets {project}"
+requires = ["project"]
+
+[contributes.run.makefile-targets]
+label = "Makefile Targets"
+command = "rstudio-devtools makefile-targets {project}"
+requires = ["project"]

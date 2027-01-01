@@ -1,0 +1,41 @@
+id = "clangd"
+name = "C/C++"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+c = "cpp"
+cc = "cpp"
+cpp = "cpp"
+cxx = "cpp"
+hh = "cpp"
+hpp = "cpp"
+
+[contributes.lsp.cpp]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.c]
+keywords = ["int", "void", "char", "bool", "float", "double", "auto", "const", "static", "extern", "struct", "class", "enum", "union", "namespace", "using", "template", "typename", "public", "private", "protected", "virtual", "override", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "typedef"]
+comment = "slash"
+
+[contributes.grammars.cc]
+keywords = ["int", "void", "char", "bool", "float", "double", "auto", "const", "static", "extern", "struct", "class", "enum", "union", "namespace", "using", "template", "typename", "public", "private", "protected", "virtual", "override", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "typedef"]
+comment = "slash"
+
+[contributes.grammars.cpp]
+keywords = ["int", "void", "char", "bool", "float", "double", "auto", "const", "static", "extern", "struct", "class", "enum", "union", "namespace", "using", "template", "typename", "public", "private", "protected", "virtual", "override", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "typedef"]
+comment = "slash"
+
+[contributes.grammars.cxx]
+keywords = ["int", "void", "char", "bool", "float", "double", "auto", "const", "static", "extern", "struct", "class", "enum", "union", "namespace", "using", "template", "typename", "public", "private", "protected", "virtual", "override", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "typedef"]
+comment = "slash"
+
+[contributes.grammars.hh]
+keywords = ["int", "void", "char", "bool", "float", "double", "auto", "const", "static", "extern", "struct", "class", "enum", "union", "namespace", "using", "template", "typename", "public", "private", "protected", "virtual", "override", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "typedef"]
+comment = "slash"
+
+[contributes.grammars.hpp]
+keywords = ["int", "void", "char", "bool", "float", "double", "auto", "const", "static", "extern", "struct", "class", "enum", "union", "namespace", "using", "template", "typename", "public", "private", "protected", "virtual", "override", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "typedef"]
+comment = "slash"

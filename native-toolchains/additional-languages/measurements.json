@@ -1,0 +1,59 @@
+{
+  "host": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "logical_cpus": 12,
+    "python": "3.15.0rc1"
+  },
+  "binary": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\additional-languages\\target\\release\\rstudio-lang-lsp.exe",
+  "binary_bytes": 2167296,
+  "documents": 75,
+  "runs": [
+    {
+      "init_ms": 19.2298000001756,
+      "open_all_ms": 6.829699999798322,
+      "after_init": {
+        "working_set_bytes": 4222976,
+        "private_bytes": 688128
+      },
+      "after_open": {
+        "working_set_bytes": 4448256,
+        "private_bytes": 737280
+      },
+      "documents": 75
+    },
+    {
+      "init_ms": 7.9014000002644025,
+      "open_all_ms": 6.177199999001459,
+      "after_init": {
+        "working_set_bytes": 4218880,
+        "private_bytes": 684032
+      },
+      "after_open": {
+        "working_set_bytes": 4472832,
+        "private_bytes": 761856
+      },
+      "documents": 75
+    },
+    {
+      "init_ms": 7.7056999998603715,
+      "open_all_ms": 6.891400000313297,
+      "after_init": {
+        "working_set_bytes": 4222976,
+        "private_bytes": 688128
+      },
+      "after_open": {
+        "working_set_bytes": 4497408,
+        "private_bytes": 786432
+      },
+      "documents": 75
+    }
+  ],
+  "summary": {
+    "init_ms_median": 7.9,
+    "open_all_ms_median": 6.83,
+    "after_init_working_set_bytes_median": 4222976,
+    "after_init_private_bytes_median": 688128,
+    "after_open_working_set_bytes_median": 4472832,
+    "after_open_private_bytes_median": 761856
+  }
+}

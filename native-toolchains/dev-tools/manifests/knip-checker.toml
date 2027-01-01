@@ -1,0 +1,15 @@
+id = "knip-checker"
+name = "Knip Unused Exports"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.knip-checker]
+label = "Knip Check"
+command = "rstudio-devtools knip {project}"
+requires = ["project"]
+
+[contributes.run.knip-checker]
+label = "Knip Check"
+command = "rstudio-devtools knip {project}"
+requires = ["project"]

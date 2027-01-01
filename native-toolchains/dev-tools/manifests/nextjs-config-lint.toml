@@ -1,0 +1,15 @@
+id = "nextjs-config-lint"
+name = "Next.js Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.nextjs-config-lint]
+label = "Next Config"
+command = "rstudio-devtools nextjs-config-lint {project}"
+requires = ["project"]
+
+[contributes.run.nextjs-config-lint]
+label = "Next Config"
+command = "rstudio-devtools nextjs-config-lint {project}"
+requires = ["project"]

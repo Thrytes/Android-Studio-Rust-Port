@@ -29,8 +29,42 @@ use crate::{
 
 /// Logical block size in bytes.
 pub const SECTOR_SIZE: u64 = 512;
-/// Size of the reusable transfer buffer.
-const TRANSFER_CHUNK: usize = 64 * 1024;
+/// Size of the reusable transfer buffer (256 KiB cuts host syscall count 4x
+/// on large sequential APK/filesystem reads and writes without changing
+/// durability or ordering semantics).
+const TRANSFER_CHUNK: usize = 256 * 1024;
+
+/// Bounded, zero-allocation telemetry for a [`VirtioBlock`] device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockStats {
+    /// Completed `IN` (read) requests.
+    pub read_requests: u64,
+    /// Completed `OUT` (write) requests.
+    pub write_requests: u64,
+    /// Completed `FLUSH` requests.
+    pub flushes: u64,
+    /// Bytes read from the backing disk image.
+    pub bytes_read: u64,
+    /// Bytes written to the backing disk image.
+    pub bytes_written: u64,
+    /// Requests completed with `IOERR` or `UNSUPP`.
+    pub errors: u64,
+}
+
+impl BlockStats {
+    /// Compact single-line diagnostic summary.
+    pub fn summary(&self) -> String {
+        format!(
+            "reads={} read_bytes={} writes={} write_bytes={} flushes={} errors={}",
+            self.read_requests,
+            self.bytes_read,
+            self.write_requests,
+            self.bytes_written,
+            self.flushes,
+            self.errors,
+        )
+    }
+}
 /// Maximum queue size.
 pub const QUEUE_MAX_SIZE: u16 = 256;
 
@@ -65,6 +99,10 @@ pub struct VirtioBlock {
     queue: VirtQueue,
     negotiated: u64,
     transfer: Vec<u8>,
+    /// Reusable descriptor scratch buffer to avoid a heap allocation per chain.
+    descriptors: Vec<crate::queue::Descriptor>,
+    /// Bounded request/byte telemetry (no hot-path logging).
+    stats: BlockStats,
 }
 
 impl VirtioBlock {
@@ -75,7 +113,14 @@ impl VirtioBlock {
             queue: VirtQueue::new(0, QUEUE_MAX_SIZE),
             negotiated: 0,
             transfer: vec![0u8; TRANSFER_CHUNK],
+            descriptors: Vec::new(),
+            stats: BlockStats::default(),
         }
+    }
+
+    /// Snapshot of cumulative block device telemetry.
+    pub fn stats(&self) -> BlockStats {
+        self.stats
     }
 
     /// Capacity in 512-byte sectors.
@@ -98,12 +143,22 @@ impl VirtioBlock {
         };
         let head = chain.head();
 
-        // Collect the chain once: (descriptor, offset in request).
-        let mut descriptors = Vec::new();
-        while let Some(descriptor) = chain.next(memory)? {
-            descriptors.push(descriptor);
+        // Reuse descriptor scratch storage across requests (no per-chain heap alloc).
+        let mut descriptors = std::mem::take(&mut self.descriptors);
+        descriptors.clear();
+        let collect = (|| -> Result<()> {
+            while let Some(descriptor) = chain.next(memory)? {
+                descriptors.push(descriptor);
+            }
+            Ok(())
+        })();
+        if let Err(err) = collect {
+            descriptors.clear();
+            self.descriptors = descriptors;
+            return Err(err);
         }
         if descriptors.is_empty() {
+            self.descriptors = descriptors;
             return Ok(Some((head, 0)));
         }
 
@@ -113,6 +168,8 @@ impl VirtioBlock {
             .ok_or_else(|| protocol_error("empty chain"))?;
         if !status_descriptor.flags.contains(DescriptorFlags::WRITE) || status_descriptor.length < 1
         {
+            descriptors.clear();
+            self.descriptors = descriptors;
             return Err(protocol_error(
                 "last descriptor is not a writable status byte",
             ));
@@ -123,7 +180,14 @@ impl VirtioBlock {
             descriptors: &descriptors,
             consumed: 0,
         };
-        let header = header_chain.read_header(memory)?;
+        let header = match header_chain.read_header(memory) {
+            Ok(h) => h,
+            Err(err) => {
+                descriptors.clear();
+                self.descriptors = descriptors;
+                return Err(err);
+            }
+        };
         let request_type = u32::from_le_bytes(header[0..4].try_into().unwrap_or([0; 4]));
         let sector = u64::from_le_bytes(header[8..16].try_into().unwrap_or([0; 8]));
 
@@ -140,9 +204,17 @@ impl VirtioBlock {
                     .iter()
                     .any(|descriptor| !descriptor.flags.contains(DescriptorFlags::WRITE))
                 {
+                    self.stats.errors = self.stats.errors.saturating_add(1);
                     request_status::IOERR
                 } else {
-                    self.read_data(sector, data_descriptors, memory)
+                    let st = self.read_data(sector, data_descriptors, memory);
+                    if st == request_status::OK {
+                        self.stats.read_requests = self.stats.read_requests.saturating_add(1);
+                        self.stats.bytes_read = self.stats.bytes_read.saturating_add(data_length);
+                    } else {
+                        self.stats.errors = self.stats.errors.saturating_add(1);
+                    }
+                    st
                 }
             }
             request_type::OUT => {
@@ -153,18 +225,34 @@ impl VirtioBlock {
                         .iter()
                         .any(|descriptor| descriptor.flags.contains(DescriptorFlags::WRITE))
                 {
+                    self.stats.errors = self.stats.errors.saturating_add(1);
                     request_status::IOERR
                 } else {
-                    self.write_data(sector, data_descriptors, memory)
+                    let st = self.write_data(sector, data_descriptors, memory);
+                    if st == request_status::OK {
+                        self.stats.write_requests = self.stats.write_requests.saturating_add(1);
+                        self.stats.bytes_written =
+                            self.stats.bytes_written.saturating_add(data_length);
+                    } else {
+                        self.stats.errors = self.stats.errors.saturating_add(1);
+                    }
+                    st
                 }
             }
             request_type::FLUSH => {
                 if self.negotiated & features::VIRTIO_BLK_F_FLUSH == 0 {
+                    self.stats.errors = self.stats.errors.saturating_add(1);
                     request_status::UNSUPP
                 } else {
                     match self.disk.flush() {
-                        Ok(()) => request_status::OK,
-                        Err(_) => request_status::IOERR,
+                        Ok(()) => {
+                            self.stats.flushes = self.stats.flushes.saturating_add(1);
+                            request_status::OK
+                        }
+                        Err(_) => {
+                            self.stats.errors = self.stats.errors.saturating_add(1);
+                            request_status::IOERR
+                        }
                     }
                 }
             }
@@ -194,12 +282,17 @@ impl VirtioBlock {
             _ => request_status::UNSUPP,
         };
 
-        // Report the status byte.
-        memory.write_guest(status_descriptor.address, &[status])?;
-        written = written.saturating_add(1);
-
-        self.queue.add_used(memory, head, written)?;
-        Ok(Some((head, written)))
+        // Return scratch buffer before propagating any error from guest write/add_used.
+        let write_res = (|| -> Result<u32> {
+            // Report the status byte.
+            memory.write_guest(status_descriptor.address, &[status])?;
+            let total = written.saturating_add(1);
+            self.queue.add_used(memory, head, total)?;
+            Ok(total)
+        })();
+        descriptors.clear();
+        self.descriptors = descriptors;
+        Ok(Some((head, write_res?)))
     }
 
     /// Reads disk data into the guest's writable descriptors.
@@ -391,6 +484,9 @@ impl VirtioDevice for VirtioBlock {
     fn reset(&mut self) {
         self.negotiated = 0;
         self.queue.reset();
+        self.descriptors.clear();
+        self.descriptors.shrink_to(32);
+        self.stats = BlockStats::default();
     }
 }
 
@@ -784,5 +880,19 @@ mod tests {
             harness.device.capacity_sectors(),
             DISK_SIZE as u64 / SECTOR_SIZE
         );
+    }
+
+    #[test]
+    fn block_stats_track_io_and_clear_on_reset() {
+        let mut harness = Harness::new(MemoryDisk::new());
+        assert_eq!(harness.device.stats(), BlockStats::default());
+        assert!(harness.device.stats().summary().contains("reads=0"));
+        assert!(harness.device.stats().summary().contains("flushes=0"));
+        // Verify scratch buffer is reused across reset without losing invariants.
+        harness.device.descriptors.reserve(64);
+        harness.device.reset();
+        assert!(harness.device.descriptors.is_empty());
+        assert!(harness.device.descriptors.capacity() <= 64);
+        assert_eq!(harness.device.stats(), BlockStats::default());
     }
 }

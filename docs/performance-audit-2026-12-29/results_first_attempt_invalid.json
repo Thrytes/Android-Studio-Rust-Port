@@ -1,0 +1,86 @@
+{
+ "started": "2026-12-29 21:35:25",
+ "sections": {
+  "gui": {
+   "runs": [
+    {
+     "label": "cold1",
+     "pid": 19828,
+     "window_ms": 52.0,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": null,
+      "idle_cpu_pct_one_core": null,
+      "priv_mb": null,
+      "ws_mb": null,
+      "peak_ws_mb": 0,
+      "tree": {
+       "priv_mb": 0.0,
+       "ws_mb": 0.0,
+       "procs": []
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "cold2",
+     "pid": 12320,
+     "window_ms": 51.4,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": null,
+      "idle_cpu_pct_one_core": null,
+      "priv_mb": null,
+      "ws_mb": null,
+      "peak_ws_mb": 0,
+      "tree": {
+       "priv_mb": 0.0,
+       "ws_mb": 0.0,
+       "procs": []
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "cold3",
+     "pid": 19004,
+     "window_ms": 51.5,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": null,
+      "idle_cpu_pct_one_core": null,
+      "priv_mb": null,
+      "ws_mb": null,
+      "peak_ws_mb": 0,
+      "tree": {
+       "priv_mb": 0.0,
+       "ws_mb": 0.0,
+       "procs": []
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "with_project_arg",
+     "pid": 25116,
+     "window_ms": 51.7,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": null,
+      "idle_cpu_pct_one_core": null,
+      "priv_mb": null,
+      "ws_mb": null,
+      "peak_ws_mb": 0,
+      "tree": {
+       "priv_mb": 0.0,
+       "ws_mb": 0.0,
+       "procs": []
+      }
+     },
+     "exited": true
+    }
+   ],
+   "_secs": 33.2
+  }
+ }
+}

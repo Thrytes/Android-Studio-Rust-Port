@@ -1,0 +1,15 @@
+id = "db-conn-redactor"
+name = "DB Connection URL Guard"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.db-conn-redactor]
+label = "DB URL Guard"
+command = "rstudio-devtools db-conn-redactor {project}"
+requires = ["project"]
+
+[contributes.run.db-conn-redactor]
+label = "DB URL Guard"
+command = "rstudio-devtools db-conn-redactor {project}"
+requires = ["project"]

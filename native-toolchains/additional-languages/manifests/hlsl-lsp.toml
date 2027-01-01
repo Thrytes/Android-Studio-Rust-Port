@@ -1,0 +1,26 @@
+id = "hlsl-lsp"
+name = "HLSL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+hlsl = "hlsl"
+fx = "hlsl"
+hlslinc = "hlsl"
+
+[contributes.lsp.hlsl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.hlsl]
+keywords = ["void", "bool", "int", "uint", "float", "float2", "float3", "float4", "float4x4", "half", "Texture2D", "SamplerState", "cbuffer", "struct", "return", "if", "else", "for", "while", "register", "static", "const"]
+comment = "slash"
+
+[contributes.grammars.fx]
+keywords = ["void", "bool", "int", "uint", "float", "float2", "float3", "float4", "float4x4", "half", "Texture2D", "SamplerState", "cbuffer", "struct", "return", "if", "else", "for", "while", "register", "static", "const"]
+comment = "slash"
+
+[contributes.grammars.hlslinc]
+keywords = ["void", "bool", "int", "uint", "float", "float2", "float3", "float4", "float4x4", "half", "Texture2D", "SamplerState", "cbuffer", "struct", "return", "if", "else", "for", "while", "register", "static", "const"]
+comment = "slash"

@@ -1,0 +1,26 @@
+id = "scala-metals"
+name = "Scala"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+scala = "scala"
+sc = "scala"
+sbt = "scala"
+
+[contributes.lsp.scala]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.scala]
+keywords = ["package", "import", "class", "object", "trait", "enum", "def", "val", "var", "type", "given", "extension", "using", "if", "then", "else", "match", "case", "for", "yield", "while", "do", "try", "catch", "finally", "new", "with", "extends", "override", "final", "private", "protected", "sealed", "abstract", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.sc]
+keywords = ["package", "import", "class", "object", "trait", "enum", "def", "val", "var", "type", "given", "extension", "using", "if", "then", "else", "match", "case", "for", "yield", "while", "do", "try", "catch", "finally", "new", "with", "extends", "override", "final", "private", "protected", "sealed", "abstract", "true", "false", "null"]
+comment = "slash"
+
+[contributes.grammars.sbt]
+keywords = ["package", "import", "class", "object", "trait", "enum", "def", "val", "var", "type", "given", "extension", "using", "if", "then", "else", "match", "case", "for", "yield", "while", "do", "try", "catch", "finally", "new", "with", "extends", "override", "final", "private", "protected", "sealed", "abstract", "true", "false", "null"]
+comment = "slash"

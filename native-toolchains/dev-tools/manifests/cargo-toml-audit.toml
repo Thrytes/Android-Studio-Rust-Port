@@ -1,0 +1,15 @@
+id = "cargo-toml-audit"
+name = "Cargo.toml Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.cargo-toml-audit]
+label = "Cargo.toml Audit"
+command = "rstudio-devtools cargo-toml-audit {project}"
+requires = ["project"]
+
+[contributes.run.cargo-toml-audit]
+label = "Cargo.toml Audit"
+command = "rstudio-devtools cargo-toml-audit {project}"
+requires = ["project"]

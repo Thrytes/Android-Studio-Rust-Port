@@ -1,0 +1,15 @@
+id = "sqlfluff"
+name = "SQLFluff"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sqlfluff]
+label = "SQLFluff Lint"
+command = "rstudio-devtools sqlfluff {project}"
+requires = ["project"]
+
+[contributes.run.sqlfluff]
+label = "SQLFluff Lint"
+command = "rstudio-devtools sqlfluff {project}"
+requires = ["project"]

@@ -1,0 +1,16 @@
+id = "wgsl-lsp"
+name = "WGSL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+wgsl = "wgsl"
+
+[contributes.lsp.wgsl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.wgsl]
+keywords = ["fn", "let", "var", "const", "struct", "return", "if", "else", "for", "while", "loop", "switch", "case", "default", "break", "continue", "true", "false", "enable", "requires", "override", "alias", "storage", "uniform", "private", "workgroup", "read", "write", "read_write", "texture", "sampler", "vec2", "vec3", "vec4", "f32", "i32", "u32", "bool"]
+comment = "slash"

@@ -1,0 +1,15 @@
+id = "sql-keyword-case"
+name = "SQL Keyword Case Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-keyword-case]
+label = "SQL Case Lint"
+command = "rstudio-devtools sql-keyword-case {project}"
+requires = ["project"]
+
+[contributes.run.sql-keyword-case]
+label = "SQL Case Lint"
+command = "rstudio-devtools sql-keyword-case {project}"
+requires = ["project"]

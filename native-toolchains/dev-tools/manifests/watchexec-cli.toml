@@ -1,0 +1,15 @@
+id = "watchexec-cli"
+name = "watchexec"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.watchexec-cli]
+label = "watchexec"
+command = "rstudio-devtools watchexec {project}"
+requires = ["project"]
+
+[contributes.run.watchexec-cli]
+label = "watchexec"
+command = "rstudio-devtools watchexec {project}"
+requires = ["project"]

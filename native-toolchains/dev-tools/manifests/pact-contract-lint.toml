@@ -1,0 +1,15 @@
+id = "pact-contract-lint"
+name = "Pact Contract Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pact-contract-lint]
+label = "Pact Lint"
+command = "rstudio-devtools pact-contract-lint {project}"
+requires = ["project"]
+
+[contributes.run.pact-contract-lint]
+label = "Pact Lint"
+command = "rstudio-devtools pact-contract-lint {project}"
+requires = ["project"]

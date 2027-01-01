@@ -1,0 +1,15 @@
+id = "json-sort-check"
+name = "JSON Key Order Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.json-sort-check]
+label = "JSON Sort Check"
+command = "rstudio-devtools json-sort-check {project}"
+requires = ["project"]
+
+[contributes.run.json-sort-check]
+label = "JSON Sort Check"
+command = "rstudio-devtools json-sort-check {project}"
+requires = ["project"]

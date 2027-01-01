@@ -1,0 +1,16 @@
+id = "jsonc-lsp"
+name = "JSONC"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+jsonc = "jsonc"
+
+[contributes.lsp.jsonc]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.jsonc]
+keywords = ["true", "false", "null"]
+comment = "slash"

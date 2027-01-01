@@ -1,0 +1,15 @@
+id = "migration-order-lint"
+name = "SQL Migration Order Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.migration-order-lint]
+label = "Migration Order"
+command = "rstudio-devtools migration-order-lint {project}"
+requires = ["project"]
+
+[contributes.run.migration-order-lint]
+label = "Migration Order"
+command = "rstudio-devtools migration-order-lint {project}"
+requires = ["project"]

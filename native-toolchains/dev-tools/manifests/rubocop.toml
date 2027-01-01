@@ -1,0 +1,15 @@
+id = "rubocop"
+name = "RuboCop"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.rubocop]
+label = "RuboCop"
+command = "rstudio-devtools rubocop {project}"
+requires = ["project"]
+
+[contributes.run.rubocop]
+label = "RuboCop"
+command = "rstudio-devtools rubocop {project}"
+requires = ["project"]

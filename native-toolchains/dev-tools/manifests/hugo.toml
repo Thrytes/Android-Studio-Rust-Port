@@ -1,0 +1,15 @@
+id = "hugo"
+name = "Hugo (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.hugo]
+label = "Hugo Check"
+command = "rstudio-devtools hugo {project}"
+requires = ["project"]
+
+[contributes.run.hugo]
+label = "Hugo Check"
+command = "rstudio-devtools hugo {project}"
+requires = ["project"]

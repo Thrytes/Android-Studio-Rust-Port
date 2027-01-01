@@ -1,0 +1,15 @@
+id = "pmd"
+name = "PMD"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pmd]
+label = "PMD"
+command = "rstudio-devtools pmd {project}"
+requires = ["project"]
+
+[contributes.run.pmd]
+label = "PMD"
+command = "rstudio-devtools pmd {project}"
+requires = ["project"]

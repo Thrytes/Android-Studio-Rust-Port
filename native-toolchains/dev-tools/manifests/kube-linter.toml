@@ -1,0 +1,15 @@
+id = "kube-linter"
+name = "kube-linter"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.kube-linter]
+label = "kube-linter"
+command = "rstudio-devtools kube-linter {project}"
+requires = ["project"]
+
+[contributes.run.kube-linter]
+label = "kube-linter"
+command = "rstudio-devtools kube-linter {project}"
+requires = ["project"]

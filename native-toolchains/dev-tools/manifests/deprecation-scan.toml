@@ -1,0 +1,15 @@
+id = "deprecation-scan"
+name = "Deprecation Marker Scanner"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.deprecation-scan]
+label = "Deprecation Scan"
+command = "rstudio-devtools deprecation-scan {project}"
+requires = ["project"]
+
+[contributes.run.deprecation-scan]
+label = "Deprecation Scan"
+command = "rstudio-devtools deprecation-scan {project}"
+requires = ["project"]

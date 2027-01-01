@@ -1,0 +1,16 @@
+id = "vim-lsp"
+name = "Vimscript"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+vim = "vim"
+
+[contributes.lsp.vim]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.vim]
+keywords = ["function", "endfunction", "fu", "command", "com", "let", "set", "if", "elseif", "else", "endif", "for", "endfor", "while", "endwhile", "return", "call", "map", "nnoremap", "vnoremap", "augroup", "autocmd", "silent", "execute"]
+comment = "slash"

@@ -1,0 +1,15 @@
+id = "uuid-validator"
+name = "UUID Format Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.uuid-validator]
+label = "UUID Check"
+command = "rstudio-devtools uuid-validator {project}"
+requires = ["project"]
+
+[contributes.run.uuid-validator]
+label = "UUID Check"
+command = "rstudio-devtools uuid-validator {project}"
+requires = ["project"]

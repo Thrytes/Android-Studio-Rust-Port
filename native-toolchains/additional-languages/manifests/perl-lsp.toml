@@ -1,0 +1,26 @@
+id = "perl-lsp"
+name = "Perl"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+pl = "perl"
+pm = "perl"
+t = "perl"
+
+[contributes.lsp.perl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.pl]
+keywords = ["sub", "my", "our", "use", "require", "package", "if", "elsif", "else", "unless", "for", "foreach", "while", "until", "return", "print", "say", "die", "warn", "last", "next", "redo"]
+comment = "hash"
+
+[contributes.grammars.pm]
+keywords = ["sub", "my", "our", "use", "require", "package", "if", "elsif", "else", "unless", "for", "foreach", "while", "until", "return", "print", "say", "die", "warn", "last", "next", "redo"]
+comment = "hash"
+
+[contributes.grammars.t]
+keywords = ["sub", "my", "our", "use", "require", "package", "if", "elsif", "else", "unless", "for", "foreach", "while", "until", "return", "print", "say", "die", "warn", "last", "next", "redo"]
+comment = "hash"

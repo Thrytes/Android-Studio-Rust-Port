@@ -17,8 +17,12 @@ remu-core.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+remu-virtio = { workspace = true, features = ["balloon-lab"] }
 remu-boot.workspace = true
 remu-machine.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

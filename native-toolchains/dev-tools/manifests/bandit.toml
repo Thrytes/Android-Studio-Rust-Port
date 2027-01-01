@@ -1,0 +1,15 @@
+id = "bandit"
+name = "Bandit"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.bandit]
+label = "Bandit"
+command = "rstudio-devtools bandit {project}"
+requires = ["project"]
+
+[contributes.run.bandit]
+label = "Bandit"
+command = "rstudio-devtools bandit {project}"
+requires = ["project"]

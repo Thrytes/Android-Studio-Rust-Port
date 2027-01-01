@@ -24,40 +24,58 @@ use crate::studio::{
 // Deep charcoal shell, slightly lighter panels, blue accent, green/amber/red
 // status colours. Components below use these tokens instead of raw colours.
 // ---------------------------------------------------------------------------
-const BG: Color32 = Color32::from_rgb(0x1B, 0x1D, 0x22);
-const PANEL: Color32 = Color32::from_rgb(0x24, 0x27, 0x2E);
-const HEADER: Color32 = Color32::from_rgb(0x2A, 0x2D, 0x35);
-const BORDER: Color32 = Color32::from_rgb(0x36, 0x3A, 0x44);
-const TEXT: Color32 = Color32::from_rgb(0xC5, 0xC9, 0xD1);
-const BRIGHT: Color32 = Color32::from_rgb(0xF0, 0xF2, 0xF5);
 pub(crate) const MUTED: Color32 = Color32::from_rgb(0x8B, 0x93, 0xA1);
 const GUTTER: Color32 = Color32::from_rgb(0x5A, 0x60, 0x6D);
-const ACCENT: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
-pub(crate) const RUN_GREEN: Color32 = Color32::from_rgb(0x2E, 0xA0, 0x53);
-pub(crate) const ERROR: Color32 = Color32::from_rgb(0xF4, 0x70, 0x6A);
-pub(crate) const WARNING: Color32 = Color32::from_rgb(0xE3, 0xB3, 0x41);
+const ACCENT: Color32 = Color32::from_rgb(0x3E, 0x6F, 0xF4);
+pub(crate) const RUN_GREEN: Color32 = Color32::from_rgb(0x3F, 0xB9, 0x71);
+pub(crate) const ERROR: Color32 = Color32::from_rgb(0xF0, 0x58, 0x68);
+pub(crate) const WARNING: Color32 = Color32::from_rgb(0xD9, 0xAB, 0x45);
 const EDITOR_FONT: f32 = 13.0;
 
-// Welcome screen palette.
-const WELCOME_SIDE: Color32 = Color32::from_rgb(0x1E, 0x20, 0x25);
-const WELCOME_MAIN: Color32 = Color32::from_rgb(0x24, 0x27, 0x2E);
+// Welcome screen accent tokens.
 const WELCOME_SELECT: Color32 = Color32::from_rgb(0x2F, 0x5F, 0xA8);
+#[allow(dead_code)]
 const WELCOME_TILE: Color32 = Color32::from_rgb(0x2F, 0x5F, 0xA8);
 const WELCOME_TILE_OFF: Color32 = Color32::from_rgb(0x33, 0x37, 0x40);
-const WELCOME_OFF_TEXT: Color32 = Color32::from_rgb(0x7D, 0x85, 0x92);
 
-// Elevated surfaces for dialogs, cards, fields and guide chips.
-const FIELD: Color32 = Color32::from_rgb(0x1F, 0x22, 0x28);
-const CARD: Color32 = Color32::from_rgb(0x2B, 0x2F, 0x38);
+// Status badge dark tokens (light mode handled by c_*() helpers below).
 const CHIP: Color32 = Color32::from_rgb(0x3A, 0x3F, 0x4A);
-const ACCENT_DIM: Color32 = Color32::from_rgb(0x1F, 0x3A, 0x66);
 const SUCCESS_BADGE: Color32 = Color32::from_rgb(0x1E, 0x3B, 0x2A);
 const SUCCESS_TEXT: Color32 = Color32::from_rgb(0x7F, 0xD6, 0x9B);
-const HOVER_BG: Color32 = Color32::from_rgb(0x32, 0x36, 0x40);
-const SELECTED_BG: Color32 = Color32::from_rgb(0x28, 0x44, 0x72);
-const DIALOG_BG: Color32 = Color32::from_rgb(0x23, 0x26, 0x2D);
 const INFO_BADGE: Color32 = Color32::from_rgb(0x1E, 0x33, 0x52);
 const ERROR_BADGE: Color32 = Color32::from_rgb(0x46, 0x24, 0x24);
+
+static LIGHT_THEME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[inline]
+pub(crate) fn is_light_theme() -> bool {
+    LIGHT_THEME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline] fn c_bg() -> Color32 { crate::ui::theme::palette(is_light_theme()).canvas }
+#[inline] fn c_panel() -> Color32 { crate::ui::theme::palette(is_light_theme()).island }
+#[inline] fn c_header() -> Color32 { crate::ui::theme::palette(is_light_theme()).toolbar }
+#[inline] fn c_border() -> Color32 { crate::ui::theme::palette(is_light_theme()).border }
+#[inline] fn c_text() -> Color32 { crate::ui::theme::palette(is_light_theme()).text }
+#[inline] fn c_bright() -> Color32 { crate::ui::theme::palette(is_light_theme()).text_bright }
+#[inline] fn c_muted() -> Color32 { crate::ui::theme::palette(is_light_theme()).text_muted }
+#[inline] fn c_gutter() -> Color32 { if is_light_theme() { Color32::from_rgb(0x8C, 0x95, 0x9F) } else { GUTTER } }
+#[inline] fn c_welcome_side() -> Color32 { crate::ui::theme::palette(is_light_theme()).toolbar }
+#[inline] fn c_welcome_main() -> Color32 { crate::ui::theme::palette(is_light_theme()).canvas }
+#[inline] fn c_welcome_tile_off() -> Color32 { if is_light_theme() { Color32::from_rgb(0xE2, 0xE6, 0xEC) } else { WELCOME_TILE_OFF } }
+#[inline] fn c_welcome_off_text() -> Color32 { crate::ui::theme::palette(is_light_theme()).text_muted }
+#[inline] fn c_field() -> Color32 { crate::ui::theme::palette(is_light_theme()).field }
+#[inline] fn c_card() -> Color32 { crate::ui::theme::palette(is_light_theme()).elevated }
+#[inline] fn c_chip() -> Color32 { if is_light_theme() { Color32::from_rgb(0xE2, 0xE6, 0xEC) } else { CHIP } }
+#[inline] fn c_accent_dim() -> Color32 { crate::ui::theme::palette(is_light_theme()).accent_soft }
+#[inline] fn c_success_badge() -> Color32 { if is_light_theme() { Color32::from_rgb(0xDC, 0xFC, 0xE7) } else { SUCCESS_BADGE } }
+#[inline] fn c_success_text() -> Color32 { if is_light_theme() { Color32::from_rgb(0x16, 0x65, 0x34) } else { SUCCESS_TEXT } }
+#[inline] fn c_hover_bg() -> Color32 { crate::ui::theme::palette(is_light_theme()).hover }
+#[inline] fn c_selected_bg() -> Color32 { crate::ui::theme::palette(is_light_theme()).selected }
+#[allow(dead_code)]
+#[inline] fn c_dialog_bg() -> Color32 { crate::ui::theme::palette(is_light_theme()).elevated }
+#[inline] fn c_info_badge() -> Color32 { if is_light_theme() { Color32::from_rgb(0xDB, 0xEA, 0xFE) } else { INFO_BADGE } }
+#[inline] fn c_error_badge() -> Color32 { if is_light_theme() { Color32::from_rgb(0xFE, 0xE2, 0xE2) } else { ERROR_BADGE } }
 
 // Spacing scale (4 pt rhythm) and corner radii.
 const SPACE_XS: f32 = 4.0;
@@ -189,6 +207,7 @@ fn high_contrast_cues() -> Vec<String> {
 
 /// Apply the editor theme: `light` switches to a soft light palette.
 pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
+    LIGHT_THEME.store(light, std::sync::atomic::Ordering::Relaxed);
     install_ui_fonts(ctx);
     let mut visuals = if light {
         egui::Visuals::light()
@@ -200,65 +219,76 @@ pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
         visuals.window_fill = Color32::from_rgb(0xFA, 0xFB, 0xFC);
         visuals.extreme_bg_color = Color32::from_rgb(0xFF, 0xFF, 0xFF);
         visuals.faint_bg_color = Color32::from_rgb(0xE4, 0xE7, 0xEC);
+        visuals.override_text_color = Some(Color32::from_rgb(0x1F, 0x23, 0x28));
         visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(0xFA, 0xFB, 0xFC);
         visuals.widgets.noninteractive.bg_stroke =
             Stroke::new(1.0, Color32::from_rgb(0xD3, 0xD8, 0xE0));
+        visuals.widgets.noninteractive.fg_stroke =
+            Stroke::new(1.0, Color32::from_rgb(0x1F, 0x23, 0x28));
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(0xE6, 0xE9, 0xEE);
+        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xEC, 0xEF, 0xF3);
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0xC9, 0xCF, 0xD9));
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(0x1F, 0x23, 0x28));
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(0xD9, 0xDF, 0xE8);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xE0, 0xE5, 0xED);
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::from_rgb(0x0D, 0x11, 0x17));
         visuals.widgets.active.bg_fill = Color32::from_rgb(0xD3, 0xE0, 0xF5);
+        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0xD3, 0xE0, 0xF5);
         visuals.widgets.active.bg_stroke = Stroke::new(2.0, ACCENT);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::from_rgb(0x0D, 0x11, 0x17));
+        visuals.widgets.open.bg_fill = Color32::from_rgb(0xDC, 0xE3, 0xEE);
+        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(0xDC, 0xE3, 0xEE);
+        visuals.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
         visuals.selection.bg_fill = Color32::from_rgb(0xBF, 0xD7, 0xFA);
         visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(0x1C, 0x3D, 0x70));
         visuals.hyperlink_color = Color32::from_rgb(0x1E, 0x5F, 0xC4);
         visuals.window_stroke = Stroke::new(1.0, Color32::from_rgb(0xC9, 0xCF, 0xD9));
     } else {
-        visuals.panel_fill = BG;
-        visuals.window_fill = DIALOG_BG;
-        visuals.extreme_bg_color = Color32::from_rgb(0x14, 0x16, 0x1A);
-        visuals.faint_bg_color = HEADER;
-        visuals.override_text_color = Some(TEXT);
-        visuals.selection.bg_fill = SELECTED_BG;
-        visuals.selection.stroke = Stroke::new(1.0, ACCENT);
-        visuals.hyperlink_color = ACCENT;
-        visuals.widgets.noninteractive.bg_fill = PANEL;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x33, 0x37, 0x41);
-        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x2E, 0x32, 0x3B);
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-        visuals.widgets.hovered.bg_fill = HOVER_BG;
-        visuals.widgets.hovered.weak_bg_fill = HOVER_BG;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x50, 0x57, 0x66));
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, BRIGHT);
-        visuals.widgets.active.bg_fill = SELECTED_BG;
-        visuals.widgets.active.weak_bg_fill = SELECTED_BG;
-        visuals.widgets.active.fg_stroke = Stroke::new(1.0, BRIGHT);
-        // Keyboard focus uses egui's `active` widget visuals: give it an
-        // accent outline so the focused widget stays visible without a mouse.
-        visuals.widgets.active.bg_stroke = Stroke::new(2.0, ACCENT);
-        visuals.widgets.open.bg_fill = Color32::from_rgb(0x2D, 0x31, 0x3A);
-        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(0x2D, 0x31, 0x3A);
-        visuals.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
-        visuals.widgets.open.fg_stroke = Stroke::new(1.0, BRIGHT);
-        visuals.window_stroke = Stroke::new(1.0, BORDER);
-        visuals.window_corner_radius = CornerRadius::same(RADIUS_LG);
-        visuals.menu_corner_radius = CornerRadius::same(RADIUS_MD);
-        visuals.window_shadow = egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 10,
-            spread: 0,
-            color: Color32::from_black_alpha(80),
-        };
-        visuals.popup_shadow = egui::epaint::Shadow {
-            offset: [0, 2],
-            blur: 6,
-            spread: 0,
-            color: Color32::from_black_alpha(70),
-        };
+        let p = crate::ui::theme::palette(false);
+        visuals.panel_fill = p.canvas;
+        visuals.window_fill = p.elevated;
+        visuals.extreme_bg_color = Color32::from_rgb(0x13, 0x14, 0x18);
+        visuals.faint_bg_color = p.toolbar;
+        visuals.override_text_color = Some(p.text);
+        visuals.selection.bg_fill = p.selected;
+        visuals.selection.stroke = Stroke::new(1.0, p.accent);
+        visuals.hyperlink_color = p.accent;
+        visuals.widgets.noninteractive.bg_fill = p.island;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.border_subtle);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x26, 0x28, 0x30);
+        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x22, 0x24, 0x2B);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.border);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
+        visuals.widgets.hovered.bg_fill = p.hover;
+        visuals.widgets.hovered.weak_bg_fill = p.hover;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x45, 0x4A, 0x58));
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text_bright);
+        visuals.widgets.active.bg_fill = p.selected;
+        visuals.widgets.active.weak_bg_fill = p.selected;
+        visuals.widgets.active.fg_stroke = Stroke::new(1.0, p.text_bright);
+        visuals.widgets.active.bg_stroke = Stroke::new(1.5, p.accent);
+        visuals.widgets.open.bg_fill = Color32::from_rgb(0x28, 0x2A, 0x33);
+        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(0x28, 0x2A, 0x33);
+        visuals.widgets.open.bg_stroke = Stroke::new(1.0, p.accent);
+        visuals.widgets.open.fg_stroke = Stroke::new(1.0, p.text_bright);
+        visuals.window_stroke = Stroke::new(1.0, p.border);
     }
+    visuals.window_corner_radius = CornerRadius::same(crate::ui::theme::RADIUS_MODAL);
+    visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.window_shadow = egui::epaint::Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(if light { 42 } else { 130 }),
+    };
+    visuals.popup_shadow = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 14,
+        spread: 0,
+        color: Color32::from_black_alpha(if light { 32 } else { 105 }),
+    };
     for widget in [
         &mut visuals.widgets.noninteractive,
         &mut visuals.widgets.inactive,
@@ -272,7 +302,10 @@ pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
 
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(6.0, 3.0);
-        style.spacing.button_padding = egui::vec2(7.0, 3.0);
+        style.spacing.button_padding = egui::vec2(8.0, 3.0);
+        style.spacing.window_margin = Margin::same(8);
+        style.spacing.menu_margin = Margin::same(6);
+        style.spacing.scroll.bar_width = 8.0;
         style
             .text_styles
             .insert(egui::TextStyle::Monospace, FontId::monospace(EDITOR_FONT));
@@ -300,10 +333,10 @@ pub fn apply_theme_mode(ctx: &egui::Context, light: bool) {
 /// Elevated card surface used for grouped content and plugin cards.
 fn card_frame() -> egui::Frame {
     egui::Frame::NONE
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(RADIUS_MD))
-        .inner_margin(Margin::same(SPACE_MD as i8))
+        .fill(c_card())
+        .stroke(Stroke::new(1.0, c_border()))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(14))
 }
 
 /// Draw a dark modal scrim behind a centered dialog and return `true` when
@@ -317,7 +350,7 @@ fn modal_backdrop(ctx: &egui::Context, id: &'static str, allow_dismiss: bool) ->
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
             ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(135));
+                .rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(150));
             allow_dismiss && response.clicked()
         })
         .inner;
@@ -326,19 +359,18 @@ fn modal_backdrop(ctx: &egui::Context, id: &'static str, allow_dismiss: bool) ->
     clicked || escape
 }
 
-/// Dialog surface: elevated fill, subtle border, rounded corners and shadow.
-fn dialog_surface(ui: &egui::Ui) -> egui::Frame {
-    egui::Frame::NONE
-        .fill(DIALOG_BG)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(RADIUS_LG))
-        .inner_margin(Margin::same(SPACE_LG as i8))
-        .shadow(ui.style().visuals.window_shadow)
+/// Dialog surface: elevated modal card modeled on IntelliJ / Android Studio New UI.
+pub(crate) fn dialog_surface(ui: &egui::Ui) -> egui::Frame {
+    crate::ui::modal_frame(ui, is_light_theme())
+}
+
+fn pill_btn(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> egui::Response {
+    crate::ui::pill_btn(ui, label, is_light_theme())
 }
 
 /// Section heading with consistent weight and size.
 fn section_heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(bold(FONT_SECTION)).color(BRIGHT));
+    ui.label(RichText::new(text).font(bold(FONT_SECTION)).color(c_bright()));
 }
 
 /// Page/dialog title with an optional muted subtitle.
@@ -346,36 +378,46 @@ fn dialog_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(
         RichText::new(title)
             .font(bold(FONT_DIALOG_TITLE))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     if !subtitle.is_empty() {
         ui.add_space(2.0);
-        ui.label(RichText::new(subtitle).size(FONT_CAPTION).color(MUTED));
+        ui.label(RichText::new(subtitle).size(FONT_CAPTION).color(c_muted()));
     }
     ui.add_space(SPACE_SM);
 }
 
-/// Primary action: blue fill, strong dark text.
+/// Primary action: vibrant blue fill, crisp white bold text.
 fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
         egui::Button::new(
             RichText::new(label)
-                .font(bold(FONT_BODY))
-                .color(Color32::from_rgb(0x0C, 0x16, 0x26)),
+                .font(medium(FONT_BODY))
+                .color(Color32::WHITE),
         )
         .fill(ACCENT)
-        .stroke(Stroke::new(1.0, ACCENT))
-        .corner_radius(CornerRadius::same(RADIUS_MD)),
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(0x6D, 0x95, 0xFF, 110),
+        ))
+        .corner_radius(CornerRadius::same(7))
+        .min_size(egui::vec2(0.0, 28.0)),
     )
 }
 
-/// Secondary action: outlined neutral button.
+/// Secondary action: subtle theme-aware outlined button.
 fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let fill = if is_light_theme() {
+        Color32::from_rgb(0xF1, 0xF3, 0xF7)
+    } else {
+        Color32::from_rgb(0x25, 0x26, 0x2D)
+    };
     ui.add(
-        egui::Button::new(RichText::new(label).size(FONT_BODY).color(TEXT))
-            .fill(Color32::from_rgb(0x2E, 0x32, 0x3B))
-            .stroke(Stroke::new(1.0, BORDER))
-            .corner_radius(CornerRadius::same(RADIUS_MD)),
+        egui::Button::new(RichText::new(label).size(FONT_BODY).color(c_bright()))
+            .fill(fill)
+            .stroke(Stroke::new(1.0, c_border()))
+            .corner_radius(CornerRadius::same(7))
+            .min_size(egui::vec2(0.0, 28.0)),
     )
 }
 
@@ -517,40 +559,69 @@ fn toolbar_separator(ui: &mut egui::Ui) {
     ui.add_space(SPACE_XS);
     let height = 20.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, height), egui::Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, BORDER);
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, c_border());
     ui.add_space(SPACE_XS);
 }
 
-/// Rounded search field with a subtle fill.
+/// Rounded search field with a subtle fill, crisp border and focus ring.
 fn search_field<'a>(ui: &mut egui::Ui, value: &'a mut String, hint: &str) -> egui::Response {
-    ui.add(
+    let dark = ui.visuals().dark_mode;
+    let (fill, border, text_col) = if dark {
+        (c_field(), c_border(), c_bright())
+    } else {
+        (
+            Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            Color32::from_rgb(0xC9, 0xCF, 0xD9),
+            Color32::from_rgb(0x1F, 0x23, 0x28),
+        )
+    };
+    let response = ui.add(
         egui::TextEdit::singleline(value)
             .hint_text(hint)
             .frame(
                 egui::Frame::NONE
-                    .fill(FIELD)
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0, border))
                     .corner_radius(CornerRadius::same(RADIUS_MD))
-                    .inner_margin(Margin::symmetric(9, 6)),
+                    .inner_margin(Margin::symmetric(10, 6)),
             )
-            .text_color(BRIGHT)
+            .text_color(text_col)
             .desired_width(f32::INFINITY),
-    )
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            CornerRadius::same(RADIUS_MD),
+            Stroke::new(1.5, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response
 }
 
 /// Left navigation item for settings-style dialogs.
 fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let fg = if selected {
+        if dark { c_bright() } else { Color32::from_rgb(0x0D, 0x11, 0x17) }
+    } else if dark {
+        c_text()
+    } else {
+        Color32::from_rgb(0x2D, 0x33, 0x3B)
+    };
+    let fill = if selected {
+        if dark { c_selected_bg() } else { Color32::from_rgb(0xD8, 0xE7, 0xFD) }
+    } else {
+        Color32::TRANSPARENT
+    };
     let response = ui.add_sized(
         [ui.available_width(), 30.0],
-        egui::Button::new(RichText::new(label).size(FONT_BODY).color(if selected {
-            BRIGHT
-        } else {
-            TEXT
-        }))
-        .fill(if selected {
-            SELECTED_BG
-        } else {
-            Color32::TRANSPARENT
-        })
+        egui::Button::new(
+            RichText::new(label)
+                .font(if selected { medium(FONT_BODY) } else { FontId::proportional(FONT_BODY) })
+                .color(fg),
+        )
+        .fill(fill)
         .stroke(if selected {
             Stroke::new(1.0, ACCENT)
         } else {
@@ -558,17 +629,18 @@ fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
         })
         .corner_radius(CornerRadius::same(RADIUS_MD)),
     );
-    if response.hovered() && !selected {
-        ui.painter().rect_filled(
-            response.rect,
-            CornerRadius::same(RADIUS_MD),
-            Color32::from_white_alpha(10),
+    if selected {
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(response.rect.min.x + 2.0, response.rect.min.y + 6.0),
+            egui::pos2(response.rect.min.x + 5.0, response.rect.max.y - 6.0),
         );
+        ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
     }
     response
 }
 
 /// Branded empty state with a title, description and action closure.
+#[allow(dead_code)]
 fn empty_state(
     ui: &mut egui::Ui,
     title: &str,
@@ -576,22 +648,26 @@ fn empty_state(
     actions: impl FnOnce(&mut egui::Ui),
 ) {
     ui.vertical_centered(|ui| {
-        ui.add_space(72.0);
+        let top_pad = (ui.available_height() * 0.16).clamp(24.0, 80.0);
+        ui.add_space(top_pad);
         welcome_mark(ui, 64.0);
         ui.add_space(SPACE_LG);
         ui.label(
             RichText::new(title)
                 .font(bold(FONT_PAGE_TITLE))
-                .color(BRIGHT),
+                .color(if ui.visuals().dark_mode { c_bright() } else { Color32::from_rgb(0x1F, 0x23, 0x28) }),
         );
         ui.add_space(SPACE_XS);
-        ui.label(RichText::new(description).size(FONT_BODY).color(MUTED));
+        ui.label(RichText::new(description).size(FONT_BODY).color(c_muted()));
         ui.add_space(SPACE_LG);
-        ui.horizontal(|ui| {
-            let button_row = 420.0;
-            ui.add_space(((ui.available_width() - button_row).max(0.0)) / 2.0);
-            actions(ui);
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2((ui.available_width() - 32.0).clamp(260.0, 560.0), 0.0),
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true).with_main_align(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
+                actions(ui);
+            },
+        );
     });
 }
 
@@ -759,27 +835,35 @@ fn status_facts(ui: &egui::Ui, doc: &crate::studio::Document) -> StatusFacts {
     fresh
 }
 
-fn icon_for(name: &str, is_dir: bool) -> (&'static str, Color32) {
-    if is_dir {
-        return ("", MUTED);
-    }
-    // One icon model for every file type; the GUI only adds colours.
-    let icon = crate::fileicons::for_path(name);
-    let color = match icon.badge {
-        "K" => Color32::from_rgb(0xA9, 0x7B, 0xE0),
-        "J" => Color32::from_rgb(0x6E, 0x9B, 0xD1),
-        "X" => Color32::from_rgb(0xE0, 0x9A, 0x4A),
-        "G" => Color32::from_rgb(0x7F, 0xB8, 0x6A),
-        "M" => Color32::from_rgb(0xB0, 0xB0, 0xB0),
-        "I" => Color32::from_rgb(0xD1, 0x7B, 0xA9),
-        "A" | "B" => Color32::from_rgb(0xC9, 0xA2, 0x6B),
-        "{}" | "P" | "T" | "Y" => Color32::from_rgb(0x8A, 0xB4, 0xB8),
-        _ => MUTED,
-    };
-    (icon.badge, color)
+fn paint_file_icon(
+    ui: &mut egui::Ui,
+    name: &str,
+    size: f32,
+    style: crate::fileicons::IconPackStyle,
+) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    crate::ui::icons::file_icon(ui.painter(), rect, name, style, is_light_theme());
+}
+
+fn paint_folder_glyph(
+    ui: &mut egui::Ui,
+    name: &str,
+    expanded: bool,
+    size: f32,
+    style: crate::fileicons::IconPackStyle,
+) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size + 12.0, size), egui::Sense::hover());
+    let chev_rect = egui::Rect::from_min_size(rect.min, egui::vec2(11.0, size));
+    let fold_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 12.0, rect.min.y),
+        egui::vec2(size, size),
+    );
+    crate::ui::icons::tree_chevron(ui.painter(), chev_rect, expanded, c_muted());
+    crate::ui::icons::folder_icon(ui.painter(), fold_rect, name, expanded, style, is_light_theme());
 }
 
 pub fn draw(ui: &mut egui::Ui, studio: &mut Studio) {
+    sync_active_plugin_theme(ui.ctx(), studio);
     studio.poll_logcat();
     // A streamed line arrived: repaint now instead of waiting for user input.
     if studio.take_logcat_redraw() {
@@ -2378,33 +2462,47 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
     egui::Panel::top("toolbar")
         .frame(
             egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(c_panel())
+                .stroke(Stroke::new(1.0, c_border()))
                 .inner_margin(Margin::symmetric(10, 6)),
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                // Navigation history, as in the Android Studio toolbar.
+                // Navigation history with crisp painted vector chevrons.
+                let back_enabled = studio.can_nav_back();
                 let back = ui
                     .add_enabled(
-                        studio.can_nav_back(),
-                        egui::Button::new(RichText::new("<").font(bold(FONT_LABEL))),
+                        back_enabled,
+                        egui::Button::new("")
+                            .min_size(egui::vec2(26.0, 24.0))
+                            .frame(false),
                     )
                     .on_hover_text("Back (Ctrl+Alt+Left)");
-                let back_enabled = studio.can_nav_back();
+                crate::ui::icons::chevron_left(
+                    ui.painter(),
+                    back.rect,
+                    if back_enabled { c_text() } else { c_muted() },
+                );
                 back.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::Button, back_enabled, "Back")
                 });
                 if back.clicked() {
                     studio.nav_back();
                 }
+                let forward_enabled = studio.can_nav_forward();
                 let forward = ui
                     .add_enabled(
-                        studio.can_nav_forward(),
-                        egui::Button::new(RichText::new(">").font(bold(FONT_LABEL))),
+                        forward_enabled,
+                        egui::Button::new("")
+                            .min_size(egui::vec2(26.0, 24.0))
+                            .frame(false),
                     )
                     .on_hover_text("Forward (Ctrl+Alt+Right)");
-                let forward_enabled = studio.can_nav_forward();
+                crate::ui::icons::chevron_right(
+                    ui.painter(),
+                    forward.rect,
+                    if forward_enabled { c_text() } else { c_muted() },
+                );
                 forward.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::accesskit::Role::Button,
@@ -2422,21 +2520,21 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                 let home = ui.add(
                     egui::Button::new("")
                         .min_size(egui::vec2(30.0, 24.0))
-                        .fill(ACCENT_DIM)
+                        .fill(c_accent_dim())
                         .stroke(Stroke::new(1.0, ACCENT))
                         .corner_radius(CornerRadius::same(RADIUS_SM)),
                 );
                 let home_ink = if home.hovered() || home.is_pointer_button_down_on() {
                     Color32::WHITE
                 } else {
-                    BRIGHT
+                    c_bright()
                 };
                 paint_home_icon(ui.painter(), home.rect, home_ink);
                 if home.has_focus() {
                     ui.painter().rect_stroke(
                         home.rect.expand(1.5),
                         CornerRadius::same(RADIUS_SM + 1),
-                        Stroke::new(1.5, BRIGHT),
+                        Stroke::new(1.5, c_bright()),
                         egui::StrokeKind::Outside,
                     );
                 }
@@ -2488,56 +2586,27 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     .as_ref()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
+                // Colored rounded-square project monogram badge (IntelliJ / Android Studio New UI).
+                let monogram = project_name
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .unwrap_or('R')
+                    .to_ascii_uppercase()
+                    .to_string();
+                let (m_rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                ui.painter().rect_filled(m_rect, CornerRadius::same(5), ACCENT);
+                ui.painter().text(
+                    m_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    monogram,
+                    bold(12.0),
+                    Color32::WHITE,
+                );
                 let menu = ui.menu_button(format!("{project_name} v"), |ui| {
                     if ui.button("Open Project…").clicked() {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             studio.pending = None;
                             studio.request_project(&dir);
-                        }
-                        ui.close();
-                    }
-                    if ui.button("Open Project in Another Window…").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            let app_data = std::env::var_os("APPDATA")
-                                .map(PathBuf::from)
-                                .unwrap_or_else(std::env::temp_dir);
-                            let workspace = crate::multiwindow::settings_file(&app_data, &dir);
-                            if let Ok(exe) = std::env::current_exe() {
-                                let _ = std::process::Command::new(exe)
-                                    .args(crate::multiwindow::spawn_args(&dir))
-                                    .env(crate::multiwindow::WORKSPACE_ENV, workspace)
-                                    .spawn();
-                            }
-                        }
-                        ui.close();
-                    }
-                    if ui.button("Open Project in Another Window…").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            let app_data = std::env::var_os("APPDATA")
-                                .map(PathBuf::from)
-                                .unwrap_or_else(std::env::temp_dir);
-                            let workspace = crate::multiwindow::settings_file(&app_data, &dir);
-                            if let Ok(exe) = std::env::current_exe() {
-                                let _ = std::process::Command::new(exe)
-                                    .args(crate::multiwindow::spawn_args(&dir))
-                                    .env(crate::multiwindow::WORKSPACE_ENV, workspace)
-                                    .spawn();
-                            }
-                        }
-                        ui.close();
-                    }
-                    if ui.button("Open Project in Another Window…").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            let app_data = std::env::var_os("APPDATA")
-                                .map(PathBuf::from)
-                                .unwrap_or_else(std::env::temp_dir);
-                            let workspace = crate::multiwindow::settings_file(&app_data, &dir);
-                            if let Ok(exe) = std::env::current_exe() {
-                                let _ = std::process::Command::new(exe)
-                                    .args(crate::multiwindow::spawn_args(&dir))
-                                    .env(crate::multiwindow::WORKSPACE_ENV, workspace)
-                                    .spawn();
-                            }
                         }
                         ui.close();
                     }
@@ -2641,7 +2710,7 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.start_sync();
                 }
                 if let Some(summary) = studio.synced_summary() {
-                    ui.label(RichText::new(summary).size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new(summary).size(FONT_BADGE).color(c_muted()));
                 }
 
                 toolbar_separator(ui);
@@ -2698,7 +2767,7 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                         let text = RichText::new(label).size(FONT_CAPTION).color(if selected {
                             ACCENT
                         } else {
-                            TEXT
+                            c_text()
                         });
                         if ui.add_enabled(ready, egui::Button::new(text)).clicked() {
                             studio.selected_device = Some(device.serial.clone());
@@ -2747,28 +2816,31 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                 let run = ui.add_enabled(
                     can_run,
                     egui::Button::new(
-                        RichText::new("Run")
+                        RichText::new("  Run")
                             .font(bold(FONT_BODY))
-                            .color(Color32::from_rgb(0xF4, 0xF4, 0xF4)),
+                            .color(Color32::WHITE),
                     )
-                    .min_size(egui::vec2(70.0, 22.0))
+                    .min_size(egui::vec2(72.0, 26.0))
                     .fill(RUN_GREEN)
-                    .corner_radius(CornerRadius::same(3)),
+                    .corner_radius(CornerRadius::same(6)),
                 );
                 // The green Run triangle, painted so it does not depend on a
                 // glyph being present in the bundled font.
                 if can_run {
-                    let centre = run.rect.left_center() + egui::vec2(12.0, 0.0);
+                    let centre = run.rect.left_center() + egui::vec2(13.0, 0.0);
                     ui.painter().add(egui::Shape::convex_polygon(
                         vec![
-                            egui::pos2(centre.x - 3.5, centre.y - 5.0),
+                            egui::pos2(centre.x - 3.0, centre.y - 4.8),
                             egui::pos2(centre.x + 4.5, centre.y),
-                            egui::pos2(centre.x - 3.5, centre.y + 5.0),
+                            egui::pos2(centre.x - 3.0, centre.y + 4.8),
                         ],
                         Color32::WHITE,
                         Stroke::NONE,
                     ));
                 }
+                run.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, can_run, "Run")
+                });
                 run.clone().on_hover_text(
                     "Shift+F10 or Alt+U — build and launch the selected configuration",
                 );
@@ -2817,107 +2889,142 @@ fn toolbar(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let gear = ui
+                        .add(
+                            egui::Button::new("")
+                                .min_size(egui::vec2(26.0, 26.0))
+                                .frame(false),
+                        )
+                        .on_hover_text("Settings (Ctrl+Alt+S)");
+                    crate::ui::icons::settings(ui.painter(), gear.rect, if gear.hovered() { c_bright() } else { c_muted() });
+                    if gear.clicked() {
+                        studio.open_settings();
+                    }
                     let label = if studio.show_build {
                         "Hide Build"
                     } else {
                         "Build"
                     };
-                    if ui
+                    let build_btn = ui
                         .selectable_label(studio.show_build, label)
-                        .on_hover_text("Show or hide the Build tool window (Alt+B)")
-                        .clicked()
-                    {
+                        .on_hover_text("Show or hide the Build tool window (Alt+B)");
+                    if build_btn.clicked() {
                         studio.toggle_build();
+                    }
+                    // Subtle live status dot beside Build toggle.
+                    let (dot_r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    let dot_c = match &studio.run {
+                        Some(r) if r.phase == RunPhase::Failed => ERROR,
+                        Some(r) if r.phase == RunPhase::Running => WARNING,
+                        _ => RUN_GREEN,
+                    };
+                    ui.painter().circle_filled(dot_r.center(), 3.2, dot_c);
+
+                    // Sleek inline rounded search pill matching the reference toolbar.
+                    let pill_w = 210.0_f32.min((ui.available_width() - 12.0).max(0.0));
+                    if pill_w >= 110.0 {
+                        let (s_rect, s_resp) = ui.allocate_exact_size(
+                            egui::vec2(pill_w, 26.0),
+                            egui::Sense::click(),
+                        );
+                        let p_bg = if s_resp.hovered() { c_hover_bg() } else { c_field() };
+                        ui.painter().rect_filled(s_rect, CornerRadius::same(6), p_bg);
+                        ui.painter().rect_stroke(
+                            s_rect,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, c_border()),
+                            egui::StrokeKind::Inside,
+                        );
+                        let icon_r = egui::Rect::from_min_size(
+                            egui::pos2(s_rect.min.x + 6.0, s_rect.min.y + 3.0),
+                            egui::vec2(20.0, 20.0),
+                        );
+                        crate::ui::icons::search(ui.painter(), icon_r, c_muted());
+                        ui.painter().text(
+                            egui::pos2(s_rect.min.x + 28.0, s_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "Search files, actions...",
+                            FontId::proportional(FONT_CAPTION),
+                            c_muted(),
+                        );
+                        s_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::accesskit::Role::Button,
+                                true,
+                                "Search files, actions",
+                            )
+                        });
+                        if s_resp.on_hover_text("Search Everywhere / Actions (Ctrl+Shift+A)").clicked() {
+                            studio.command_palette_open = true;
+                            studio.command_palette_focus = true;
+                            studio.command_palette_query.clear();
+                        }
                     }
                 });
             });
 
             if let Some(banner) = studio.banner.clone() {
-                ui.horizontal(|ui| {
-                    let (color, text) = match &banner {
-                        Banner::Error(text) => (ERROR, text),
-                        Banner::Info(text) => (ACCENT, text),
-                    };
-                    ui.label(RichText::new(text).color(color).size(FONT_CAPTION));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Dismiss").clicked() {
-                            studio.banner = None;
-                        }
+                let (bg, border, text_c, dot_c, text) = match &banner {
+                    Banner::Error(text) => (
+                        if is_light_theme() { Color32::from_rgb(0xFD, 0xEC, 0xEC) } else { Color32::from_rgb(0x2E, 0x1B, 0x1E) },
+                        if is_light_theme() { Color32::from_rgb(0xE8, 0xA8, 0xAE) } else { Color32::from_rgb(0x5A, 0x2D, 0x33) },
+                        if is_light_theme() { Color32::from_rgb(0xB4, 0x23, 0x2E) } else { Color32::from_rgb(0xF5, 0x7A, 0x86) },
+                        ERROR,
+                        text,
+                    ),
+                    Banner::Info(text) => (
+                        if is_light_theme() { Color32::from_rgb(0xFE, 0xF6, 0xE2) } else { Color32::from_rgb(0x2B, 0x25, 0x17) },
+                        if is_light_theme() { Color32::from_rgb(0xE8, 0xD2, 0x99) } else { Color32::from_rgb(0x52, 0x45, 0x22) },
+                        if is_light_theme() { Color32::from_rgb(0x7A, 0x57, 0x00) } else { Color32::from_rgb(0xE3, 0xBA, 0x5E) },
+                        WARNING,
+                        text,
+                    ),
+                };
+                ui.add_space(3.0);
+                egui::Frame::NONE
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0, border))
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (i_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                            ui.painter().circle_stroke(i_rect.center(), 5.5, Stroke::new(1.2, dot_c));
+                            ui.painter().text(
+                                i_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "i",
+                                bold(9.0),
+                                dot_c,
+                            );
+                            ui.label(RichText::new(text).color(text_c).size(FONT_CAPTION));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Dismiss")
+                                                .size(FONT_BADGE)
+                                                .color(c_bright()),
+                                        )
+                                        .fill(c_hover_bg())
+                                        .stroke(Stroke::new(1.0, border))
+                                        .corner_radius(CornerRadius::same(4))
+                                        .min_size(egui::vec2(0.0, 20.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    studio.banner = None;
+                                }
+                            });
+                        });
                     });
-                });
             }
         });
 }
 
 fn rail(ui: &mut egui::Ui, studio: &mut Studio) {
-    egui::Panel::left("rail")
-        .exact_size(46.0)
-        .frame(
-            egui::Frame::NONE
-                .fill(HEADER)
-                .stroke(Stroke::new(1.0, BORDER)),
-        )
-        .show(ui, |ui| {
-            ui.add_space(SPACE_SM);
-            ui.vertical_centered(|ui| {
-                let item = |ui: &mut egui::Ui, label: &str, selected: bool, tip: &str| {
-                    let response = ui
-                        .add_sized(
-                            [34.0, 34.0],
-                            egui::Button::new(
-                                RichText::new(label)
-                                    .font(bold(FONT_LABEL))
-                                    .color(if selected { BRIGHT } else { MUTED }),
-                            )
-                            .fill(if selected {
-                                SELECTED_BG
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(if selected {
-                                Stroke::new(1.0, ACCENT)
-                            } else {
-                                Stroke::NONE
-                            })
-                            .corner_radius(CornerRadius::same(RADIUS_MD)),
-                        )
-                        .on_hover_text(tip);
-                    if selected {
-                        let rect = response.rect;
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(
-                                egui::pos2(rect.min.x - 6.0, rect.min.y + 5.0),
-                                egui::vec2(3.0, rect.height() - 10.0),
-                            ),
-                            CornerRadius::same(1),
-                            ACCENT,
-                        );
-                    }
-                    response.clicked()
-                };
-                if item(ui, "P", studio.show_project, "Project (Alt+1)") {
-                    studio.toggle_project();
-                }
-                ui.add_space(SPACE_XS);
-                if item(ui, "S", studio.show_structure, "Structure (Alt+7)") {
-                    studio.toggle_structure();
-                }
-                ui.add_space(SPACE_XS);
-                if item(ui, "B", studio.show_build, "Build output") {
-                    studio.toggle_build();
-                }
-                ui.add_space(SPACE_XS);
-                let logcat_selected = studio.show_build && studio.build_tab == BuildTab::Logcat;
-                if item(ui, "L", logcat_selected, "Logcat") {
-                    if logcat_selected {
-                        studio.show_build = false;
-                    } else {
-                        studio.show_build = true;
-                        studio.build_tab = BuildTab::Logcat;
-                    }
-                }
-            });
-        });
+    crate::ui::rail::draw(ui, studio, is_light_theme());
 }
 
 fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
@@ -2928,7 +3035,14 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
         .resizable(true)
         .default_size(studio.project_width)
         .min_size(180.0)
-        .frame(egui::Frame::NONE.fill(PANEL))
+        .frame(
+            egui::Frame::NONE
+                .fill(c_panel())
+                .stroke(Stroke::new(1.0, c_border()))
+                .corner_radius(CornerRadius::same(crate::ui::theme::RADIUS_ISLAND))
+                .outer_margin(Margin { left: 6, right: 3, top: 6, bottom: 4 })
+                .inner_margin(Margin::same(4)),
+        )
         .show(ui, |ui| {
             if studio.show_structure {
                 let height = if studio.show_project {
@@ -2940,7 +3054,7 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                     .resizable(studio.show_project)
                     .default_size(height)
                     .min_size(70.0)
-                    .frame(egui::Frame::NONE.fill(PANEL))
+                    .frame(egui::Frame::NONE.fill(c_panel()))
                     .show(ui, |ui| structure_body(ui, studio));
                 if studio.show_project && ui.input(|i| i.pointer.any_released()) {
                     let height = response.response.rect.height();
@@ -2956,20 +3070,38 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                     .data(|data| data.get_temp(sources_only_id))
                     .unwrap_or(false);
                 egui::Frame::NONE
-                    .fill(HEADER)
-                    .inner_margin(Margin::symmetric(8, 3))
+                    .fill(c_header())
+                    .stroke(Stroke::new(0.5, c_border()))
+                    .inner_margin(Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let android = ui.selectable_label(
-                                studio.project_view == ProjectView::Android,
-                                RichText::new("Android").size(FONT_CAPTION),
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let android_sel = studio.project_view == ProjectView::Android;
+                            let android = ui.add(
+                                egui::Button::new(
+                                    RichText::new("Android")
+                                        .size(FONT_CAPTION)
+                                        .color(if android_sel { c_bright() } else { c_muted() }),
+                                )
+                                .fill(if android_sel { c_hover_bg() } else { Color32::TRANSPARENT })
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(5))
+                                .min_size(egui::vec2(0.0, 22.0)),
                             );
                             if android.clicked() {
                                 studio.project_view = ProjectView::Android;
                             }
-                            let project = ui.selectable_label(
-                                studio.project_view == ProjectView::Project,
-                                RichText::new("Project").size(FONT_CAPTION),
+                            let proj_sel = studio.project_view == ProjectView::Project;
+                            let project = ui.add(
+                                egui::Button::new(
+                                    RichText::new("Project")
+                                        .size(FONT_CAPTION)
+                                        .color(if proj_sel { c_bright() } else { c_muted() }),
+                                )
+                                .fill(if proj_sel { c_hover_bg() } else { Color32::TRANSPARENT })
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(5))
+                                .min_size(egui::vec2(0.0, 22.0)),
                             );
                             if project.clicked() {
                                 studio.project_view = ProjectView::Project;
@@ -3058,36 +3190,70 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     }
                 }
-                ui.horizontal(|ui| {
-                    if ui.small_button("Find file").clicked() {
-                        speed_active = true;
-                        // The field is added later this frame; focus it there.
-                        speed_focus = true;
-                    }
-                    if speed_active {
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut speed)
-                                .id(speed_field_id)
-                                .hint_text("file name")
-                                .desired_width(170.0),
-                        );
-                        if speed_focus {
-                            field.request_focus();
-                            speed_focus = false;
-                        }
-                        field.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::accesskit::Role::TextInput,
-                                true,
-                                "Speed search",
-                            )
+                ui.add_space(4.0);
+                // Sleek full-width rounded "Find file..." search bar matching the reference layout.
+                // Stays a compact button until clicked so the live TextInput only mounts when active
+                // (preserves existing "Find file" and single-TextInput focus expectations).
+                egui::Frame::NONE
+                    .fill(c_field())
+                    .stroke(Stroke::new(1.0, c_border()))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (icon_r, _) = ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
+                            crate::ui::icons::search(ui.painter(), icon_r, c_muted());
+                            if !speed_active {
+                                let (p_rect, p_resp) = ui.allocate_exact_size(
+                                    egui::vec2((ui.available_width() - 4.0).max(40.0), 18.0),
+                                    egui::Sense::click(),
+                                );
+                                ui.painter().text(
+                                    p_rect.left_center(),
+                                    egui::Align2::LEFT_CENTER,
+                                    "Find file...",
+                                    FontId::proportional(FONT_CAPTION),
+                                    c_muted(),
+                                );
+                                p_resp.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::Button,
+                                        true,
+                                        "Find file",
+                                    )
+                                });
+                                if p_resp.clicked() {
+                                    speed_active = true;
+                                    speed_focus = true;
+                                }
+                            } else {
+                                let field = ui.add(
+                                    egui::TextEdit::singleline(&mut speed)
+                                        .id(speed_field_id)
+                                        .frame(egui::Frame::NONE)
+                                        .hint_text("Find file...")
+                                        .desired_width((ui.available_width() - 22.0).max(40.0)),
+                                );
+                                if speed_focus {
+                                    field.request_focus();
+                                    speed_focus = false;
+                                }
+                                field.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::TextInput,
+                                        true,
+                                        "Speed search",
+                                    )
+                                });
+                                if named_close_button(ui, "Close speed search").clicked() {
+                                    speed_active = false;
+                                    speed.clear();
+                                }
+                            }
                         });
-                        if named_close_button(ui, "Close speed search").clicked() {
-                            speed_active = false;
-                            speed.clear();
-                        }
-                    }
-                });
+                    });
+                ui.add_space(4.0);
                 if speed_active && speed != speed_seen {
                     speed_index = 0;
                     if !speed.trim().is_empty() {
@@ -3118,7 +3284,7 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.add_space(8.0);
                             ui.label(
                                 RichText::new("No project open")
-                                    .color(MUTED)
+                                    .color(c_muted())
                                     .size(FONT_CAPTION),
                             );
                             return;
@@ -3129,46 +3295,43 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.add_space(8.0);
                                 ui.label(
                                     RichText::new("Sync the project to see the Android view")
-                                        .color(MUTED)
+                                        .color(c_muted())
                                         .size(FONT_CAPTION),
                                 );
                                 return;
                             }
                             let nodes = studio.android_nodes();
                             let visible = studio.visible_android(&nodes);
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = 4.0;
                             for node in visible {
+                                let icon_style = studio.active_icon_pack_style();
                                 ui.horizontal(|ui| {
-                                    ui.add_space(4.0 + node.depth as f32 * 12.0);
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.add_space(4.0 + node.depth as f32 * 14.0);
                                     if node.is_dir {
-                                        let arrow = if studio.android_collapsed.contains(&node.key)
-                                        {
-                                            ">"
-                                        } else {
-                                            "v"
-                                        };
-                                        if ui
-                                            .selectable_label(
-                                                false,
-                                                format!("{arrow} {}", node.label),
+                                        let collapsed = studio.android_collapsed.contains(&node.key);
+                                        let arrow = if collapsed { ">" } else { "v" };
+                                        paint_folder_glyph(ui, &node.label, !collapsed, 15.0, icon_style);
+                                        let a11y = format!("{arrow} {}", node.label);
+                                        let resp = ui.selectable_label(false, &node.label);
+                                        resp.widget_info(move || {
+                                            egui::WidgetInfo::labeled(
+                                                egui::accesskit::Role::Button,
+                                                true,
+                                                &a11y,
                                             )
-                                            .clicked()
-                                        {
+                                        });
+                                        if resp.clicked() {
                                             studio.toggle_android_group(&node.key);
                                         }
                                     } else if let Some(file) = node.file.clone() {
                                         let opened = studio.tabs.iter().any(|d| d.path == file);
                                         let selected =
                                             studio.doc().map(|d| d.path == file).unwrap_or(false);
-                                        let (icon, color) = icon_for(&node.label, false);
-                                        ui.label(
-                                            RichText::new(icon)
-                                                .size(FONT_CAPTION)
-                                                .monospace()
-                                                .color(color),
-                                        );
+                                        ui.add_space(12.0);
+                                        paint_file_icon(ui, &node.label, 15.0, icon_style);
                                         let text = if opened {
-                                            RichText::new(&node.label).color(BRIGHT)
+                                            RichText::new(&node.label).color(c_bright())
                                         } else {
                                             RichText::new(&node.label)
                                         };
@@ -3218,32 +3381,32 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                             });
                         }
 
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let icon_style = studio.active_icon_pack_style();
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         for (path, name, depth, is_dir, flag, opened) in nodes {
                             if !is_dir && sources_only && is_compiled_file(&name) {
                                 continue;
                             }
                             ui.horizontal(|ui| {
-                                ui.add_space(4.0 + depth as f32 * 12.0);
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.add_space(4.0 + depth as f32 * 14.0);
                                 if is_dir {
                                     let arrow = if flag { ">" } else { "v" };
-                                    let response =
-                                        ui.selectable_label(false, format!("{arrow} {name}"));
+                                    paint_folder_glyph(ui, &name, !flag, 15.0, icon_style);
+                                    let a11y = format!("{arrow} {name}");
+                                    let response = ui.selectable_label(false, &name);
+                                    response.widget_info(move || {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::Button,
+                                            true,
+                                            &a11y,
+                                        )
+                                    });
                                     if response.clicked() {
                                         if flag {
                                             studio.collapsed.remove(&path);
                                         } else {
                                             studio.collapsed.insert(path.clone());
-                                        }
-                                    }
-                                    // RS-419: keyboard expand is one level only, so a
-                                    // collapsed grandchild stays collapsed.
-                                    if response.has_focus() {
-                                        if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
-                                            studio.set_tree_expanded(&path, true);
-                                        } else if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft))
-                                        {
-                                            studio.set_tree_expanded(&path, false);
                                         }
                                     }
                                     // RS-419: keyboard expand is one level only, so a
@@ -3298,15 +3461,10 @@ fn left_dock(ui: &mut egui::Ui, studio: &mut Studio) {
                                         }
                                     });
                                 } else {
-                                    let (icon, color) = icon_for(&name, false);
-                                    ui.label(
-                                        RichText::new(icon)
-                                            .size(FONT_CAPTION)
-                                            .monospace()
-                                            .color(color),
-                                    );
+                                    ui.add_space(12.0);
+                                    paint_file_icon(ui, &name, 15.0, icon_style);
                                     let text = if opened {
-                                        RichText::new(&name).color(BRIGHT)
+                                        RichText::new(&name).color(c_bright())
                                     } else {
                                         RichText::new(&name)
                                     };
@@ -3397,12 +3555,12 @@ fn working_sets_menu(ui: &mut egui::Ui, studio: &mut Studio) {
     if studio.working_sets.sets().is_empty() {
         ui.label(
             RichText::new("No working sets yet")
-                .color(MUTED)
+                .color(c_muted())
                 .size(FONT_BADGE),
         );
     }
     for error in studio.working_sets.errors() {
-        ui.label(RichText::new(error).color(MUTED).size(FONT_BADGE));
+        ui.label(RichText::new(error).color(c_muted()).size(FONT_BADGE));
     }
     ui.separator();
     let open_folder = studio
@@ -3433,7 +3591,7 @@ fn working_sets_menu(ui: &mut egui::Ui, studio: &mut Studio) {
         None => {
             ui.label(
                 RichText::new("Open a file to save its folder")
-                    .color(MUTED)
+                    .color(c_muted())
                     .size(FONT_BADGE),
             );
         }
@@ -3506,14 +3664,14 @@ fn terminal_command() -> (String, Vec<String>) {
 
 fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
     egui::Frame::NONE
-        .fill(HEADER)
+        .fill(c_header())
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Structure")
                         .font(bold(FONT_CAPTION))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if named_close_button(ui, "Hide Structure").clicked() {
@@ -3534,7 +3692,7 @@ fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("No file selected")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 return;
             };
@@ -3543,7 +3701,7 @@ fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("No symbols in this file")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 return;
             }
@@ -3555,8 +3713,8 @@ fn structure_body(ui: &mut egui::Ui, studio: &mut Studio) {
                         crate::structure::ItemKind::Class
                         | crate::structure::ItemKind::Interface
                         | crate::structure::ItemKind::Enum => ACCENT,
-                        crate::structure::ItemKind::Method => TEXT,
-                        crate::structure::ItemKind::Field => MUTED,
+                        crate::structure::ItemKind::Method => c_text(),
+                        crate::structure::ItemKind::Field => c_muted(),
                         crate::structure::ItemKind::Element => Color32::from_rgb(0xE0, 0x9A, 0x4A),
                     };
                     ui.label(
@@ -3583,30 +3741,29 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         .resizable(true)
         .default_size(studio.build_height)
         .min_size(90.0)
-        .frame(egui::Frame::NONE.fill(PANEL).inner_margin(Margin {
-            left: 8,
-            right: 8,
-            top: 0,
-            bottom: 0,
-        }))
+        .frame(
+            egui::Frame::NONE
+                .fill(c_panel())
+                .stroke(Stroke::new(1.0, c_border()))
+                .corner_radius(CornerRadius::same(crate::ui::theme::RADIUS_ISLAND))
+                .outer_margin(Margin { left: 6, right: 6, top: 3, bottom: 6 })
+                .inner_margin(Margin { left: 10, right: 10, top: 4, bottom: 4 }),
+        )
         .show(ui, |ui| {
             egui::Frame::NONE
-                .fill(HEADER)
+                .fill(c_header())
+                .stroke(Stroke::new(0.5, c_border()))
                 .inner_margin(Margin {
-                    left: 0,
-                    right: 0,
-                    top: 3,
-                    bottom: 3,
+                    left: 4,
+                    right: 4,
+                    top: 4,
+                    bottom: 4,
                 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Build,
-                                RichText::new("Build").font(bold(FONT_CAPTION)),
-                            )
-                            .clicked()
-                        {
+                        let light = is_light_theme();
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        if crate::ui::underline_tab(ui, "Build", studio.build_tab == BuildTab::Build, light).clicked() {
                             studio.build_tab = BuildTab::Build;
                         }
                         let problems_label = if problems.is_empty() {
@@ -3614,98 +3771,75 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         } else {
                             format!("Problems ({})", problems.len())
                         };
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Problems,
-                                RichText::new(problems_label).size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, &problems_label, studio.build_tab == BuildTab::Problems, light)
                             .on_hover_text("Compile errors with links to the source")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::Problems;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Todo,
-                                RichText::new("TODO").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "TODO", studio.build_tab == BuildTab::Todo, light)
                             .on_hover_text("TODO/FIXME comments in the project")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::Todo;
                             studio.todos_scanned = false;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Terminal,
-                                RichText::new("Terminal").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Terminal", studio.build_tab == BuildTab::Terminal, light)
                             .on_hover_text("Shell in the project directory")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::Terminal;
                             studio.terminal_focus = true;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::DeviceFiles,
-                                RichText::new("Devices").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Devices", studio.build_tab == BuildTab::DeviceFiles, light)
                             .on_hover_text("Files on the selected device")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::DeviceFiles;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Git,
-                                RichText::new("Git").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Git", studio.build_tab == BuildTab::Git, light)
                             .on_hover_text("Changed files in this project")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::Git;
                             studio.refresh_git_status();
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::RunningDevices,
-                                RichText::new("Running Devices").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Running Devices", studio.build_tab == BuildTab::RunningDevices, light)
                             .on_hover_text("Device controls and mirroring")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::RunningDevices;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Preview,
-                                RichText::new("Preview").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Preview", studio.build_tab == BuildTab::Preview, light)
                             .on_hover_text("Rendered preview of the active layout XML")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::Preview;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::TestResults,
-                                RichText::new("Tests").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Tests", studio.build_tab == BuildTab::TestResults, light)
                             .on_hover_text("JUnit test reports")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::TestResults;
                         }
-                        if ui
-                            .selectable_label(
-                                studio.build_tab == BuildTab::Logcat,
-                                RichText::new("Logcat").size(FONT_CAPTION),
-                            )
+                        if crate::ui::underline_tab(ui, "Logcat", studio.build_tab == BuildTab::Logcat, light)
                             .on_hover_text("Device log stream (adb logcat)")
                             .clicked()
                         {
                             studio.build_tab = BuildTab::Logcat;
+                        }
+                        if crate::ui::underline_tab(ui, "Dart Debug", studio.build_tab == BuildTab::DartDebug, light)
+                            .on_hover_text("Native Rust Dart debugger (dart-rust-dap)")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::DartDebug;
+                        }
+                        if crate::ui::underline_tab(ui, "Flutter Preview", studio.build_tab == BuildTab::FlutterPreview, light)
+                            .on_hover_text("Native Rust Flutter widget preview (flutter-render)")
+                            .clicked()
+                        {
+                            studio.build_tab = BuildTab::FlutterPreview;
+                            studio.refresh_flutter_preview();
                         }
                     });
                     // Actions live on their own row: sharing the tab row's
@@ -3713,7 +3847,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.horizontal(|ui| {
                         ui.separator();
                         let (status, color) = match studio.run.as_ref() {
-                            None => ("Ready".to_string(), MUTED),
+                            None => ("Ready".to_string(), c_muted()),
                             Some(run) => match run.phase {
                                 RunPhase::Running => {
                                     let elapsed = run
@@ -3754,8 +3888,8 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                         (format!("Run failed{code}"), ERROR)
                                     }
                                 }
-                                RunPhase::Idle => ("Ready".to_string(), MUTED),
-                                RunPhase::Cancelled => ("Run cancelled".to_string(), MUTED),
+                                RunPhase::Idle => ("Ready".to_string(), c_muted()),
+                                RunPhase::Cancelled => ("Run cancelled".to_string(), c_muted()),
                             },
                         };
                         ui.label(RichText::new(status).size(FONT_CAPTION).color(color));
@@ -3791,10 +3925,16 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             studio.open_signing_wizard();
                         }
 
-                        ui.horizontal_wrapped(|ui| {
-                            if named_close_button(ui, "Hide Build panel").clicked() {
-                                studio.show_build = false;
-                            }
+                        egui::ScrollArea::horizontal()
+                            .id_salt("build-tools-scroll")
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    if named_close_button(ui, "Hide Build panel").clicked() {
+                                        studio.show_build = false;
+                                    }
                             if ui
                                 .small_button("New type")
                                 .on_hover_text("Create a build type")
@@ -3834,104 +3974,23 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             {
                                 studio.open_dependencies();
                             }
-                            if ui
-                                .small_button("Temperature")
-                                .on_hover_text("Set and check the ambient temperature")
-                                .clicked()
-                            {
-                                studio.open_temperature_dialog();
-                            }
-                            if ui
-                                .small_button("Fingerprint")
-                                .on_hover_text("Simulate a fingerprint touch")
-                                .clicked()
-                            {
-                                studio.open_fingerprint_dialog();
-                            }
-                            if ui
-                                .small_button("Call")
-                                .on_hover_text("Simulate an incoming call")
-                                .clicked()
-                            {
-                                studio.open_call_dialog();
-                            }
-                            if ui
-                                .small_button("SMS")
-                                .on_hover_text("Simulate an incoming SMS")
-                                .clicked()
-                            {
-                                studio.open_sms_dialog();
-                            }
-                            if ui
-                                .small_button("Mic")
-                                .on_hover_text("Host microphone input")
-                                .clicked()
-                            {
-                                studio.open_mic_dialog();
-                            }
-                            if ui
-                                .small_button("Proxy")
-                                .on_hover_text("Route test traffic through a proxy")
-                                .clicked()
-                            {
-                                studio.open_proxy_dialog();
-                            }
-                            if ui
-                                .small_button("Latency")
-                                .on_hover_text("Slow the emulator network")
-                                .clicked()
-                            {
-                                studio.open_latency_dialog();
-                            }
-                            if ui
-                                .small_button("Throughput")
-                                .on_hover_text("Throttle the emulator network")
-                                .clicked()
-                            {
-                                studio.open_throughput_dialog();
-                            }
-                            if ui
-                                .small_button("Proximity")
-                                .on_hover_text("Trigger near and far sensor events")
-                                .clicked()
-                            {
-                                studio.open_proximity_dialog();
-                            }
-                            if ui
-                                .small_button("Pressure")
-                                .on_hover_text("Set and check the atmospheric pressure")
-                                .clicked()
-                            {
-                                studio.open_pressure_dialog();
-                            }
-                            if ui
-                                .small_button("DPad")
-                                .on_hover_text("Drive a TV fixture with focus keys")
-                                .clicked()
-                            {
-                                studio.open_dpad_dialog();
-                            }
-                            if ui
-                                .small_button("Charger")
-                                .on_hover_text("Plug or unplug the virtual charger")
-                                .clicked()
-                            {
-                                studio.open_charger_dialog();
-                            }
-                            if ui
-                                .small_button("Media")
-                                .on_hover_text("Inject a headset/media button")
-                                .clicked()
-                            {
-                                studio.open_media_dialog();
-                            }
-                            if ui
-                                .small_button("Pinch")
-                                .on_hover_text("Synthesize a two-finger pinch")
-                                .clicked()
-                            {
-                                studio.open_pinch_dialog();
-                            }
+                            ui.menu_button("Sensors v", |ui| {
+                                if ui.button("Temperature").clicked() { studio.open_temperature_dialog(); ui.close(); }
+                                if ui.button("Fingerprint").clicked() { studio.open_fingerprint_dialog(); ui.close(); }
+                                if ui.button("Call").clicked() { studio.open_call_dialog(); ui.close(); }
+                                if ui.button("SMS").clicked() { studio.open_sms_dialog(); ui.close(); }
+                                if ui.button("Mic").clicked() { studio.open_mic_dialog(); ui.close(); }
+                                if ui.button("Proxy").clicked() { studio.open_proxy_dialog(); ui.close(); }
+                                if ui.button("Latency").clicked() { studio.open_latency_dialog(); ui.close(); }
+                                if ui.button("Throughput").clicked() { studio.open_throughput_dialog(); ui.close(); }
+                                if ui.button("Proximity").clicked() { studio.open_proximity_dialog(); ui.close(); }
+                                if ui.button("Pressure").clicked() { studio.open_pressure_dialog(); ui.close(); }
+                                if ui.button("DPad").clicked() { studio.open_dpad_dialog(); ui.close(); }
+                                if ui.button("Charger").clicked() { studio.open_charger_dialog(); ui.close(); }
+                                if ui.button("Media").clicked() { studio.open_media_dialog(); ui.close(); }
+                                if ui.button("Pinch").clicked() { studio.open_pinch_dialog(); ui.close(); }
+                                if ui.button("Cellular").clicked() { studio.open_cellular_dialog(); ui.close(); }
+                            });
                             if ui
                                 .small_button("Locks")
                                 .on_hover_text("Dependency locking")
@@ -3945,13 +4004,6 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .clicked()
                             {
                                 studio.open_gradle_home_dialog();
-                            }
-                            if ui
-                                .small_button("Cellular")
-                                .on_hover_text("Simulate the cellular radio state")
-                                .clicked()
-                            {
-                                studio.open_cellular_dialog();
                             }
                             if ui
                                 .small_button("Verify")
@@ -4191,7 +4243,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             {
                                 studio.open_vcam_dialog();
                             }
-                            if ui.small_button("Clear").clicked() {
+                            if pill_btn(ui, "Clear").clicked() {
                                 if studio.build_tab == BuildTab::Logcat {
                                     studio.logcat_log.clear();
                                     studio.logcat_error = None;
@@ -4206,7 +4258,8 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                             {
                                 studio.open_config_cache_report();
                             }
-                        });
+                                });
+                            });
                     });
                 });
             ui.separator();
@@ -4245,6 +4298,14 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if studio.build_tab == BuildTab::Logcat {
                 logcat_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::DartDebug {
+                dart_debug_view(ui, studio);
+                return;
+            }
+            if studio.build_tab == BuildTab::FlutterPreview {
+                flutter_preview_view(ui, studio);
                 return;
             }
 
@@ -4299,7 +4360,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(line)
                             .monospace()
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 ui.add_space(3.0);
@@ -4311,7 +4372,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Run the app to see build output here.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else {
                 let total = studio.run.as_ref().map(|run| run.log.len()).unwrap_or(0);
@@ -4412,7 +4473,7 @@ fn build_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                                             RichText::new(line)
                                                 .monospace()
                                                 .size(FONT_CAPTION)
-                                                .color(if is_error { ERROR } else { TEXT }),
+                                                .color(if is_error { ERROR } else { c_text() }),
                                         )
                                         .wrap_mode(egui::TextWrapMode::Extend),
                                     );
@@ -4445,7 +4506,7 @@ fn copy_selected_rows(rows: &[&String], selection: &BTreeSet<usize>) -> String {
 
 /// Compact "x" close button announced with `name` instead of "x".
 fn named_close_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
-    let response = ui.small_button("x").on_hover_text(name);
+    let response = pill_btn(ui, "x").on_hover_text(name);
     let name = name.to_string();
     response
         .widget_info(move || egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &name));
@@ -4459,7 +4520,7 @@ fn color_name(color: Color32) -> String {
 
 fn logcat_color(level: Option<crate::adb::LogLevel>) -> Color32 {
     match level {
-        Some(crate::adb::LogLevel::Verbose) | None => MUTED,
+        Some(crate::adb::LogLevel::Verbose) | None => c_muted(),
         Some(crate::adb::LogLevel::Debug) => Color32::from_rgb(0x7C, 0xA7, 0xE0),
         Some(crate::adb::LogLevel::Info) => Color32::from_rgb(0x8F, 0xC9, 0x7E),
         Some(crate::adb::LogLevel::Warn) => Color32::from_rgb(0xE0, 0x9A, 0x4A),
@@ -4540,7 +4601,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 studio.start_logcat();
             }
         }
-        if ui.small_button("Refresh devices").clicked() {
+        if pill_btn(ui, "Refresh devices").clicked() {
             studio.refresh_devices();
         }
         let device_color = if running {
@@ -4548,7 +4609,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         } else if studio.selected_device.is_some() {
             ACCENT
         } else {
-            MUTED
+            c_muted()
         };
         ui.label(
             RichText::new(studio.device_label())
@@ -4595,7 +4656,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.logcat_paused = !studio.logcat_paused;
         }
-        if ui.small_button("Clear").clicked() {
+        if pill_btn(ui, "Clear").clicked() {
             studio.clear_logcat();
         }
         if ui
@@ -4614,12 +4675,12 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
             .ctx()
             .data(|data| data.get_temp::<String>(filter_result_id))
         {
-            ui.label(RichText::new(text).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(text).size(FONT_BADGE).color(c_muted()));
         }
         ui.label(
             RichText::new(format!("gen {}", studio.logcat_generation))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
         if ui
             .small_button("Crash source")
@@ -4668,7 +4729,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("Process/package filters need adb ps output; press Start to load it.")
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
     }
     let active_lines: Vec<String> = studio
@@ -4685,7 +4746,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         } else {
             "No devices attached. Connect a device or start an emulator, then press Start."
         };
-        ui.label(RichText::new(message).size(FONT_CAPTION).color(MUTED));
+        ui.label(RichText::new(message).size(FONT_CAPTION).color(c_muted()));
         return;
     }
 
@@ -4702,13 +4763,13 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut nav_index: usize = ui.ctx().data(|data| data.get_temp(nav_id)).unwrap_or(0);
     let mut go_source: Option<crate::adb::SourceLink> = None;
     ui.horizontal(|ui| {
-        if ui.small_button("Prev source").clicked() {
+        if pill_btn(ui, "Prev source").clicked() {
             if let Some((index, source)) = crate::adb::previous_source(&rows, nav_index) {
                 nav_index = index;
                 go_source = Some(source);
             }
         }
-        if ui.small_button("Next source").clicked() {
+        if pill_btn(ui, "Next source").clicked() {
             if let Some((index, source)) =
                 crate::adb::next_source(&rows, nav_index.saturating_add(1))
             {
@@ -4719,7 +4780,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new(format!("{} row(s)", rows.len()))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
     });
     egui::ScrollArea::vertical()
@@ -4733,7 +4794,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 } else {
                     "No lines match the filter."
                 };
-                ui.label(RichText::new(message).size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new(message).size(FONT_CAPTION).color(c_muted()));
                 return;
             }
             for row in &rows {
@@ -4742,7 +4803,7 @@ fn logcat_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     Some(crate::logcatfilter::Level::Error)
                     | Some(crate::logcatfilter::Level::Fatal) => ERROR,
                     Some(crate::logcatfilter::Level::Warn) => WARNING,
-                    Some(crate::logcatfilter::Level::Info) => TEXT,
+                    Some(crate::logcatfilter::Level::Info) => c_text(),
                     _ => logcat_color(row.level),
                 };
                 ui.add(
@@ -4790,9 +4851,13 @@ fn method_trace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Method Trace")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .default_width(520.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Method Trace", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 if ui.button("Open trace...").clicked() {
                     if let Some(path) = rfd::FileDialog::new()
@@ -4806,7 +4871,7 @@ fn method_trace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(&studio.method_trace_title)
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             });
@@ -4814,7 +4879,7 @@ fn method_trace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&studio.method_trace_summary)
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             if !studio.method_trace_hottest.is_empty() {
@@ -4846,15 +4911,19 @@ fn cpu_profile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("CPU Profile")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .default_width(560.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "CPU Profile", "", is_light_theme()) {
+                open = false;
+            }
             let a11y_label_1 = ui.label(
                 RichText::new(
                     "Folded stacks, one per line: frames root-first separated by ';', optional count",
                 )
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.cpu_sample_text)
@@ -4893,13 +4962,9 @@ fn cpu_profile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(crate::stackviews::summary(&studio.cpu_edges))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                egui::CollapsingHeader::new(
-                    RichText::new("Top-down (from entry)").font(bold(FONT_CAPTION)),
-                )
-                .default_open(true)
-                .show(ui, |ui| {
+                crate::ui::collapsing_card(ui, "cpu", "Top-down (from entry)", true, is_light_theme(), |ui| {
                     for (depth, frame, count) in &studio.cpu_top_down {
                         ui.label(
                             RichText::new(format!("{}{frame} {count}", "  ".repeat(*depth)))
@@ -4908,11 +4973,7 @@ fn cpu_profile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         );
                     }
                 });
-                egui::CollapsingHeader::new(
-                    RichText::new("Bottom-up (from hottest leaf)").font(bold(FONT_CAPTION)),
-                )
-                .default_open(true)
-                .show(ui, |ui| {
+                crate::ui::collapsing_card(ui, "cpu", "Bottom-up (from hottest leaf)", true, is_light_theme(), |ui| {
                     for (depth, frame, count) in &studio.cpu_bottom_up {
                         ui.label(
                             RichText::new(format!("{}{frame} {count}", "  ".repeat(*depth)))
@@ -4935,9 +4996,13 @@ fn heap_dump_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Heap Dump")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .default_width(560.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Heap Dump", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 if ui.button("Open dump...").clicked() {
                     if let Some(path) = rfd::FileDialog::new()
@@ -4951,7 +5016,7 @@ fn heap_dump_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(&studio.heap_dump_title)
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             });
@@ -4959,7 +5024,7 @@ fn heap_dump_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&studio.heap_dump_summary)
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             if !studio.heap_dump_classes.is_empty() {
@@ -5010,15 +5075,19 @@ fn native_alloc_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Native Allocations")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .default_width(560.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Native Allocations", "", is_light_theme()) {
+                open = false;
+            }
             let a11y_label_2 = ui.label(
                 RichText::new(
                     "Folded allocation stacks: frames 'module!symbol' separated by ';', trailing bytes",
                 )
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.native_alloc_text)
@@ -5031,7 +5100,7 @@ fn native_alloc_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if !studio.native_alloc_summary.is_empty() {
                 ui.separator();
-                ui.label(RichText::new(&studio.native_alloc_summary).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(&studio.native_alloc_summary).size(FONT_BADGE).color(c_muted()));
             }
             if !studio.native_alloc_libraries.is_empty() {
                 egui::Grid::new("native-alloc-libraries")
@@ -5235,14 +5304,17 @@ fn bug_report_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut enter = false;
     let mut close = false;
     egui::Window::new("Device Bug Report")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Device Bug Report", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_3 =
-                    ui.label(RichText::new("Saved zip").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Saved zip").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.bugreport_zip)
@@ -5261,7 +5333,7 @@ fn bug_report_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_4 =
-                    ui.label(RichText::new("Section").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Section").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.bugreport_query)
@@ -5304,7 +5376,7 @@ fn problems_view(
 ) {
     if problems.is_empty() {
         ui.add_space(6.0);
-        ui.label(RichText::new("No problems").size(FONT_CAPTION).color(MUTED));
+        ui.label(RichText::new("No problems").size(FONT_CAPTION).color(c_muted()));
         return;
     }
     let navigation = problems_for_navigation(problems);
@@ -5312,7 +5384,7 @@ fn problems_view(
     let mut cursor: Option<(String, usize)> = ui.ctx().data(|data| data.get_temp(nav_id));
     let mut nav_jump: Option<(PathBuf, usize)> = None;
     ui.horizontal(|ui| {
-        if ui.small_button("Next problem").clicked() {
+        if pill_btn(ui, "Next problem").clicked() {
             if let Some(next) = crate::problemnext::next(
                 &navigation,
                 cursor.as_ref().map(|(path, line)| (path.as_str(), *line)),
@@ -5322,7 +5394,7 @@ fn problems_view(
                 nav_jump = Some((PathBuf::from(&next.path), next.line));
             }
         }
-        if ui.small_button("Previous problem").clicked() {
+        if pill_btn(ui, "Previous problem").clicked() {
             if let Some(previous) = crate::problemnext::previous(
                 &navigation,
                 cursor.as_ref().map(|(path, line)| (path.as_str(), *line)),
@@ -5335,7 +5407,7 @@ fn problems_view(
         ui.label(
             RichText::new(crate::problemnext::summary(&navigation))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
     });
     ui.ctx()
@@ -5354,7 +5426,7 @@ fn problems_view(
                     crate::lsp::Severity::Error => ("E", ERROR),
                     crate::lsp::Severity::Warning => ("W", WARNING),
                     crate::lsp::Severity::Info => ("I", ACCENT),
-                    crate::lsp::Severity::Hint => ("H", MUTED),
+                    crate::lsp::Severity::Hint => ("H", c_muted()),
                 };
                 ui.horizontal(|ui| {
                     ui.label(
@@ -5385,7 +5457,7 @@ fn problems_view(
                             RichText::new(message)
                                 .monospace()
                                 .size(FONT_CAPTION)
-                                .color(TEXT),
+                                .color(c_text()),
                         )
                         .wrap_mode(egui::TextWrapMode::Truncate),
                     );
@@ -5406,29 +5478,32 @@ fn package_list_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut refresh = false;
     let mut close = false;
     egui::Window::new("Packages")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Packages", is_light_theme());
             ui.horizontal(|ui| {
-                let a11y_label_5 = ui.label(RichText::new("User").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_5 = ui.label(RichText::new("User").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.pkglist_user).desired_width(60.0))
                     .labelled_by(a11y_label_5.id);
                 ui.label(
                     RichText::new(studio.package_list_command())
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                if ui.small_button("Copy").clicked() {
+                if pill_btn(ui, "Copy").clicked() {
                     ui.ctx().copy_text(studio.package_list_command());
                 }
             });
             let a11y_label_6 = ui.label(
                 RichText::new("pm list packages output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.pkglist_output)
@@ -5439,7 +5514,7 @@ fn package_list_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_6.id);
             ui.horizontal(|ui| {
                 let a11y_label_7 =
-                    ui.label(RichText::new("Origin").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Origin").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.pkglist_origin)
                         .hint_text("all / system / third-party")
@@ -5489,9 +5564,9 @@ fn todo_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new(crate::pluralize::plural_auto(todos.len(), "TODO comment"))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
-        if ui.small_button("Rescan").clicked() {
+        if pill_btn(ui, "Rescan").clicked() {
             studio.todos_scanned = false;
         }
     });
@@ -5499,7 +5574,7 @@ fn todo_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("No TODO/FIXME comments found")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
         return;
     }
@@ -5537,7 +5612,7 @@ fn todo_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             RichText::new(&todo.text)
                                 .monospace()
                                 .size(FONT_BADGE)
-                                .color(TEXT),
+                                .color(c_text()),
                         )
                         .wrap_mode(egui::TextWrapMode::Truncate),
                     );
@@ -5559,14 +5634,17 @@ fn standby_bucket_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut enter = false;
     let mut close = false;
     egui::Window::new("App Standby Bucket")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "App Standby Bucket", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_8 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.standby_package)
@@ -5581,7 +5659,7 @@ fn standby_bucket_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Bucket").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Bucket").size(FONT_CAPTION).color(c_muted()));
                 let combo_a11y_10 = egui::ComboBox::from_id_salt("standby-bucket")
                     .selected_text(crate::standbybucket::summary(studio.standby_bucket))
                     .show_ui(ui, |ui| {
@@ -5605,7 +5683,7 @@ fn standby_bucket_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&studio.standby_read_text)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -5641,14 +5719,14 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if lines.is_empty() {
-                ui.label(RichText::new("Shell ready").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Shell ready").size(FONT_CAPTION).color(c_muted()));
             }
             for line in &lines {
                 ui.label(
                     RichText::new(line)
                         .monospace()
                         .size(FONT_CAPTION)
-                        .color(TEXT),
+                        .color(c_text()),
                 );
             }
         });
@@ -5682,12 +5760,12 @@ fn terminal_view(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         }
         // Ctrl+C stops the command but keeps the shell alive.
-        if ui.small_button("Ctrl+C").clicked() {
+        if pill_btn(ui, "Ctrl+C").clicked() {
             if let Err(message) = studio.interrupt_terminal() {
                 studio.banner = Some(Banner::Error(message));
             }
         }
-        if ui.small_button("Stop").clicked() {
+        if pill_btn(ui, "Stop").clicked() {
             if let Err(message) = studio.stop_terminal() {
                 studio.banner = Some(Banner::Error(message));
             }
@@ -5701,17 +5779,17 @@ fn device_files_view(ui: &mut egui::Ui, studio: &mut Studio) {
         studio.refresh_device_files();
     }
     ui.horizontal(|ui| {
-        if ui.small_button("Up").clicked() {
+        if pill_btn(ui, "Up").clicked() {
             studio.device_up();
         }
-        if ui.small_button("Refresh").clicked() {
+        if pill_btn(ui, "Refresh").clicked() {
             studio.refresh_device_files();
         }
         ui.label(
             RichText::new(&studio.device_path)
                 .monospace()
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
     });
     if let Some(error) = studio.device_files_error.clone() {
@@ -5757,17 +5835,20 @@ fn merge_editor_window(ui: &mut egui::Ui, studio: &mut Studio) {
     {
         let session = studio.merge_editor.as_mut().expect("checked above");
         egui::Window::new(format!("Merge Editor - {title}"))
+            .title_bar(false)
+            .frame(dialog_surface(ui))
             .collapsible(false)
             .resizable(true)
             .default_width(960.0)
             .show(ui.ctx(), |ui| {
+                crate::ui::modal_title_row(ui, &format!("Merge Editor - {title}"), is_light_theme());
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(session.summary())
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
-                    let prev = ui.small_button("«");
+                    let prev = pill_btn(ui, "«");
                     prev.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::accesskit::Role::Button,
@@ -5778,7 +5859,7 @@ fn merge_editor_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     if prev.clicked() {
                         session.prev_pending();
                     }
-                    let next = ui.small_button("»");
+                    let next = pill_btn(ui, "»");
                     next.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::accesskit::Role::Button,
@@ -5876,13 +5957,17 @@ fn shelves_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut drop_shelf: Option<String> = None;
     let shelves = crate::shelf::list_with_counts(&studio.shelf_entries);
     egui::Window::new("Shelves")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Shelves", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
-                let a11y_label_9 = ui.label(RichText::new("Name").size(FONT_BADGE).color(MUTED));
+                let a11y_label_9 = ui.label(RichText::new("Name").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.shelf_name)
                         .id(ui.make_persistent_id("shelf-name"))
@@ -5905,14 +5990,14 @@ fn shelves_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             if let Some(note) = studio.shelf_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
             ui.separator();
             if shelves.is_empty() {
                 ui.label(
                     RichText::new("No shelves yet.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             for (name, count) in &shelves {
@@ -5920,7 +6005,7 @@ fn shelves_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(format!("{name} - {count} file(s)"))
                             .size(FONT_CAPTION)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
                     if ui
                         .small_button("Unshelve")
@@ -5936,7 +6021,7 @@ fn shelves_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     {
                         unshelve = Some((name.clone(), true));
                     }
-                    if ui.small_button("Drop").clicked() {
+                    if pill_btn(ui, "Drop").clicked() {
                         drop_shelf = Some(name.clone());
                     }
                 });
@@ -5974,7 +6059,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.open_sync_scroll();
         }
-        if ui.small_button("Refresh").clicked() {
+        if pill_btn(ui, "Refresh").clicked() {
             studio.refresh_git_status();
         }
         if ui
@@ -5998,10 +6083,10 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         {
             studio.open_amend();
         }
-        if ui.small_button("Branches").clicked() {
+        if pill_btn(ui, "Branches").clicked() {
             studio.refresh_branches();
         }
-        if ui.small_button("Log").clicked() {
+        if pill_btn(ui, "Log").clicked() {
             studio.refresh_log();
         }
         // RS-316: revisions of the file in the active editor.
@@ -6050,14 +6135,14 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 "changed file",
             ))
             .size(FONT_BADGE)
-            .color(MUTED),
+            .color(c_muted()),
         );
-        if ui.small_button("Next File").clicked() {
+        if pill_btn(ui, "Next File").clicked() {
             if let Err(message) = studio.jump_changed_file(true) {
                 studio.banner = Some(Banner::Error(message));
             }
         }
-        if ui.small_button("Prev File").clicked() {
+        if pill_btn(ui, "Prev File").clicked() {
             if let Err(message) = studio.jump_changed_file(false) {
                 studio.banner = Some(Banner::Error(message));
             }
@@ -6080,16 +6165,19 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     amend_window(ui, studio);
     if studio.commit_open {
         egui::Window::new("Commit Changes")
+            .title_bar(false)
+            .frame(dialog_surface(ui))
             .collapsible(false)
             .resizable(true)
             .default_width(520.0)
             .show(ui.ctx(), |ui| {
+                crate::ui::modal_title_row(ui, "Commit Changes", is_light_theme());
                 let changes = studio.commit_changes.clone();
                 if changes.is_empty() {
                     ui.label(
                         RichText::new("No changed files. Refresh the Git panel.")
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 for change in &changes {
@@ -6110,7 +6198,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new("Sign commit").size(FONT_BADGE),
                 );
                 if let Some(note) = studio.signing_note.clone() {
-                    ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
                 }
                 let planned = studio.commit_plan();
                 match &planned {
@@ -6119,7 +6207,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             RichText::new(command)
                                 .monospace()
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     Err(reason) => {
@@ -6161,7 +6249,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     crate::gitparse::GitStatus::Modified => ("M", ACCENT),
                     crate::gitparse::GitStatus::Deleted => ("D", ERROR),
                     crate::gitparse::GitStatus::Renamed => ("R", WARNING),
-                    crate::gitparse::GitStatus::Untracked => ("?", MUTED),
+                    crate::gitparse::GitStatus::Untracked => ("?", c_muted()),
                     crate::gitparse::GitStatus::Conflict => ("C", ERROR),
                 };
                 ui.horizontal(|ui| {
@@ -6185,7 +6273,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     {
                         open = Some(file.path.clone());
                     }
-                    if ui.small_button("Diff").clicked() {
+                    if pill_btn(ui, "Diff").clicked() {
                         // `git diff` is empty for an untracked file.
                         if file.status == crate::gitparse::GitStatus::Untracked {
                             untracked_diff = Some(file.path.clone());
@@ -6195,13 +6283,13 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     // RS-302: a conflicted path has base/left/right stages.
                     if file.status == crate::gitparse::GitStatus::Conflict
-                        && ui.small_button("Merge").clicked()
+                        && pill_btn(ui, "Merge").clicked()
                     {
                         merge_request = Some(file.path.clone());
                     }
                     // RS-319: ignore an untracked path from the panel.
                     if file.status == crate::gitparse::GitStatus::Untracked
-                        && ui.small_button("Ignore").clicked()
+                        && pill_btn(ui, "Ignore").clicked()
                     {
                         studio.open_ignore(&file.path);
                     }
@@ -6211,7 +6299,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new(owners.join(", "))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     if ui
@@ -6248,7 +6336,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         });
         if studio.carry_open {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Carry to").size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new("Carry to").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.carry_target)
                         .id(ui.make_persistent_id("carry-target"))
@@ -6266,19 +6354,19 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         studio.banner = Some(Banner::Error(message));
                     }
                 }
-                if ui.small_button("Cancel").clicked() {
+                if pill_btn(ui, "Cancel").clicked() {
                     studio.carry_open = false;
                 }
             });
             if let Some(note) = studio.carry_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
         }
         let mut create = false;
         let mut cancel = false;
         if let Some(mut dialog) = studio.new_branch_dialog.clone() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Name").size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new("Name").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut dialog.name)
                         .id(ui.make_persistent_id("new-branch-name"))
@@ -6311,7 +6399,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "Base branch")
                 });
             });
-            ui.label(RichText::new(dialog.status()).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(dialog.status()).size(FONT_BADGE).color(c_muted()));
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(dialog.can_create(), egui::Button::new("Create Branch"))
@@ -6319,7 +6407,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 {
                     create = true;
                 }
-                if ui.small_button("Cancel").clicked() {
+                if pill_btn(ui, "Cancel").clicked() {
                     cancel = true;
                 }
             });
@@ -6346,7 +6434,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(format!("{prefix}{}", branch.name))
                     .size(FONT_BADGE)
-                    .color(if branch.current { RUN_GREEN } else { TEXT }),
+                    .color(if branch.current { RUN_GREEN } else { c_text() }),
             );
         }
     }
@@ -6376,9 +6464,9 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         &commit.message,
                     ))
                     .size(FONT_BADGE)
-                    .color(TEXT),
+                    .color(c_text()),
                 );
-                if ui.small_button("Copy hash").clicked() {
+                if pill_btn(ui, "Copy hash").clicked() {
                     copy_hash = Some(commit.hash.clone());
                 }
             });
@@ -6417,7 +6505,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     });
     if let Some(note) = studio.branch_switch_note.clone() {
-        ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+        ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
     }
     // Commit history with files and refs, from one decorated log.
     let entries_id = ui.make_persistent_id("git-history-entries");
@@ -6441,7 +6529,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(RichText::new("History").font(bold(FONT_CAPTION)));
-        if ui.small_button("Load history").clicked() {
+        if pill_btn(ui, "Load history").clicked() {
             match load_git_history(studio.project.as_deref()) {
                 Ok(loaded) => {
                     entries = loaded;
@@ -6460,7 +6548,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new(format!("{} commit(s)", entries.len()))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
     });
     cherry_pick_window(ui, studio);
@@ -6473,7 +6561,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             studio.open_push_preview();
         }
         if let Some(note) = studio.push_note.clone() {
-            ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
         }
     });
     push_window(ui, studio);
@@ -6483,7 +6571,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             ("Author", &mut filter.author),
             ("Branch", &mut filter.branch),
         ] {
-            let caption = ui.label(RichText::new(label).size(FONT_BADGE).color(MUTED));
+            let caption = ui.label(RichText::new(label).size(FONT_BADGE).color(c_muted()));
             ui.add(
                 egui::TextEdit::singleline(field.get_or_insert_with(String::new))
                     .desired_width(90.0),
@@ -6492,11 +6580,11 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
         }
     });
     ui.horizontal(|ui| {
-        if ui.small_button("Changelists…").clicked() {
+        if pill_btn(ui, "Changelists…").clicked() {
             studio.open_changelists();
         }
         if let Some(note) = studio.changelist_note.clone() {
-            ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
         }
     });
     changelists_window(ui, studio);
@@ -6515,7 +6603,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     if ui.selectable_label(is_selected, label).clicked() {
                         selected = Some(entry.commit.hash.clone());
                     }
-                    if ui.small_button("Base").clicked() {
+                    if pill_btn(ui, "Base").clicked() {
                         compare_base = Some(entry.commit.hash.clone());
                     }
                 });
@@ -6526,9 +6614,9 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(format!("Base {}", &base[..base.len().min(7)]))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
-            if ui.small_button("Clear").clicked() {
+            if pill_btn(ui, "Clear").clicked() {
                 compare_base = None;
             }
             if let Some(target) = &selected {
@@ -6552,9 +6640,9 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 RichText::new(&entry.commit.hash)
                     .monospace()
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
-            if ui.small_button("Copy hash").clicked() {
+            if pill_btn(ui, "Copy hash").clicked() {
                 copy_hash = Some(entry.commit.hash.clone());
             }
         });
@@ -6568,18 +6656,18 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             ))
             .size(FONT_BADGE)
-            .color(MUTED),
+            .color(c_muted()),
         );
         // RS-696: parents of a merge commit, each with its tree.
         ui.horizontal(|ui| {
-            if ui.small_button("Parents").clicked() {
+            if pill_btn(ui, "Parents").clicked() {
                 parents_request = Some(entry.commit.hash.clone());
             }
             if studio.commit_parents_hash == entry.commit.hash {
                 ui.label(
                     RichText::new(format!("{} parent(s)", studio.commit_parents.len()))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
         });
@@ -6590,18 +6678,18 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(&parent.hash)
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.label(
                         RichText::new(format!("tree {}", parent.tree))
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     if parent.differs {
                         ui.label(RichText::new("differs").size(FONT_BADGE).color(WARNING));
                     }
-                    if ui.small_button("Diff vs merge").clicked() {
+                    if pill_btn(ui, "Diff vs merge").clicked() {
                         parent_diff = Some((entry.commit.hash.clone(), parent.hash.clone()));
                     }
                 });
@@ -6620,7 +6708,7 @@ fn git_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         egui::Label::new(
                             RichText::new(&file.path)
                                 .size(FONT_BADGE)
-                                .color(TEXT)
+                                .color(c_text())
                                 .underline(),
                         )
                         .sense(egui::Sense::click()),
@@ -6702,31 +6790,34 @@ fn rebase_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut start = false;
     let mut recover: Option<&'static str> = None;
     egui::Window::new("Interactive Rebase")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Interactive Rebase", is_light_theme());
             let output = studio.rebase_output.clone();
             let Some(plan) = studio.rebase_plan.as_mut() else {
                 return;
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(plan.summary()).size(FONT_BADGE).color(MUTED));
-                let up = ui.small_button("^").on_hover_text("Move up");
+                ui.label(RichText::new(plan.summary()).size(FONT_BADGE).color(c_muted()));
+                let up = pill_btn(ui, "^").on_hover_text("Move up");
                 up.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Move up")
                 });
                 if up.clicked() {
                     plan.move_up();
                 }
-                let down = ui.small_button("v").on_hover_text("Move down");
+                let down = pill_btn(ui, "v").on_hover_text("Move down");
                 down.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Move down")
                 });
                 if down.clicked() {
                     plan.move_down();
                 }
-                if ui.small_button("Cycle op").clicked() {
+                if pill_btn(ui, "Cycle op").clicked() {
                     if let Some(index) = plan.active() {
                         plan.cycle_op(index);
                     }
@@ -6746,11 +6837,11 @@ fn rebase_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             .monospace()
                             .size(FONT_BADGE),
                     );
-                    ui.label(RichText::new(step.op.word()).size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new(step.op.word()).size(FONT_BADGE).color(c_muted()));
                     ui.label(
                         RichText::new(step.message.lines().next().unwrap_or(""))
                             .size(FONT_BADGE)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
                 });
             }
@@ -6770,7 +6861,7 @@ fn rebase_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     let a11y_label_10 = ui.label(
                         RichText::new(format!("Message for {commit}"))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     if ui
                         .add(
@@ -6878,13 +6969,17 @@ fn cherry_pick_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut cont = false;
     let mut resolve: Option<String> = None;
     egui::Window::new("Cherry-pick")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(480.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Cherry-pick", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
-                let a11y_label_11 = ui.label(RichText::new("Commit").size(FONT_BADGE).color(MUTED));
+                let a11y_label_11 = ui.label(RichText::new("Commit").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.cherry_session.commit)
                         .id(ui.make_persistent_id("cherry-commit"))
@@ -6904,13 +6999,13 @@ fn cherry_pick_window(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(studio.cherry_session.status_line())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             if studio.cherry_session.in_progress {
                 ui.label(
                     RichText::new(studio.cherry_session.abort_hint())
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.horizontal(|ui| {
                     if ui
@@ -6935,7 +7030,7 @@ fn cherry_pick_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 for conflict in &studio.cherry_session.conflicts {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(conflict).size(FONT_BADGE).color(ERROR));
-                        if ui.small_button("Resolved").clicked() {
+                        if pill_btn(ui, "Resolved").clicked() {
                             resolve = Some(conflict.clone());
                         }
                     });
@@ -6947,7 +7042,7 @@ fn cherry_pick_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     .max_height(180.0)
                     .show(ui, |ui| {
                         for line in &studio.cherry_session.output {
-                            ui.label(RichText::new(line).monospace().size(FONT_BADGE).color(TEXT));
+                            ui.label(RichText::new(line).monospace().size(FONT_BADGE).color(c_text()));
                         }
                     });
             }
@@ -7048,16 +7143,20 @@ fn git_graph_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut selected: Option<String> = None;
     let topology = studio.git_topology.clone();
     egui::Window::new("Git Graph")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Git Graph", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new(topology.summary())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .id_salt("git-graph-rows")
@@ -7087,7 +7186,7 @@ fn git_graph_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             if !refs.is_empty() {
                                 ui.label(RichText::new(refs).size(FONT_BADGE).color(RUN_GREEN));
                             }
-                            ui.label(RichText::new(&commit.subject).size(FONT_BADGE).color(TEXT));
+                            ui.label(RichText::new(&commit.subject).size(FONT_BADGE).color(c_text()));
                         });
                     }
                 });
@@ -7112,7 +7211,7 @@ fn git_graph_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             }
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
             }
@@ -7156,15 +7255,19 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
         .map(|file| file.path.clone())
         .collect();
     egui::Window::new("Changelists")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Changelists", "", is_light_theme()) {
+                open = false;
+            }
             let a11y_label_12 = ui.label(
                 RichText::new(crate::changelist::summary(&lists))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.horizontal(|ui| {
                 let response = ui
@@ -7180,7 +7283,7 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 if dialog_first_frame(ui.ctx(), "changelists_window") {
                     response.request_focus();
                 }
-                if ui.small_button("Create").clicked() || enter {
+                if pill_btn(ui, "Create").clicked() || enter {
                     if let Err(message) = studio.create_changelist() {
                         studio.changelist_note = Some(message);
                     }
@@ -7196,9 +7299,9 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             list.files.len()
                         ))
                         .size(FONT_CAPTION)
-                        .color(if list.active { RUN_GREEN } else { TEXT }),
+                        .color(if list.active { RUN_GREEN } else { c_text() }),
                     );
-                    if ui.small_button("Active").clicked() {
+                    if pill_btn(ui, "Active").clicked() {
                         activate = Some(list.name.clone());
                     }
                     if ui
@@ -7207,7 +7310,7 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     {
                         submit = Some(list.name.clone());
                     }
-                    if ui.small_button("Drop").clicked() {
+                    if pill_btn(ui, "Drop").clicked() {
                         remove = Some(list.name.clone());
                     }
                 });
@@ -7216,7 +7319,7 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(format!("    {file}"))
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             }
@@ -7225,20 +7328,20 @@ fn changelists_window(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(format!("{} unassigned changed file(s)", pending.len()))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             for file in &pending {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(file).monospace().size(FONT_BADGE).color(TEXT));
+                    ui.label(RichText::new(file).monospace().size(FONT_BADGE).color(c_text()));
                     for list in &lists {
-                        if ui.small_button(format!("-> {}", list.name)).clicked() {
+                        if pill_btn(ui, format!("-> {}", list.name)).clicked() {
                             assign = Some((list.name.clone(), file.clone()));
                         }
                     }
                 });
             }
             if let Some(note) = studio.changelist_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
         });
     if let Some(name) = activate {
@@ -7275,11 +7378,15 @@ fn shrink_report_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Shrinker report")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Shrinker report", "", is_light_theme()) {
+                open = false;
+            }
             if ui.button("Open report...").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Shrinker report", &["txt"])
@@ -7315,13 +7422,17 @@ fn push_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut run = false;
     egui::Window::new("Push Preview")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Push Preview", "", is_light_theme()) {
+                open = false;
+            }
             for row in crate::pushpreview::display(&preview) {
-                ui.label(RichText::new(row).monospace().size(FONT_BADGE).color(TEXT));
+                ui.label(RichText::new(row).monospace().size(FONT_BADGE).color(c_text()));
             }
             if crate::pushpreview::needs_pull(&preview) {
                 ui.label(
@@ -7337,7 +7448,7 @@ fn push_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         "--force-with-lease refuses to overwrite commits pushed meanwhile.",
                     )
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -7346,7 +7457,7 @@ fn push_window(ui: &mut egui::Ui, studio: &mut Studio) {
                     run = true;
                 }
                 if let Some(note) = studio.push_note.clone() {
-                    ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
                 }
             });
         });
@@ -7415,18 +7526,22 @@ fn fetch_window(ui: &mut egui::Ui, studio: &mut Studio) {
         .map(|session| session.selected.clone())
         .unwrap_or_default();
     egui::Window::new("Fetch Remotes")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Fetch Remotes", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("Updates remote-tracking refs only; working files stay untouched.")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Remote").size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new("Remote").size(FONT_BADGE).color(c_muted()));
                 let combo_a11y_7 = egui::ComboBox::from_id_salt("fetch-remote")
                     .selected_text(if selected.is_empty() {
                         "none".to_string()
@@ -7453,7 +7568,7 @@ fn fetch_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             if let Some(note) = studio.fetch_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
         });
     if let Some(session) = studio.fetch_session.as_mut() {
@@ -7507,14 +7622,18 @@ fn patch_create_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut verify = false;
     let mut copy = false;
     egui::Window::new("Create Patch")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Create Patch", "", is_light_theme()) {
+                open = false;
+            }
             if let Some(note) = studio.patch_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
             ui.horizontal(|ui| {
                 if ui
@@ -7541,7 +7660,7 @@ fn patch_create_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             Some('+') if !line.starts_with("+++") => RUN_GREEN,
                             Some('-') if !line.starts_with("---") => ERROR,
                             Some('@') => ACCENT,
-                            _ => TEXT,
+                            _ => c_text(),
                         };
                         ui.label(
                             RichText::new(line)
@@ -7627,14 +7746,17 @@ fn density_override_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut restore = false;
     let mut close = false;
     egui::Window::new("Display Density")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Display Density", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_13 =
-                    ui.label(RichText::new("Device").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Device").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.density_serial).desired_width(200.0),
@@ -7646,7 +7768,7 @@ fn density_override_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_14 =
-                    ui.label(RichText::new("Density").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Density").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.density_target)
                         .hint_text("420")
@@ -7659,7 +7781,7 @@ fn density_override_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&studio.density_state_text)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             if !studio.density_message.is_empty() {
@@ -7668,7 +7790,7 @@ fn density_override_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             if let Some(plan) = &studio.density_plan {
                 for (label, command) in [("Apply", &plan.apply), ("Restore", &plan.restore)] {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(label).size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(label).size(FONT_BADGE).color(c_muted()));
                         ui.label(RichText::new(command).monospace().size(FONT_BADGE));
                     });
                 }
@@ -7718,10 +7840,10 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new(studio.device_label())
                 .size(FONT_CAPTION)
-                .color(BRIGHT),
+                .color(c_bright()),
         );
         if let Some(serial) = studio.selected_device.clone() {
-            ui.label(RichText::new(serial).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(serial).size(FONT_BADGE).color(c_muted()));
         }
     });
     ui.separator();
@@ -7755,10 +7877,10 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
             action = Some("APP_SWITCH");
         }
         ui.separator();
-        if ui.small_button("Vol -").clicked() {
+        if pill_btn(ui, "Vol -").clicked() {
             action = Some("VOLUME_DOWN");
         }
-        if ui.small_button("Vol +").clicked() {
+        if pill_btn(ui, "Vol +").clicked() {
             action = Some("VOLUME_UP");
         }
         if ui
@@ -7845,7 +7967,7 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 .hint_text("Type text on the device"),
         );
         let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if ui.small_button("Send").clicked() || enter {
+        if pill_btn(ui, "Send").clicked() || enter {
             if let Err(message) = studio.send_device_text() {
                 studio.banner = Some(Banner::Error(message));
             }
@@ -7882,13 +8004,13 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     stream.dropped()
                 ))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
         } else if studio.mirror_frame.is_none() {
             ui.label(
                 RichText::new("Embedded view needs a selected device and scrcpy")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
         }
     });
@@ -7898,7 +8020,7 @@ fn running_devices_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("Select a device in the toolbar first.")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
     }
 }
@@ -8028,13 +8150,571 @@ fn mirror_key_name(key: egui::Key) -> Option<&'static str> {
     })
 }
 
+/// Native Dart debugger view driven by `crate::dart_dap_client::DartDapClient`.
+fn dart_debug_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    use crate::dart_dap_client::DapSessionState;
+
+    if let Some(client) = studio.dart_dap.as_mut() {
+        client.poll();
+    }
+
+    let target = studio.dart_debug_target_path();
+    let is_active = studio.dart_dap.as_ref().is_some_and(|c| c.is_active());
+    let is_paused = studio.dart_dap.as_ref().is_some_and(|c| c.is_paused());
+    let state_label = match studio.dart_dap.as_ref().map(|c| &c.state) {
+        Some(DapSessionState::Starting) => "Starting".to_string(),
+        Some(DapSessionState::Running) => "Running".to_string(),
+        Some(DapSessionState::Paused { reason }) => format!("Paused ({reason})"),
+        Some(DapSessionState::Exited { exit_code }) => format!("Exited ({exit_code})"),
+        Some(DapSessionState::Terminated) => "Terminated".to_string(),
+        None => "Idle".to_string(),
+    };
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Dart DAP · {state_label}")).font(bold(FONT_CAPTION)));
+        if let Some(ref p) = target {
+            ui.label(
+                RichText::new(
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| p.display().to_string()),
+                )
+                .size(FONT_BADGE)
+                .color(c_muted()),
+            );
+        }
+        ui.separator();
+
+        let can_start = target.is_some();
+        if ui
+            .add_enabled(can_start && !is_active, egui::Button::new("Start"))
+            .on_hover_text("Start native dart-rust-dap session")
+            .clicked()
+        {
+            if let Some(ref p) = target {
+                let _ = studio.start_native_dart_debug(p);
+            }
+        }
+        if ui
+            .add_enabled(can_start, egui::Button::new("Restart"))
+            .on_hover_text("Restart debug session")
+            .clicked()
+        {
+            let _ = studio.restart_dart_debug();
+        }
+        if ui
+            .add_enabled(is_active, egui::Button::new("Stop"))
+            .on_hover_text("Terminate debug session")
+            .clicked()
+        {
+            studio.stop_dart_debug();
+        }
+        ui.separator();
+        if ui
+            .add_enabled(is_active && !is_paused, egui::Button::new("Pause"))
+            .clicked()
+        {
+            if let Some(c) = studio.dart_dap.as_mut() {
+                if let Err(e) = c.pause() {
+                    studio.dart_debug_error = Some(e);
+                }
+            }
+        }
+        if ui
+            .add_enabled(is_paused, egui::Button::new("Continue"))
+            .clicked()
+        {
+            if let Some(c) = studio.dart_dap.as_mut() {
+                if let Err(e) = c.continue_run() {
+                    studio.dart_debug_error = Some(e);
+                }
+            }
+        }
+        if ui
+            .add_enabled(is_paused, egui::Button::new("Step Over"))
+            .clicked()
+        {
+            if let Some(c) = studio.dart_dap.as_mut() {
+                if let Err(e) = c.step_over() {
+                    studio.dart_debug_error = Some(e);
+                }
+            }
+        }
+        if ui
+            .add_enabled(is_paused, egui::Button::new("Step Into"))
+            .clicked()
+        {
+            if let Some(c) = studio.dart_dap.as_mut() {
+                if let Err(e) = c.step_in() {
+                    studio.dart_debug_error = Some(e);
+                }
+            }
+        }
+        if ui
+            .add_enabled(is_paused, egui::Button::new("Step Out"))
+            .clicked()
+        {
+            if let Some(c) = studio.dart_dap.as_mut() {
+                if let Err(e) = c.step_out() {
+                    studio.dart_debug_error = Some(e);
+                }
+            }
+        }
+    });
+
+    if let Some(err) = studio
+        .dart_debug_error
+        .clone()
+        .or_else(|| studio.dart_dap.as_ref().and_then(|c| c.last_error.clone()))
+    {
+        ui.label(RichText::new(err).size(FONT_BADGE).color(WARNING));
+    }
+
+    // Request repaint smoothly while a live session runs.
+    if is_active {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(40));
+    }
+
+    ui.separator();
+
+    ui.columns(3, |cols| {
+        // Column 1: Stack Frames + Breakpoints
+        egui::ScrollArea::vertical()
+            .id_salt("dart-debug-frames")
+            .auto_shrink([false, false])
+            .show(&mut cols[0], |ui| {
+                ui.label(RichText::new("Stack Frames").font(bold(FONT_CAPTION)));
+                let (frames, selected_id) = match studio.dart_dap.as_ref() {
+                    Some(c) => (c.frames.clone(), c.selected_frame_id),
+                    None => (Vec::new(), None),
+                };
+                if frames.is_empty() {
+                    ui.label(RichText::new("(no active frames)").size(FONT_BADGE).color(c_muted()));
+                } else {
+                    let mut pick = None;
+                    for frame in &frames {
+                        let sel = selected_id == Some(frame.id);
+                        let loc = frame
+                            .path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let label = if loc.is_empty() {
+                            format!("{} :{}", frame.name, frame.line)
+                        } else {
+                            format!("{} ({loc}:{})", frame.name, frame.line)
+                        };
+                        if ui
+                            .selectable_label(sel, RichText::new(label).monospace().size(FONT_BADGE))
+                            .clicked()
+                        {
+                            pick = Some((frame.id, frame.path.clone(), frame.line));
+                        }
+                    }
+                    if let Some((fid, path, line)) = pick {
+                        if let Some(c) = studio.dart_dap.as_mut() {
+                            let _ = c.select_frame(fid);
+                        }
+                        if let Some(p) = path {
+                            if p.is_file() {
+                                studio.open_tab(&p);
+                                studio.cursor = (line as usize, 1);
+                            }
+                        }
+                    }
+                }
+
+                ui.add_space(6.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Breakpoints").font(bold(FONT_CAPTION)));
+                    let bp_id = egui::Id::unique("dart-debug-add-bp-line");
+                    let mut line_buf: String = ui
+                        .ctx()
+                        .data(|d| d.get_temp(bp_id))
+                        .unwrap_or_else(|| "1".to_string());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut line_buf)
+                            .desired_width(42.0)
+                            .hint_text("line"),
+                    );
+                    if pill_btn(ui, "+").on_hover_text("Toggle breakpoint at line").clicked() {
+                        if let Ok(line) = line_buf.trim().parse::<usize>() {
+                            if line > 0 {
+                                if let Some(ref p) = target {
+                                    studio.debug.toggle_breakpoint(p, line);
+                                    if let Some(c) = studio.dart_dap.as_mut() {
+                                        let lines: Vec<u32> = studio
+                                            .debug
+                                            .breakpoints
+                                            .iter()
+                                            .filter(|b| b.path == *p)
+                                            .map(|b| b.line as u32)
+                                            .collect();
+                                        let _ = c.set_breakpoints(p, &lines);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ui.ctx().data_mut(|d| d.insert_temp(bp_id, line_buf));
+                });
+
+                let bp_rows: Vec<(PathBuf, usize)> = studio
+                    .debug
+                    .breakpoints
+                    .iter()
+                    .filter(|b| b.path.extension().is_some_and(|e| e == "dart"))
+                    .map(|b| (b.path.clone(), b.line))
+                    .collect();
+                if bp_rows.is_empty() {
+                    ui.label(
+                        RichText::new("Click editor gutter or + line")
+                            .size(FONT_BADGE)
+                            .color(c_muted()),
+                    );
+                } else {
+                    for (bp_path, line) in bp_rows {
+                        ui.horizontal(|ui| {
+                            let name = bp_path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| bp_path.display().to_string());
+                            if ui
+                                .small_button(format!("{name}:{line}"))
+                                .on_hover_text("Jump to breakpoint")
+                                .clicked()
+                            {
+                                studio.open_tab(&bp_path);
+                                studio.cursor = (line, 1);
+                            }
+                            if pill_btn(ui, "×").on_hover_text("Remove breakpoint").clicked() {
+                                studio.debug.toggle_breakpoint(&bp_path, line);
+                                if let Some(c) = studio.dart_dap.as_mut() {
+                                    let lines: Vec<u32> = studio
+                                        .debug
+                                        .breakpoints
+                                        .iter()
+                                        .filter(|b| b.path == bp_path)
+                                        .map(|b| b.line as u32)
+                                        .collect();
+                                    let _ = c.set_breakpoints(&bp_path, &lines);
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+
+        // Column 2: Local Variables
+        egui::ScrollArea::vertical()
+            .id_salt("dart-debug-vars")
+            .auto_shrink([false, false])
+            .show(&mut cols[1], |ui| {
+                ui.label(RichText::new("Locals").font(bold(FONT_CAPTION)));
+                let vars = studio
+                    .dart_dap
+                    .as_ref()
+                    .map(|c| c.variables.clone())
+                    .unwrap_or_default();
+                if vars.is_empty() {
+                    ui.label(RichText::new("(no locals)").size(FONT_BADGE).color(c_muted()));
+                } else {
+                    egui::Grid::new("dart-dap-vars-grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for v in &vars {
+                                ui.label(
+                                    RichText::new(&v.name)
+                                        .monospace()
+                                        .size(FONT_BADGE)
+                                        .color(c_bright()),
+                                );
+                                ui.label(
+                                    RichText::new(&v.value)
+                                        .monospace()
+                                        .size(FONT_BADGE)
+                                        .color(c_text()),
+                                );
+                                ui.label(
+                                    RichText::new(&v.type_name)
+                                        .monospace()
+                                        .size(FONT_BADGE)
+                                        .color(c_muted()),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                }
+            });
+
+        // Column 3: Debug Output
+        egui::ScrollArea::vertical()
+            .id_salt("dart-debug-output")
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(&mut cols[2], |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Debug Output").font(bold(FONT_CAPTION)));
+                    if pill_btn(ui, "Clear").clicked() {
+                        if let Some(c) = studio.dart_dap.as_mut() {
+                            c.output.clear();
+                        }
+                    }
+                });
+                if let Some(c) = studio.dart_dap.as_ref() {
+                    if c.output.is_empty() {
+                        ui.label(RichText::new("(no output)").size(FONT_BADGE).color(c_muted()));
+                    } else {
+                        for line in &c.output {
+                            ui.label(RichText::new(line).monospace().size(FONT_BADGE));
+                        }
+                    }
+                } else {
+                    ui.label(RichText::new("(no session)").size(FONT_BADGE).color(c_muted()));
+                }
+            });
+    });
+}
+
+/// Interactive Flutter widget preview backed by `flutter-render` and `dart_preview`.
+fn flutter_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
+    let auto_id = egui::Id::unique("flutter-preview-auto-refresh");
+    let tex_id = egui::Id::unique("flutter-preview-texture");
+    let focus_id = egui::Id::unique("flutter-preview-canvas-focused");
+
+    let mut auto_refresh: bool = ui.ctx().data(|d| d.get_temp(auto_id)).unwrap_or(true);
+    let mut canvas_focused: bool = ui.ctx().data(|d| d.get_temp(focus_id)).unwrap_or(false);
+
+    if auto_refresh && !studio.flutter_preview.showing_counter_fallback {
+        let active_dart = studio.doc().and_then(|doc| {
+            if doc.extension() == "dart" {
+                Some((doc.path.clone(), doc.text.clone()))
+            } else {
+                None
+            }
+        });
+        if let Some((path, text)) = active_dart {
+            studio.flutter_preview.load_dart_source(path, &text);
+        }
+    }
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Flutter Preview").font(bold(FONT_CAPTION)));
+        if pill_btn(ui, "Refresh").clicked() {
+            studio.flutter_preview.showing_counter_fallback = false;
+            studio.flutter_preview.source_hash = 0;
+            studio.refresh_flutter_preview();
+        }
+        if pill_btn(ui, "Counter Demo").clicked() {
+            studio.flutter_preview.load_demo_counter();
+        }
+        ui.checkbox(&mut auto_refresh, "Auto");
+        ui.separator();
+        if pill_btn(ui, "Phone").clicked() {
+            studio.flutter_preview.set_size(360, 520);
+        }
+        if pill_btn(ui, "Compact").clicked() {
+            studio.flutter_preview.set_size(300, 380);
+        }
+        if pill_btn(ui, "Tablet").clicked() {
+            studio.flutter_preview.set_size(640, 480);
+        }
+        let mut w = studio.flutter_preview.width as i32;
+        let mut h = studio.flutter_preview.height as i32;
+        let w_resp = ui.add(egui::DragValue::new(&mut w).range(120..=1280).prefix("W:"));
+        let h_resp = ui.add(egui::DragValue::new(&mut h).range(120..=1600).prefix("H:"));
+        if w_resp.changed() || h_resp.changed() {
+            studio
+                .flutter_preview
+                .set_size(w.max(120) as u32, h.max(120) as u32);
+        }
+        ui.separator();
+        ui.label(
+            RichText::new(format!(
+                "{} · {:.2} ms",
+                studio.flutter_preview.status, studio.flutter_preview.render_time_ms
+            ))
+            .size(FONT_BADGE)
+            .color(c_muted()),
+        );
+    });
+
+    if !studio.flutter_preview.unsupported.is_empty() {
+        let items = studio.flutter_preview.unsupported.clone();
+        ui.horizontal_wrapped(|ui| {
+            for u in items.iter().take(4) {
+                ui.label(
+                    RichText::new(format!("⚠ {} (L{})", u.name, u.line))
+                        .size(FONT_BADGE)
+                        .color(WARNING),
+                )
+                .on_hover_text(&u.message);
+            }
+            if items.len() > 4 {
+                ui.label(
+                    RichText::new(format!("+{} more unsupported", items.len() - 4))
+                        .size(FONT_BADGE)
+                        .color(WARNING),
+                );
+            }
+        });
+    }
+
+    ui.separator();
+
+    egui::ScrollArea::both()
+        .id_salt("flutter-preview-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let pw = studio.flutter_preview.width;
+            let ph = studio.flutter_preview.height;
+            if studio.flutter_preview.host.is_none() || studio.flutter_preview.pixels.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Open a Dart file containing a Flutter widget tree (MaterialApp, Scaffold, Column, Row, Text, Container, ElevatedButton, TextField, ListView, SingleChildScrollView) or click 'Counter Demo'.",
+                    )
+                    .size(FONT_CAPTION)
+                    .color(c_muted()),
+                );
+                return;
+            }
+
+            let gen = studio.flutter_preview.pixel_gen;
+            let cached: Option<(u64, egui::TextureHandle)> =
+                ui.ctx().data(|d| d.get_temp(tex_id));
+            let texture = match cached {
+                Some((cached_gen, handle)) if cached_gen == gen => handle,
+                _ => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [pw as usize, ph as usize],
+                        &studio.flutter_preview.pixels,
+                    );
+                    let handle = ui.ctx().load_texture(
+                        "flutter-preview-surface",
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(tex_id, (gen, handle.clone())));
+                    handle
+                }
+            };
+
+            let display_size = egui::vec2(pw as f32, ph as f32);
+            let (rect, response) = ui.allocate_exact_size(
+                display_size,
+                egui::Sense::click_and_drag(),
+            );
+            ui.painter().image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            ui.painter().rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(
+                    1.0,
+                    if canvas_focused { RUN_GREEN } else { c_muted() },
+                ),
+                egui::StrokeKind::Outside,
+            );
+
+            // Pointer tap / focus
+            if response.clicked() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let x = pos.x - rect.left();
+                    let y = pos.y - rect.top();
+                    canvas_focused = true;
+                    studio.flutter_preview.tap_at(x, y);
+                }
+            } else if ui.input(|i| i.pointer.any_click()) {
+                if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                    if !rect.contains(pos) {
+                        canvas_focused = false;
+                    }
+                }
+            }
+
+            // Touch / mouse drag scrolling
+            if response.dragged() {
+                let delta = response.drag_delta();
+                if delta.y.abs() > 0.1 {
+                    let pos = response
+                        .interact_pointer_pos()
+                        .unwrap_or(rect.center());
+                    studio.flutter_preview.scroll_at(
+                        pos.x - rect.left(),
+                        pos.y - rect.top(),
+                        -delta.y,
+                    );
+                }
+            }
+
+            // Mouse wheel scrolling when hovered
+            if response.hovered() {
+                let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll_y.abs() > 0.1 {
+                    let pos = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .unwrap_or(rect.center());
+                    studio.flutter_preview.scroll_at(
+                        pos.x - rect.left(),
+                        pos.y - rect.top(),
+                        -scroll_y,
+                    );
+                }
+            }
+
+            // Keyboard input for focused TextField widgets inside the preview
+            if canvas_focused {
+                let events = ui.input(|i| i.events.clone());
+                for ev in events {
+                    match ev {
+                        egui::Event::Text(text) => {
+                            for ch in text.chars() {
+                                if !ch.is_control() {
+                                    studio.flutter_preview.input_char(ch);
+                                }
+                            }
+                        }
+                        egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            pressed: true,
+                            ..
+                        } => {
+                            studio.flutter_preview.backspace();
+                        }
+                        egui::Event::Key {
+                            key: egui::Key::Enter,
+                            pressed: true,
+                            ..
+                        } => {
+                            studio.flutter_preview.submit();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(auto_id, auto_refresh);
+        d.insert_temp(focus_id, canvas_focused);
+    });
+}
+
 /// Preview: the active layout XML rendered as a phone-sized box tree.
 fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let Some(doc) = studio.doc() else {
         ui.label(
             RichText::new("Open an XML layout file.")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
         return;
     };
@@ -8048,12 +8728,12 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
             .show(ui, |ui| {
                 egui::Grid::new("csv-preview").striped(true).show(ui, |ui| {
                     for header in &table.headers {
-                        ui.label(RichText::new(header).font(bold(FONT_CAPTION)).color(BRIGHT));
+                        ui.label(RichText::new(header).font(bold(FONT_CAPTION)).color(c_bright()));
                     }
                     ui.end_row();
                     for row in &table.rows {
                         for cell in row {
-                            ui.label(RichText::new(cell).size(FONT_CAPTION).color(TEXT));
+                            ui.label(RichText::new(cell).size(FONT_CAPTION).color(c_text()));
                         }
                         ui.end_row();
                     }
@@ -8075,7 +8755,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             crate::dotenv::expand(&entry.value, &entries)
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
             });
@@ -8093,7 +8773,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         "{keep} keep, {dontwarn} dontwarn, {other} other directives"
                     ))
                     .size(FONT_CAPTION)
-                    .color(BRIGHT),
+                    .color(c_bright()),
                 );
                 ui.separator();
                 for rule in &rules {
@@ -8105,7 +8785,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             rule.line
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
             });
@@ -8115,7 +8795,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("Open an XML layout or CSV file to preview it.")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
         return;
     }
@@ -8129,13 +8809,13 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(&style.name)
                             .font(bold(FONT_LABEL))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     for (key, value) in crate::styleparser::resolved_items(&styles, &style.name) {
                         ui.label(
                             RichText::new(format!("  {key} = {value}"))
                                 .size(FONT_BADGE)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                     }
                     ui.add_space(4.0);
@@ -8152,19 +8832,19 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(crate::manifestinfo::summary(&manifest))
                         .size(FONT_CAPTION)
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 ui.separator();
                 if !manifest.permissions.is_empty() {
                     ui.label(RichText::new("Permissions").font(bold(FONT_CAPTION)));
                     for permission in &manifest.permissions {
-                        ui.label(RichText::new(permission).size(FONT_BADGE).color(TEXT));
+                        ui.label(RichText::new(permission).size(FONT_BADGE).color(c_text()));
                     }
                 }
                 if !manifest.activities.is_empty() {
                     ui.label(RichText::new("Activities").font(bold(FONT_CAPTION)));
                     for activity in &manifest.activities {
-                        ui.label(RichText::new(activity).size(FONT_BADGE).color(TEXT));
+                        ui.label(RichText::new(activity).size(FONT_BADGE).color(c_text()));
                     }
                 }
             });
@@ -8179,13 +8859,13 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("android {}")
                         .font(bold(FONT_LABEL))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 if assignments.is_empty() {
                     ui.label(
                         RichText::new("No android block")
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 for assignment in &assignments {
@@ -8195,7 +8875,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
                             assignment.key, assignment.value, assignment.line
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
             });
@@ -8216,7 +8896,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
             crate::density::dp_to_px(screen_height as f32, density_dpi) as u32,
         ))
         .size(FONT_BADGE)
-        .color(MUTED),
+        .color(c_muted()),
     );
     let placed = crate::layout_preview::layout(&root, screen_width, screen_height);
     let available = ui.available_size();
@@ -8247,7 +8927,7 @@ fn layout_preview_view(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Align2::LEFT_TOP,
             &item.label,
             egui::FontId::monospace(8.0),
-            TEXT,
+            c_text(),
         );
     }
 }
@@ -8297,134 +8977,171 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
         .exact_size(26.0)
         .frame(
             egui::Frame::NONE
-                .fill(HEADER)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(c_header())
+                .stroke(Stroke::new(1.0, c_border()))
                 .inner_margin(Margin::symmetric(10, 3)),
         )
         .show(ui, |ui| {
+            let facts = studio.doc().map(|doc| status_facts(ui, doc));
+            let total_w = ui.available_width();
+            let right_w = (total_w * 0.56).clamp(240.0, 580.0);
+            let left_w = (total_w - right_w - 12.0).max(80.0);
             ui.horizontal(|ui| {
-                let crumbs = studio.breadcrumbs();
-                if crumbs.is_empty() {
-                    ui.label(
-                        RichText::new("No file selected")
-                            .size(FONT_BADGE)
-                            .color(MUTED),
-                    );
-                } else {
-                    for (index, crumb) in crumbs.iter().enumerate() {
-                        if index > 0 {
-                            ui.label(RichText::new(">").size(FONT_BADGE).color(MUTED));
-                        }
-                        ui.label(RichText::new(crumb).size(FONT_BADGE).color(TEXT));
-                    }
-                }
+                // Left region: clipped horizontal scroll so long breadcrumbs never collide with right stats.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left_w, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_clip_rect(ui.max_rect());
+                        egui::ScrollArea::horizontal()
+                            .id_salt("status-left-scroll")
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let crumbs = studio.breadcrumbs();
+                                    if crumbs.is_empty() {
+                                        ui.label(
+                                            RichText::new("No file selected")
+                                                .size(FONT_BADGE)
+                                                .color(c_muted()),
+                                        );
+                                    } else {
+                                        for (index, crumb) in crumbs.iter().enumerate() {
+                                            if index > 0 {
+                                                ui.label(RichText::new(">").size(FONT_BADGE).color(c_muted()));
+                                            }
+                                            ui.label(RichText::new(crumb).size(FONT_BADGE).color(c_text()));
+                                        }
+                                    }
+                                    ui.separator();
+                                    let attached = studio.selected_device.as_ref().is_some_and(|serial| {
+                                        studio.devices.iter().any(|device| &device.serial == serial)
+                                    });
+                                    let provider_status = studio.lsp_status();
+                                    let chips = [
+                                        sync_readiness(&studio.sync),
+                                        index_readiness(studio.symbol_index_scanned, studio.search_symbol_count()),
+                                        provider_readiness(studio.lsp.is_some(), provider_status.as_deref()),
+                                        device_readiness(
+                                            studio.devices_loaded,
+                                            studio.devices.len(),
+                                            studio.selected_device.as_deref(),
+                                            attached,
+                                            studio.device_error.as_deref(),
+                                        ),
+                                    ];
+                                    for (text, color) in chips {
+                                        ui.label(RichText::new(text).size(FONT_BADGE).color(color));
+                                    }
+                                    if let Some(text) = ui.ctx().data(|data| data.get_temp::<String>(announce_id)) {
+                                        let response = ui.label(RichText::new(text).size(FONT_BADGE).color(c_muted()));
+                                        ui.ctx().accesskit_node_builder(response.id, |node| {
+                                            node.set_live(egui::accesskit::Live::Polite);
+                                        });
+                                    }
+                                });
+                            });
+                    },
+                );
                 ui.separator();
-                // Readiness is tracked separately for each subsystem, so an
-                // unavailable provider never looks like a failed sync.
-                let attached = studio.selected_device.as_ref().is_some_and(|serial| {
-                    studio.devices.iter().any(|device| &device.serial == serial)
-                });
-                let provider_status = studio.lsp_status();
-                let chips = [
-                    sync_readiness(&studio.sync),
-                    index_readiness(studio.symbol_index_scanned, studio.search_symbol_count()),
-                    provider_readiness(studio.lsp.is_some(), provider_status.as_deref()),
-                    device_readiness(
-                        studio.devices_loaded,
-                        studio.devices.len(),
-                        studio.selected_device.as_deref(),
-                        attached,
-                        studio.device_error.as_deref(),
-                    ),
-                ];
-                for (text, color) in chips {
-                    ui.label(RichText::new(text).size(FONT_BADGE).color(color));
-                }
-                if let Some(text) = ui.ctx().data(|data| data.get_temp::<String>(announce_id)) {
-                    let response = ui.label(RichText::new(text).size(FONT_BADGE).color(MUTED));
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        node.set_live(egui::accesskit::Live::Polite);
-                    });
-                }
-
-                let facts = studio.doc().map(|doc| status_facts(ui, doc));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (line, column) = studio.cursor;
-                    ui.label(
-                        RichText::new(format!("Ln {line}, Col {column}"))
-                            .size(FONT_BADGE)
-                            .color(MUTED),
-                    );
-                    if let Some(facts) = &facts {
+                // Right region: reserved, clipped, compact editor status summary.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right_w, 20.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.set_clip_rect(ui.max_rect());
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        // Quick bottom-panel toggles matching the reference status bar (distinct a11y labels).
+                        for (label, a11y, tab) in [
+                            ("Logcat", "Logcat panel", BuildTab::Logcat),
+                            ("Build Output", "Build Output panel", BuildTab::Build),
+                            ("Terminal", "Terminal panel", BuildTab::Terminal),
+                            ("Problems", "Problems panel", BuildTab::Problems),
+                        ] {
+                            let active = studio.show_build && studio.build_tab == tab;
+                            let resp = ui.add(
+                                egui::Button::new(
+                                    RichText::new(label)
+                                        .size(FONT_BADGE)
+                                        .color(if active { c_bright() } else { c_muted() }),
+                                )
+                                .frame(false)
+                                .min_size(egui::vec2(0.0, 18.0)),
+                            );
+                            resp.widget_info(move || {
+                                egui::WidgetInfo::labeled(
+                                    egui::accesskit::Role::Button,
+                                    true,
+                                    a11y,
+                                )
+                            });
+                            if resp.clicked() {
+                                if active {
+                                    studio.show_build = false;
+                                } else {
+                                    studio.show_build = true;
+                                    studio.build_tab = tab;
+                                    if tab == BuildTab::Terminal {
+                                        studio.terminal_focus = true;
+                                    }
+                                }
+                            }
+                        }
+                        let (line, column) = studio.cursor;
                         ui.label(
-                            RichText::new(facts.words_label.clone())
+                            RichText::new(format!("Ln {line}, Col {column}"))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
-                        if facts.occurrences > 1 {
+                        if let Some(doc) = studio.doc() {
                             ui.label(
-                                RichText::new(format!("{} occurrences", facts.occurrences))
+                                RichText::new(crate::encoding::label(doc.encoding))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
+                            if let Some(facts) = &facts {
+                                ui.label(RichText::new(facts.eol).size(FONT_BADGE).color(c_muted()));
+                                ui.label(
+                                    RichText::new(facts.indent_label.clone())
+                                        .size(FONT_BADGE)
+                                        .color(c_muted()),
+                                );
+                                if facts.occurrences > 0 {
+                                    let label = if facts.occurrences == 1 {
+                                        "1 occurrence".to_string()
+                                    } else {
+                                        format!("{} occurrences", facts.occurrences)
+                                    };
+                                    ui.label(RichText::new(label).size(FONT_BADGE).color(c_muted()));
+                                }
+                                ui.label(
+                                    RichText::new(facts.extension.clone())
+                                        .size(FONT_BADGE)
+                                        .color(c_muted()),
+                                );
+                            }
+                            let diagnostics = studio.lsp_diagnostics(&doc.path);
+                            if !diagnostics.is_empty() {
+                                let errors = diagnostics
+                                    .iter()
+                                    .filter(|d| d.severity == crate::lsp::Severity::Error)
+                                    .count();
+                                let warnings = diagnostics
+                                    .iter()
+                                    .filter(|d| d.severity == crate::lsp::Severity::Warning)
+                                    .count();
+                                ui.label(
+                                    RichText::new(format!("{errors}E {warnings}W"))
+                                        .size(FONT_BADGE)
+                                        .color(if errors > 0 { ERROR } else { WARNING }),
+                                );
+                            }
+                            if doc.dirty() {
+                                ui.label(RichText::new("Modified").size(FONT_BADGE).color(ACCENT));
+                            }
                         }
-                    }
-                    if let Some(doc) = studio.doc() {
-                        let diagnostics = studio.lsp_diagnostics(&doc.path);
-                        if !diagnostics.is_empty() {
-                            let errors = diagnostics
-                                .iter()
-                                .filter(|d| d.severity == crate::lsp::Severity::Error)
-                                .count();
-                            let warnings = diagnostics
-                                .iter()
-                                .filter(|d| d.severity == crate::lsp::Severity::Warning)
-                                .count();
-                            ui.label(
-                                RichText::new(format!("{errors} err, {warnings} warn"))
-                                    .size(FONT_BADGE)
-                                    .color(if errors > 0 { ERROR } else { WARNING }),
-                            );
-                        }
-                    }
-                    if let Some(status) = studio.lsp_status() {
-                        ui.label(RichText::new(status).size(FONT_BADGE).color(
-                            if studio.lsp.is_some() {
-                                RUN_GREEN
-                            } else {
-                                MUTED
-                            },
-                        ));
-                    }
-                    if let Some(doc) = studio.doc() {
-                        ui.label(
-                            RichText::new(crate::encoding::label(doc.encoding))
-                                .size(FONT_BADGE)
-                                .color(MUTED),
-                        );
-                        if let Some(facts) = &facts {
-                            ui.label(
-                                RichText::new(facts.mime.clone())
-                                    .size(FONT_BADGE)
-                                    .color(MUTED),
-                            );
-                            ui.label(
-                                RichText::new(facts.indent_label.clone())
-                                    .size(FONT_BADGE)
-                                    .color(MUTED),
-                            );
-                            ui.label(RichText::new(facts.eol).size(FONT_BADGE).color(MUTED));
-                            ui.label(
-                                RichText::new(facts.extension.clone())
-                                    .size(FONT_BADGE)
-                                    .color(MUTED),
-                            );
-                        }
-                        if doc.dirty() {
-                            ui.label(RichText::new("Modified").size(FONT_BADGE).color(ACCENT));
-                        }
-                    }
-                });
+                    },
+                );
             });
         });
 }
@@ -8433,7 +9150,7 @@ fn status_bar(ui: &mut egui::Ui, studio: &mut Studio) {
 fn sync_readiness(state: &crate::studio::SyncState) -> (String, Color32) {
     use crate::studio::SyncState;
     match state {
-        SyncState::Never => ("Sync: not run".to_string(), MUTED),
+        SyncState::Never => ("Sync: not run".to_string(), c_muted()),
         SyncState::Running { .. } => ("Sync: running".to_string(), ACCENT),
         SyncState::Ready { .. } => ("Sync: ready".to_string(), RUN_GREEN),
         SyncState::Failed { .. } => ("Sync: failed".to_string(), ERROR),
@@ -8447,7 +9164,7 @@ fn index_readiness(scanned: bool, symbols: usize) -> (String, Color32) {
         // A never-built and an invalidated index look the same from outside.
         ("Index: stale".to_string(), WARNING)
     } else if symbols == 0 {
-        ("Index: empty".to_string(), MUTED)
+        ("Index: empty".to_string(), c_muted())
     } else {
         (format!("Index: {symbols} symbol(s)"), RUN_GREEN)
     }
@@ -8461,7 +9178,7 @@ fn provider_readiness(running: bool, status: Option<&str>) -> (String, Color32) 
     } else if let Some(error) = status {
         (format!("Provider: {error}"), ERROR)
     } else {
-        ("Provider: off".to_string(), MUTED)
+        ("Provider: off".to_string(), c_muted())
     }
 }
 
@@ -8477,7 +9194,7 @@ fn device_readiness(
         return (format!("Device: {error}"), ERROR);
     }
     if !loaded {
-        return ("Device: unknown".to_string(), MUTED);
+        return ("Device: unknown".to_string(), c_muted());
     }
     match selected {
         Some(serial) if attached => (format!("Device: {serial}"), RUN_GREEN),
@@ -8489,136 +9206,138 @@ fn device_readiness(
 
 fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(BG))
-        .show(ui, |ui| {
-            // Tab strip.
+        .frame(
             egui::Frame::NONE
-                .fill(HEADER)
+                .fill(c_panel())
+                .stroke(Stroke::new(1.0, c_border()))
+                .corner_radius(CornerRadius::same(crate::ui::theme::RADIUS_ISLAND))
+                .outer_margin(Margin { left: 3, right: 6, top: 6, bottom: 4 })
+                .inner_margin(Margin::same(1)),
+        )
+        .show(ui, |ui| {
+            // IntelliJ / Android Studio New UI 34px underline tab strip.
+            egui::Frame::NONE
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(0.5, c_border()))
                 .inner_margin(Margin {
-                    left: 4,
-                    right: 4,
-                    top: 2,
+                    left: 8,
+                    right: 8,
+                    top: 4,
                     bottom: 0,
                 })
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let tabs: Vec<(String, bool, bool)> = studio
-                            .tabs
-                            .iter()
-                            .enumerate()
-                            .map(|(i, d)| (d.file_name(), d.dirty(), i == studio.active_tab))
-                            .collect();
-                        let mut close: Option<usize> = None;
-                        let mut close_others: Option<usize> = None;
-                        let mut close_all = false;
-                        for (index, (name, dirty, active)) in tabs.iter().enumerate() {
-                            let title = if *dirty {
-                                format!("{name} *")
-                            } else {
-                                name.clone()
-                            };
-
-                            let response = ui.add(
-                                egui::Button::new(
-                                    RichText::new(title).size(FONT_CAPTION).color(if *active {
-                                        BRIGHT
+                    egui::ScrollArea::horizontal()
+                        .id_salt("editor-tabs-scroll")
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                        )
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                let tabs: Vec<(String, bool, bool)> = studio
+                                    .tabs
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, d)| (d.file_name(), d.dirty(), i == studio.active_tab))
+                                    .collect();
+                                let mut close: Option<usize> = None;
+                                let mut close_others: Option<usize> = None;
+                                let mut close_all = false;
+                                let tab_icon_style = studio.active_icon_pack_style();
+                                for (index, (name, dirty, active)) in tabs.iter().enumerate() {
+                                    let title = if *dirty {
+                                        format!("{name} *")
                                     } else {
-                                        MUTED
-                                    }),
-                                )
-                                .fill(if *active { BG } else { HEADER })
-                                .stroke(if *active {
-                                    Stroke::new(1.0, ACCENT)
-                                } else {
-                                    Stroke::NONE
-                                })
-                                .corner_radius(CornerRadius::same(RADIUS_SM)),
-                            );
-                            if response.clicked() {
-                                studio.select_tab(index);
-                            }
-                            if response.clicked_by(egui::PointerButton::Middle) {
-                                close = Some(index);
-                            }
-                            response.context_menu(|ui| {
-                                if ui.button("Close").clicked() {
-                                    close = Some(index);
-                                    ui.close();
+                                        name.clone()
+                                    };
+
+                                    let tab_frame = egui::Frame::NONE
+                                        .fill(if *active { c_hover_bg() } else { Color32::TRANSPARENT })
+                                        .corner_radius(CornerRadius {
+                                            nw: RADIUS_SM,
+                                            ne: RADIUS_SM,
+                                            sw: 0,
+                                            se: 0,
+                                        })
+                                        .inner_margin(Margin {
+                                            left: 8,
+                                            right: 4,
+                                            top: 0,
+                                            bottom: 0,
+                                        })
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 4.0;
+                                                paint_file_icon(ui, name, 14.0, tab_icon_style);
+                                                let response = ui.add(
+                                                    egui::Button::new(
+                                                        RichText::new(title)
+                                                            .font(if *active {
+                                                                medium(FONT_CAPTION)
+                                                            } else {
+                                                                FontId::proportional(FONT_CAPTION)
+                                                            })
+                                                            .color(if *active { c_bright() } else { c_muted() }),
+                                                    )
+                                                    .min_size(egui::vec2(0.0, 30.0))
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .stroke(Stroke::NONE),
+                                                );
+                                                if response.clicked() {
+                                                    studio.select_tab(index);
+                                                }
+                                                if response.clicked_by(egui::PointerButton::Middle) {
+                                                    close = Some(index);
+                                                }
+                                                response.context_menu(|ui| {
+                                                    if ui.button("Close").clicked() {
+                                                        close = Some(index);
+                                                        ui.close();
+                                                    }
+                                                    if ui.button("Close Others").clicked() {
+                                                        close_others = Some(index);
+                                                        ui.close();
+                                                    }
+                                                    if ui.button("Close All").clicked() {
+                                                        close_all = true;
+                                                        ui.close();
+                                                    }
+                                                });
+                                                if named_close_button(ui, "Close file").clicked() {
+                                                    close = Some(index);
+                                                }
+                                            });
+                                        });
+                                    if *active {
+                                        let bar = egui::Rect::from_min_max(
+                                            egui::pos2(tab_frame.response.rect.min.x + 2.0, tab_frame.response.rect.max.y - 2.5),
+                                            egui::pos2(tab_frame.response.rect.max.x - 2.0, tab_frame.response.rect.max.y),
+                                        );
+                                        ui.painter().rect_filled(bar, CornerRadius::same(1), ACCENT);
+                                    }
                                 }
-                                if ui.button("Close Others").clicked() {
-                                    close_others = Some(index);
-                                    ui.close();
+                                if let Some(index) = close {
+                                    studio.request_close_tab(index);
                                 }
-                                if ui.button("Close All").clicked() {
-                                    close_all = true;
-                                    ui.close();
+                                if let Some(index) = close_others {
+                                    if let Err(message) = studio.close_other_tabs(index) {
+                                        studio.banner = Some(Banner::Error(message));
+                                    }
+                                }
+                                if close_all {
+                                    if let Err(message) = studio.close_all_tabs() {
+                                        studio.banner = Some(Banner::Error(message));
+                                    }
                                 }
                             });
-                            if named_close_button(ui, "Close file").clicked() {
-                                close = Some(index);
-                            }
-                        }
-                        if let Some(index) = close {
-                            studio.request_close_tab(index);
-                        }
-                        if let Some(index) = close_others {
-                            if let Err(message) = studio.close_other_tabs(index) {
-                                studio.banner = Some(Banner::Error(message));
-                            }
-                        }
-                        if close_all {
-                            if let Err(message) = studio.close_all_tabs() {
-                                studio.banner = Some(Banner::Error(message));
-                            }
-                        }
-                    });
+                        });
                 });
 
             breadcrumb_bar(ui, studio);
             find_bar(ui, studio);
 
             if studio.doc().is_none() {
-                let mut open_file = false;
-                let mut open_project = false;
-                let mut goto_file = false;
-                let mut recent_files = false;
-                empty_state(
-                    ui,
-                    "Start editing",
-                    "Open a file from the Project pane to start editing",
-                    |ui| {
-                        if primary_button(ui, "Open a file…").clicked() {
-                            open_file = true;
-                        }
-                        if secondary_button(ui, "Open a project…").clicked() {
-                            open_project = true;
-                        }
-                        if secondary_button(ui, "Go to file…").clicked() {
-                            goto_file = true;
-                        }
-                        if secondary_button(ui, "Recent files…").clicked() {
-                            recent_files = true;
-                        }
-                    },
-                );
-                if open_file {
-                    if let Some(path) = rfd::FileDialog::new().pick_file() {
-                        studio.request_file(&path);
-                    }
-                }
-                if open_project {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        studio.pending = None;
-                        studio.request_project(&dir);
-                    }
-                }
-                if goto_file {
-                    studio.open_goto_file();
-                }
-                if recent_files {
-                    studio.open_recent_files();
-                }
+                editor_empty_state(ui, studio);
                 return;
             }
 
@@ -8642,6 +9361,291 @@ fn editor_area(ui: &mut egui::Ui, studio: &mut Studio) {
                 editor_body(ui, studio);
             }
         });
+}
+
+fn editor_empty_state(ui: &mut egui::Ui, studio: &mut Studio) {
+    let mut open_file = false;
+    let mut open_project = false;
+    let mut goto_file = false;
+    let mut recent_files = false;
+    let mut open_recent_path: Option<PathBuf> = None;
+
+    let tab_id = ui.make_persistent_id("editor-empty-tab");
+    let mut active_tab: usize = ui.ctx().data(|d| d.get_temp(tab_id)).unwrap_or(0);
+
+    let card_button = |ui: &mut egui::Ui, label: &str, shortcut: &str, primary: bool, width: f32| -> egui::Response {
+        let bg = if primary {
+            ACCENT
+        } else if is_light_theme() {
+            Color32::from_rgb(0xF1, 0xF3, 0xF7)
+        } else {
+            Color32::from_rgb(0x25, 0x26, 0x2D)
+        };
+        let border = if primary {
+            Color32::from_rgba_unmultiplied(0x6D, 0x95, 0xFF, 110)
+        } else {
+            c_border()
+        };
+        let fg = if primary { Color32::WHITE } else { c_bright() };
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 38.0), egui::Sense::click());
+        let hover_bg = if resp.hovered() {
+            if primary { Color32::from_rgb(0x4D, 0x7C, 0xF8) } else { c_hover_bg() }
+        } else {
+            bg
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(7), hover_bg);
+        ui.painter().rect_stroke(rect, CornerRadius::same(7), Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        ui.painter().text(
+            egui::pos2(rect.min.x + 14.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            medium(FONT_LABEL),
+            fg,
+        );
+        // Keycap pill on right
+        let key_w = (shortcut.len() as f32 * 6.0 + 12.0).max(38.0);
+        let key_r = egui::Rect::from_center_size(
+            egui::pos2(rect.max.x - key_w * 0.5 - 10.0, rect.center().y),
+            egui::vec2(key_w, 20.0),
+        );
+        ui.painter().rect_filled(
+            key_r,
+            CornerRadius::same(4),
+            if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+            } else if is_light_theme() {
+                Color32::from_rgb(0xE3, 0xE6, 0xEC)
+            } else {
+                Color32::from_rgb(0x1B, 0x1C, 0x22)
+            },
+        );
+        ui.painter().text(
+            key_r.center(),
+            egui::Align2::CENTER_CENTER,
+            shortcut,
+            FontId::proportional(10.0),
+            if primary { Color32::from_rgb(0xE8, 0xEE, 0xFF) } else { c_muted() },
+        );
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    };
+
+    let keycap_row = |ui: &mut egui::Ui, label: &str, keycap: &str| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new(label).size(FONT_CAPTION).color(c_muted()));
+            egui::Frame::NONE
+                .fill(if is_light_theme() { Color32::from_rgb(0xEB, 0xEE, 0xF3) } else { Color32::from_rgb(0x25, 0x27, 0x2E) })
+                .stroke(Stroke::new(1.0, c_border()))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::symmetric(7, 2))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(keycap).size(10.5).color(c_text()));
+                });
+        });
+    };
+
+    egui::ScrollArea::vertical()
+        .id_salt("editor-empty-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let top_pad = ((ui.available_height() - 420.0) * 0.34).max(28.0);
+            ui.add_space(top_pad);
+            ui.vertical_centered(|ui| {
+                // Our own bundled Rust Studio product mark floating cleanly with no background or halo.
+                welcome_mark(ui, 64.0);
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new("Start editing")
+                        .font(bold(24.0))
+                        .color(c_bright()),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Open a file or project to get started")
+                        .size(FONT_BODY)
+                        .color(c_muted()),
+                );
+                ui.add_space(22.0);
+
+                // 2x2 action grid
+                let grid_w = 456.0_f32.min((ui.available_width() - 32.0).max(260.0));
+                let col_w = (grid_w - 12.0) * 0.5;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(grid_w, 86.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            if card_button(ui, "Open a file…", "Ctrl+O", true, col_w).clicked() {
+                                open_file = true;
+                            }
+                            if card_button(ui, "Open a project…", "Ctrl+Shift+O", false, col_w).clicked() {
+                                open_project = true;
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            if card_button(ui, "Go to file…", "Ctrl+P", false, col_w).clicked() {
+                                goto_file = true;
+                            }
+                            if card_button(ui, "Recent files…", "Ctrl+Alt+R", false, col_w).clicked() {
+                                recent_files = true;
+                            }
+                        });
+                    },
+                );
+
+                ui.add_space(24.0);
+
+                // Tabbed Recent Files | Quick Start panel
+                ui.allocate_ui_with_layout(
+                    egui::vec2(grid_w, 150.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 18.0;
+                            for (idx, title) in [(0usize, "Recent Files"), (1usize, "Quick Start")] {
+                                let sel = active_tab == idx;
+                                let resp = ui.add(
+                                    egui::Button::new(
+                                        RichText::new(title)
+                                            .font(if sel { medium(FONT_LABEL) } else { FontId::proportional(FONT_LABEL) })
+                                            .color(if sel { c_bright() } else { c_muted() }),
+                                    )
+                                    .frame(false)
+                                    .min_size(egui::vec2(0.0, 26.0)),
+                                );
+                                if sel {
+                                    let bar = egui::Rect::from_min_max(
+                                        egui::pos2(resp.rect.min.x, resp.rect.max.y - 2.0),
+                                        egui::pos2(resp.rect.max.x, resp.rect.max.y),
+                                    );
+                                    ui.painter().rect_filled(bar, CornerRadius::same(1), ACCENT);
+                                }
+                                let tab_a11y = if idx == 0 { "Recent files tab" } else { "Quick start tab" };
+                                resp.widget_info(move || {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::Button,
+                                        true,
+                                        tab_a11y,
+                                    )
+                                });
+                                if resp.clicked() {
+                                    active_tab = idx;
+                                }
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        if active_tab == 0 {
+                            let recents: Vec<PathBuf> = studio
+                                .recent_file_candidates()
+                                .into_iter()
+                                .take(5)
+                                .collect();
+                            if recents.is_empty() {
+                                ui.label(
+                                    RichText::new("Files you open in this project will appear here.")
+                                        .size(FONT_CAPTION)
+                                        .color(c_muted()),
+                                );
+                            } else {
+                                let icon_style = studio.active_icon_pack_style();
+                                for path in recents {
+                                    let name = path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| path.display().to_string());
+                                    let rel = studio
+                                        .project
+                                        .as_ref()
+                                        .and_then(|p| path.strip_prefix(p).ok())
+                                        .map(|p| p.display().to_string())
+                                        .unwrap_or_default();
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        paint_file_icon(ui, &name, 15.0, icon_style);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(&name)
+                                                        .size(FONT_CAPTION)
+                                                        .color(c_bright()),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .clicked()
+                                        {
+                                            open_recent_path = Some(path.clone());
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(rel)
+                                                        .size(FONT_BADGE)
+                                                        .color(c_muted()),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(3.0);
+                                }
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new("• Open the Project pane (Alt+1) to browse files and Android resources.")
+                                    .size(FONT_CAPTION)
+                                    .color(c_text()),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("• Click Sync Project (Alt+S) to load Gradle modules and run variants.")
+                                    .size(FONT_CAPTION)
+                                    .color(c_text()),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("• Press Ctrl+Shift+A to jump to any IDE action, refactor, or tool.")
+                                    .size(FONT_CAPTION)
+                                    .color(c_text()),
+                            );
+                        }
+
+                        ui.add_space(16.0);
+                        keycap_row(ui, "Find Action:", "Ctrl+Shift+A");
+                        ui.add_space(5.0);
+                        keycap_row(ui, "Search Everywhere:", "Double Shift");
+                        ui.add_space(5.0);
+                        keycap_row(ui, "Git Commit:", "Ctrl+K");
+                    },
+                );
+            });
+            ui.add_space(24.0);
+        });
+
+    ui.ctx().data_mut(|d| d.insert_temp(tab_id, active_tab));
+
+    if let Some(path) = open_recent_path {
+        studio.request_file(&path);
+    } else if open_file {
+        if let Some(path) = rfd::FileDialog::new().pick_file() {
+            studio.request_file(&path);
+        }
+    } else if open_project {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            studio.pending = None;
+            studio.request_project(&dir);
+        }
+    } else if goto_file {
+        studio.open_goto_file();
+    } else if recent_files {
+        studio.open_recent_files();
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -8742,7 +9746,7 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
 
     egui::Panel::left("welcome-nav")
         .exact_size(232.0)
-        .frame(egui::Frame::NONE.fill(WELCOME_SIDE))
+        .frame(egui::Frame::NONE.fill(c_welcome_side()))
         .show(ui, |ui| {
             ui.add_space(26.0);
             ui.horizontal(|ui| {
@@ -8753,13 +9757,13 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new("Rust Studio")
                             .font(bold(FONT_SECTION))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.add_space(1.0);
                     ui.label(
                         RichText::new(env!("CARGO_PKG_VERSION"))
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 });
             });
@@ -8773,7 +9777,7 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.painter().rect_filled(
                     rect,
                     CornerRadius::ZERO,
-                    Color32::from_rgb(0x2D, 0x31, 0x39),
+                    c_border(),
                 );
             });
             ui.add_space(12.0);
@@ -8782,7 +9786,7 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("WORKSPACE")
                         .font(bold(FONT_BADGE))
-                        .color(Color32::from_rgb(0x70, 0x78, 0x86)),
+                        .color(c_muted()),
                 );
             });
             ui.add_space(4.0);
@@ -8829,7 +9833,7 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
                         Color32::from_white_alpha(8),
                     );
                 }
-                let fg = Color32::from_rgb(0xB4, 0xBA, 0xC5);
+                let fg = c_text();
                 paint_gear(
                     ui.painter(),
                     egui::Rect::from_center_size(
@@ -8865,7 +9869,7 @@ fn welcome_screen(ui: &mut egui::Ui, studio: &mut Studio) {
     }
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(WELCOME_MAIN))
+        .frame(egui::Frame::NONE.fill(c_welcome_main()))
         .show(ui, |ui| match studio.welcome_page {
             WelcomePage::Projects => open = welcome_projects_page(ui, studio),
             WelcomePage::Customize => welcome_customize_page(ui, studio),
@@ -8889,28 +9893,28 @@ fn welcome_projects_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathB
                 ui.label(
                     RichText::new("Welcome to Rust Studio")
                         .font(bold(FONT_PAGE_TITLE + 2.0))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 ui.add_space(20.0);
                 ui.label(
                     RichText::new("Create a new project to start from scratch.")
                         .size(FONT_BODY)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new("Open an existing project from disk or version control.")
                         .size(FONT_BODY)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add_space(46.0);
             });
 
-            // Fixed-width tile slots: each tile owns exactly its own
-            // column, so one tile cannot grow and push the others off
-            // the row.
-            let tile_width = 150.0;
-            let gap = 36.0;
+            // Responsive tile slots: adapt width and gap so narrower windows
+            // and high-DPI scaling stay centered with no clipped tiles.
+            let avail = ui.available_width();
+            let tile_width = ((avail - 120.0) / 3.0).clamp(112.0, 156.0);
+            let gap = ((avail - tile_width * 3.0) * 0.14).clamp(12.0, 36.0);
             let total = tile_width * 3.0 + gap * 2.0;
             ui.horizontal(|ui| {
                 let pad = ((ui.available_width() - total) / 2.0).max(0.0);
@@ -8979,7 +9983,7 @@ fn welcome_projects_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathB
                              Use Import from VS Code above for settings, keybindings, snippets and plugins.",
                         )
                         .size(FONT_CAPTION)
-                        .color(WELCOME_OFF_TEXT),
+                        .color(c_welcome_off_text()),
                     );
                 }
 
@@ -8995,10 +9999,11 @@ fn welcome_projects_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathB
                     ui.label(
                         RichText::new("Recent projects")
                             .font(bold(FONT_CAPTION))
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.add_space(8.0);
                 });
+                let row_width = (ui.available_width() - 48.0).clamp(300.0, 600.0);
                 for path in studio.recent_projects.clone() {
                     let name = path
                         .file_name()
@@ -9007,16 +10012,29 @@ fn welcome_projects_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathB
                     ui.vertical_centered(|ui| {
                         let button = ui.add(
                             egui::Button::new(
-                                RichText::new(format!("{name}    {}", path.display())).size(FONT_CAPTION),
+                                RichText::new(format!("{name}    {}", path.display()))
+                                    .size(FONT_CAPTION)
+                                    .color(c_bright()),
                             )
-                            .min_size(egui::vec2(520.0, 34.0))
-                            .fill(PANEL),
+                            .min_size(egui::vec2(row_width, 40.0))
+                            .fill(c_panel())
+                            .stroke(Stroke::new(1.0, c_border()))
+                            .corner_radius(CornerRadius::same(8)),
                         );
                         if button.on_hover_text(path.display().to_string()).clicked() {
                             open = Some(path.clone());
                         }
                     });
                 }
+            } else {
+                ui.add_space(28.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("No recent projects yet. Click New Project or Open to get started.")
+                            .size(FONT_CAPTION)
+                            .color(c_muted()),
+                    );
+                });
             }
             ui.add_space(40.0);
         });
@@ -9048,10 +10066,10 @@ fn welcome_page_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(
         RichText::new(title)
             .font(bold(FONT_PAGE_TITLE))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(6.0);
-    ui.label(RichText::new(subtitle).size(FONT_CAPTION).color(MUTED));
+    ui.label(RichText::new(subtitle).size(FONT_CAPTION).color(c_muted()));
     ui.add_space(10.0);
 }
 
@@ -9089,13 +10107,13 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("Customize Rust Studio")
                 .font(bold(FONT_PAGE_TITLE + 2.0))
-                .color(BRIGHT),
+                .color(c_bright()),
         );
         ui.add_space(4.0);
         ui.label(
             RichText::new("Choose a category, then tune how Rust Studio looks and behaves.")
                 .size(FONT_BODY)
-                .color(MUTED),
+                .color(c_muted()),
         );
         welcome_page_banner(ui, studio);
         ui.add_space(SPACE_LG);
@@ -9117,8 +10135,8 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.vertical(|ui| {
             ui.set_width(220.0);
             egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(c_panel())
+                .stroke(Stroke::new(1.0, c_border()))
                 .corner_radius(CornerRadius::same(RADIUS_LG))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
@@ -9128,7 +10146,7 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new("CATEGORIES")
                             .font(bold(FONT_BADGE))
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.add_space(4.0);
                     for (index, (label, _)) in CATEGORIES.iter().enumerate() {
@@ -9143,7 +10161,7 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new("Theme and keys apply at once.")
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 });
             });
@@ -9153,8 +10171,8 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.vertical(|ui| {
             ui.set_width(card_width);
             egui::Frame::NONE
-                .fill(CARD)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(c_card())
+                .stroke(Stroke::new(1.0, c_border()))
                 .corner_radius(CornerRadius::same(RADIUS_LG))
                 .inner_margin(Margin::same(SPACE_LG as i8))
                 .show(ui, |ui| {
@@ -9164,13 +10182,13 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(title)
                             .font(bold(FONT_DIALOG_TITLE + 1.0))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(description)
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.add_space(SPACE_MD);
                     ui.separator();
@@ -9204,7 +10222,7 @@ fn welcome_customize_page(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Changes apply immediately. Apply stores them; Save stores them and confirms.")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
@@ -9290,6 +10308,9 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         }
     }
+    let total_loaded = studio.plugin_registry.plugins().len();
+    let display_installed = installed_count.max(total_loaded);
+    let display_enabled = enabled_count.max(total_loaded);
     let mut action = PluginUiAction::default();
     let search_id = egui::Id::unique("welcome-plugins-search");
     let filter_id = egui::Id::unique("welcome-plugins-filter");
@@ -9308,13 +10329,13 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Plugin manager")
                         .font(bold(FONT_PAGE_TITLE + 2.0))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new("Manage installed language servers and tools. Install new plugins from the Marketplace.")
                         .size(FONT_BODY)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -9326,6 +10347,19 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
                 if secondary_button(ui, "Reload plugins").clicked() {
                     action.reload = true;
+                }
+                if needs_setup > 0 || studio.verify_all_pending() {
+                    let label = if studio.verify_all_pending() {
+                        "Verifying…".to_string()
+                    } else {
+                        format!("Verify all ({needs_setup})")
+                    };
+                    if ui
+                        .add_enabled(!studio.verify_all_pending(), egui::Button::new(label))
+                        .clicked()
+                    {
+                        action.verify_all = true;
+                    }
                 }
             });
         });
@@ -9341,11 +10375,11 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.horizontal_wrapped(|ui| {
             status_pill(
                 ui,
-                &format!("{installed_count} installed"),
-                SUCCESS_TEXT,
-                SUCCESS_BADGE,
+                &format!("{display_installed} installed"),
+                c_success_text(),
+                c_success_badge(),
             );
-            status_pill(ui, &format!("{enabled_count} enabled"), ACCENT, INFO_BADGE);
+            status_pill(ui, &format!("{display_enabled} enabled"), ACCENT, c_info_badge());
             if needs_setup > 0 {
                 status_pill(
                     ui,
@@ -9358,13 +10392,13 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Checking installed tools…")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.label(
                 RichText::new(studio.plugin_registry.summary())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
         });
         ui.add_space(SPACE_MD);
@@ -9373,7 +10407,7 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
         });
         ui.add_space(SPACE_SM);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Show").size(FONT_CAPTION).color(MUTED));
+            ui.label(RichText::new("Show").size(FONT_CAPTION).color(c_muted()));
             for option in [
                 InstalledFilter::All,
                 InstalledFilter::Enabled,
@@ -9389,8 +10423,8 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
         let visible = studio.plugin_filtered_indices(false, &search, filter);
         if installed_count == 0 {
             egui::Frame::NONE
-                .fill(CARD)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(c_card())
+                .stroke(Stroke::new(1.0, c_border()))
                 .corner_radius(CornerRadius::same(RADIUS_LG))
                 .inner_margin(Margin::same(SPACE_LG as i8))
                 .show(ui, |ui| {
@@ -9399,13 +10433,13 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No plugins installed yet")
                                 .font(bold(FONT_SECTION))
-                                .color(BRIGHT),
+                                .color(c_bright()),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("Open the Marketplace to install a language server or tool in one click.")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                         ui.add_space(SPACE_SM);
                         if primary_button(ui, "Browse Marketplace").clicked() {
@@ -9418,7 +10452,7 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("No installed plugins match this search or filter.")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
         }
         let job = studio.catalog_setup.as_ref();
@@ -9458,7 +10492,7 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("Other installed plugins")
                     .font(bold(FONT_SECTION))
-                    .color(BRIGHT),
+                    .color(c_bright()),
             );
             ui.add_space(SPACE_XS);
             for id in extra_plugins {
@@ -9467,15 +10501,15 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                         plugin_badge(ui, &id, &plugin_badge_text(&id), plugin_accent(&id));
                         ui.add_space(4.0);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(&id).font(bold(FONT_CARD_TITLE)).color(BRIGHT));
+                            ui.label(RichText::new(&id).font(bold(FONT_CARD_TITLE)).color(c_bright()));
                             ui.label(
                                 RichText::new("Installed from your plugin folder.")
                                     .size(FONT_CAPTION)
-                                    .color(TEXT),
+                                    .color(c_text()),
                             );
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            status_pill(ui, "Ready", SUCCESS_TEXT, SUCCESS_BADGE);
+                            status_pill(ui, "Ready", c_success_text(), c_success_badge());
                         });
                     });
                 });
@@ -9511,7 +10545,7 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(format!("{name} has a newer catalog manifest."))
                             .size(FONT_CAPTION)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
                     if secondary_button(ui, &format!("Update {name}")).clicked() {
                         action.update = Some(id.clone());
@@ -9525,7 +10559,7 @@ fn welcome_plugins_page(ui: &mut egui::Ui, studio: &mut Studio) {
         .data_mut(|data| data.insert_temp(search_id, search));
     ui.ctx()
         .data_mut(|data| data.insert_temp(filter_id, filter));
-    apply_plugin_ui_action(studio, action);
+    apply_plugin_ui_action(ui.ctx(), studio, action);
 }
 
 /// Welcome -> Learn Rust Studio: a detailed, offline set of guides with
@@ -9642,6 +10676,31 @@ fn welcome_learn_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathBuf>
                 guide_step(ui, 5, "Catalog updates surface on the Plugins page when a newer manifest exists; Update refreshes them in place.");
             },
         );
+
+        welcome_guide(
+            ui,
+            "Connect AI agents (MCP)",
+            "Drive Rust Studio headlessly over stdio using the bundled rstudio CLI.",
+            |ui| {
+                const MCP_SNIPPET: &str = "{\n  \"mcpServers\": {\n    \"rust-studio\": {\n      \"command\": \"rstudio\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
+                guide_step(ui, 1, "Install Rust Studio with 'Add rstudio.exe CLI to user PATH' checked (or pass the full path to rstudio.exe).");
+                guide_step(ui, 2, "Add the JSON config below to your MCP client (Claude Desktop, Cursor, Gemini CLI, etc.):");
+                ui.add_space(4.0);
+                egui::Frame::NONE
+                    .fill(c_field())
+                    .stroke(Stroke::new(1.0, c_border()))
+                    .corner_radius(CornerRadius::same(RADIUS_MD))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(MCP_SNIPPET).monospace().size(FONT_CAPTION).color(c_text()));
+                    });
+                ui.add_space(6.0);
+                if secondary_button(ui, "Copy MCP config").clicked() {
+                    ui.ctx().copy_text(MCP_SNIPPET.to_string());
+                    studio.banner = Some(Banner::Info("Copied MCP server config to clipboard.".to_string()));
+                }
+            },
+        );
     });
     open
 }
@@ -9649,8 +10708,8 @@ fn welcome_learn_page(ui: &mut egui::Ui, studio: &mut Studio) -> Option<PathBuf>
 /// One detailed guide card on the Learn page.
 fn welcome_guide(ui: &mut egui::Ui, title: &str, intro: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::NONE
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(c_panel())
+        .stroke(Stroke::new(1.0, c_border()))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -9668,7 +10727,7 @@ fn welcome_guide(ui: &mut egui::Ui, title: &str, intro: &str, body: impl FnOnce(
                         );
                     });
             });
-            ui.label(RichText::new(intro).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(intro).size(FONT_BADGE).color(c_muted()));
             ui.add_space(4.0);
             body(ui);
         });
@@ -9688,15 +10747,15 @@ fn guide_step(ui: &mut egui::Ui, number: usize, text: &str) {
         ui.spacing_mut().item_spacing.x = 8.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(10), ACCENT_DIM);
+            .rect_filled(rect, CornerRadius::same(10), c_accent_dim());
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             number.to_string(),
             FontId::proportional(10.5),
-            BRIGHT,
+            c_bright(),
         );
-        ui.label(RichText::new(text).size(FONT_CAPTION).color(TEXT));
+        ui.label(RichText::new(text).size(FONT_CAPTION).color(c_text()));
     });
 }
 
@@ -9705,7 +10764,7 @@ fn guide_shortcut(ui: &mut egui::Ui, keys: &str, desc: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         egui::Frame::NONE
-            .fill(CHIP)
+            .fill(c_chip())
             .corner_radius(CornerRadius::same(5))
             .inner_margin(Margin::symmetric(6, 1))
             .show(ui, |ui| {
@@ -9716,7 +10775,7 @@ fn guide_shortcut(ui: &mut egui::Ui, keys: &str, desc: &str) {
                         .color(ACCENT),
                 );
             });
-        ui.label(RichText::new(desc).size(FONT_BADGE).color(MUTED));
+        ui.label(RichText::new(desc).size(FONT_BADGE).color(c_muted()));
     });
 }
 
@@ -9795,8 +10854,8 @@ fn welcome_courses_page(ui: &mut egui::Ui, studio: &mut Studio) {
         welcome_page_banner(ui, studio);
         for (index, course) in WELCOME_COURSES.iter().enumerate() {
             egui::Frame::NONE
-                .fill(CARD)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(c_card())
+                .stroke(Stroke::new(1.0, c_border()))
                 .corner_radius(CornerRadius::same(RADIUS_LG))
                 .inner_margin(Margin::same(SPACE_LG as i8 + 2))
                 .show(ui, |ui| {
@@ -9818,7 +10877,7 @@ fn welcome_courses_page(ui: &mut egui::Ui, studio: &mut Studio) {
                                     ui.label(
                                         RichText::new(course.title)
                                             .font(bold(FONT_CARD_TITLE))
-                                            .color(BRIGHT),
+                                            .color(c_bright()),
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -9830,14 +10889,14 @@ fn welcome_courses_page(ui: &mut egui::Ui, studio: &mut Studio) {
                                                     WELCOME_COURSES.len()
                                                 ))
                                                 .size(FONT_BADGE)
-                                                .color(MUTED),
+                                                .color(c_muted()),
                                             );
                                         },
                                     );
                                 });
                                 let summary = ui.add(
                                     egui::Label::new(
-                                        RichText::new(course.summary).size(FONT_BODY).color(MUTED),
+                                        RichText::new(course.summary).size(FONT_BODY).color(c_muted()),
                                     )
                                     .wrap(),
                                 );
@@ -9864,7 +10923,7 @@ fn welcome_courses_page(ui: &mut egui::Ui, studio: &mut Studio) {
                                         ui.add_space(4.0);
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(*step).size(FONT_BODY).color(TEXT),
+                                                RichText::new(*step).size(FONT_BODY).color(c_text()),
                                             )
                                             .wrap(),
                                         );
@@ -10023,21 +11082,42 @@ fn welcome_tile(
             };
             let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 96.0), sense);
             let fill = if !enabled {
-                WELCOME_TILE_OFF
+                c_welcome_tile_off()
             } else if response.hovered() {
-                Color32::from_rgb(0x5B, 0x83, 0xCD)
+                if is_light_theme() {
+                    Color32::from_rgb(0xE6, 0xEE, 0xFE)
+                } else {
+                    Color32::from_rgb(0x28, 0x35, 0x52)
+                }
+            } else if is_light_theme() {
+                Color32::from_rgb(0xFF, 0xFF, 0xFF)
             } else {
-                WELCOME_TILE
+                Color32::from_rgb(0x21, 0x22, 0x29)
             };
-            ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+            let stroke_c = if !enabled {
+                c_border()
+            } else if response.hovered() {
+                ACCENT
+            } else {
+                c_border()
+            };
+            ui.painter().rect_filled(rect, CornerRadius::same(14), fill);
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(14),
+                Stroke::new(if response.hovered() { 1.5 } else { 1.0 }, stroke_c),
+                egui::StrokeKind::Inside,
+            );
             paint_welcome_icon(
                 ui.painter(),
                 rect,
                 icon,
-                if enabled {
-                    Color32::WHITE
+                if !enabled {
+                    c_welcome_off_text()
+                } else if response.hovered() {
+                    ACCENT
                 } else {
-                    WELCOME_OFF_TEXT
+                    c_bright()
                 },
             );
 
@@ -10058,9 +11138,9 @@ fn welcome_tile(
             ui.add_space(10.0);
             let caption = ui.add(
                 egui::Label::new(RichText::new(label).size(FONT_BODY).color(if enabled {
-                    BRIGHT
+                    c_bright()
                 } else {
-                    WELCOME_OFF_TEXT
+                    c_welcome_off_text()
                 }))
                 .sense(if enabled {
                     egui::Sense::click()
@@ -10087,7 +11167,7 @@ fn welcome_nav_item(
     let inner = rect.shrink2(egui::vec2(10.0, 2.0));
     if selected {
         ui.painter()
-            .rect_filled(inner, CornerRadius::same(7), SELECTED_BG);
+            .rect_filled(inner, CornerRadius::same(7), c_selected_bg());
         let bar = egui::Rect::from_min_size(
             egui::pos2(rect.min.x + 2.0, inner.min.y + 8.0),
             egui::vec2(3.0, inner.height() - 16.0),
@@ -10095,12 +11175,12 @@ fn welcome_nav_item(
         ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
     } else if response.hovered() {
         ui.painter()
-            .rect_filled(inner, CornerRadius::same(7), Color32::from_white_alpha(8));
+            .rect_filled(inner, CornerRadius::same(7), c_hover_bg());
     }
     let fg = if selected {
-        BRIGHT
+        c_bright()
     } else {
-        Color32::from_rgb(0xB4, 0xBA, 0xC5)
+        c_text()
     };
     paint_welcome_nav_icon(
         ui.painter(),
@@ -10131,6 +11211,116 @@ fn welcome_nav_item(
 const WELCOME_MARK_RGBA: &[u8] = include_bytes!("../assets/branding/rust-studio-64.rgba");
 const WELCOME_MARK_SIDE: usize = 64;
 
+/// Strip the baked black square background (and large enclosed R-loop cavity)
+/// from `WELCOME_MARK_RGBA` while keeping the Android mascot's dark outlines and eyes intact.
+fn strip_logo_background(src: &[u8], side: usize) -> Vec<u8> {
+    let n = side * side;
+    let mut out = src.to_vec();
+    let is_dark = |idx: usize, px: &[u8]| -> bool {
+        let off = idx * 4;
+        px[off + 3] < 24 || (px[off] <= 28 && px[off + 1] <= 28 && px[off + 2] <= 28)
+    };
+    let mut visited = vec![false; n];
+    let mut stack = Vec::with_capacity(n);
+
+    // 1. Flood-fill exterior background starting from all border and already-transparent pixels.
+    for y in 0..side {
+        for x in 0..side {
+            let idx = y * side + x;
+            let on_edge = x == 0 || y == 0 || x + 1 == side || y + 1 == side;
+            if (on_edge || out[idx * 4 + 3] < 24) && is_dark(idx, &out) && !visited[idx] {
+                visited[idx] = true;
+                stack.push(idx);
+            }
+        }
+    }
+    while let Some(idx) = stack.pop() {
+        out[idx * 4 + 3] = 0;
+        let x = idx % side;
+        let y = idx / side;
+        for (nx, ny) in [
+            (x.wrapping_sub(1), y),
+            (x + 1, y),
+            (x, y.wrapping_sub(1)),
+            (x, y + 1),
+        ] {
+            if nx < side && ny < side {
+                let nidx = ny * side + nx;
+                if !visited[nidx] && is_dark(nidx, &out) {
+                    visited[nidx] = true;
+                    stack.push(nidx);
+                }
+            }
+        }
+    }
+
+    // 2. Also clear large enclosed pure-black cavities (>= 24 px, e.g. inside the "R" loop)
+    // while leaving small dark details (Android mascot eyes / thin outlines) untouched.
+    let mut seen_cav = vec![false; n];
+    for start in 0..n {
+        if visited[start] || seen_cav[start] || !is_dark(start, &out) {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut q = vec![start];
+        seen_cav[start] = true;
+        while let Some(idx) = q.pop() {
+            comp.push(idx);
+            let x = idx % side;
+            let y = idx / side;
+            for (nx, ny) in [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ] {
+                if nx < side && ny < side {
+                    let nidx = ny * side + nx;
+                    if !visited[nidx] && !seen_cav[nidx] && is_dark(nidx, &out) {
+                        seen_cav[nidx] = true;
+                        q.push(nidx);
+                    }
+                }
+            }
+        }
+        if comp.len() >= 24 {
+            for idx in comp {
+                visited[idx] = true;
+                out[idx * 4 + 3] = 0;
+            }
+        }
+    }
+
+    // 3. Soften 1-pixel dark anti-aliased fringe adjacent to removed background pixels.
+    let bg_mask = visited;
+    for y in 0..side {
+        for x in 0..side {
+            let idx = y * side + x;
+            if bg_mask[idx] {
+                continue;
+            }
+            let off = idx * 4;
+            let max_c = out[off].max(out[off + 1]).max(out[off + 2]);
+            if max_c >= 72 {
+                continue;
+            }
+            let touches_bg = [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ]
+            .into_iter()
+            .any(|(nx, ny)| nx < side && ny < side && bg_mask[ny * side + nx]);
+            if touches_bg {
+                let a = ((max_c.saturating_sub(16) as u16) * 255 / 56).min(255) as u8;
+                out[off + 3] = out[off + 3].min(a);
+            }
+        }
+    }
+    out
+}
+
 /// Upload the product mark once per context and reuse the texture afterwards.
 ///
 /// Returns `None` when the embedded bytes are not a complete 64x64 RGBA image,
@@ -10143,9 +11333,10 @@ fn welcome_mark_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     if let Some(handle) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
         return Some(handle);
     }
+    let cleaned = strip_logo_background(WELCOME_MARK_RGBA, WELCOME_MARK_SIDE);
     let image = egui::ColorImage::from_rgba_unmultiplied(
         [WELCOME_MARK_SIDE, WELCOME_MARK_SIDE],
-        WELCOME_MARK_RGBA,
+        &cleaned,
     );
     let handle = ctx.load_texture("rust-studio-logo", image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|data| data.insert_temp(id, handle.clone()));
@@ -10246,13 +11437,13 @@ fn paint_welcome_icon(
 
 fn paint_gear(painter: &egui::Painter, rect: egui::Rect) {
     let centre = rect.center();
-    painter.circle_stroke(centre, 7.0, Stroke::new(2.0, MUTED));
+    painter.circle_stroke(centre, 7.0, Stroke::new(2.0, c_muted()));
     for index in 0..8 {
         let angle = index as f32 * std::f32::consts::TAU / 8.0;
         let dir = egui::vec2(angle.cos(), angle.sin());
         painter.line_segment(
             [centre + dir * 8.0, centre + dir * 10.5],
-            Stroke::new(2.0, MUTED),
+            Stroke::new(2.0, c_muted()),
         );
     }
 }
@@ -10264,43 +11455,49 @@ fn breadcrumb_bar(ui: &mut egui::Ui, studio: &mut Studio) {
     let crumbs = studio.breadcrumb_crumbs();
     let mut jump: Option<(String, usize)> = None;
     egui::Frame::NONE
-        .fill(BG)
+        .fill(c_bg())
+        .stroke(Stroke::new(0.5, c_border()))
         .inner_margin(Margin {
             left: 10,
             right: 8,
-            top: 1,
-            bottom: 2,
+            top: 2,
+            bottom: 3,
         })
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                for (index, crumb) in crumbs.iter().enumerate() {
-                    if index > 0 {
-                        ui.label(RichText::new(">").size(FONT_BADGE).color(MUTED));
-                    }
-                    let last = index + 1 == crumbs.len();
-                    if last {
-                        ui.label(RichText::new(&crumb.label).size(FONT_BADGE).color(TEXT));
-                    } else if ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new(&crumb.label).size(FONT_BADGE).color(MUTED),
-                            )
-                            .sense(egui::Sense::click()),
-                        )
-                        .on_hover_text(
-                            crumb
-                                .target
-                                .as_ref()
-                                .map(|(path, _)| path.clone())
-                                .unwrap_or_default(),
-                        )
-                        .clicked()
-                    {
-                        jump = crumb.target.clone();
-                    }
-                }
-            });
+            egui::ScrollArea::horizontal()
+                .id_salt("breadcrumb-scroll")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        for (index, crumb) in crumbs.iter().enumerate() {
+                            if index > 0 {
+                                ui.label(RichText::new(">").size(FONT_BADGE).color(c_muted()));
+                            }
+                            let last = index + 1 == crumbs.len();
+                            if last {
+                                ui.label(RichText::new(&crumb.label).size(FONT_BADGE).color(c_text()));
+                            } else if ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new(&crumb.label).size(FONT_BADGE).color(c_muted()),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_text(
+                                    crumb
+                                        .target
+                                        .as_ref()
+                                        .map(|(path, _)| path.clone())
+                                        .unwrap_or_default(),
+                                )
+                                .clicked()
+                            {
+                                jump = crumb.target.clone();
+                            }
+                        }
+                    });
+                });
         });
     if let Some((path, line)) = jump {
         studio.open_at_line(&PathBuf::from(path), line);
@@ -10312,19 +11509,28 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
         return;
     }
     egui::Frame::NONE
-        .fill(HEADER)
+        .fill(c_header())
+        .stroke(Stroke::new(0.5, c_border()))
         .inner_margin(Margin {
-            left: 8,
-            right: 8,
-            top: 3,
-            bottom: 3,
+            left: 10,
+            right: 10,
+            top: 5,
+            bottom: 5,
         })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Find").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Find").size(FONT_CAPTION).color(c_muted()));
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut studio.find.query)
                         .id(ui.make_persistent_id("find-field"))
+                        .frame(
+                            egui::Frame::NONE
+                                .fill(c_field())
+                                .stroke(Stroke::new(1.0, c_border()))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(Margin::symmetric(8, 3)),
+                        )
+                        .text_color(c_bright())
                         .desired_width(220.0)
                         .hint_text("Find in file"),
                 );
@@ -10383,11 +11589,11 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                         if studio.find.matches.is_empty() {
                             ERROR
                         } else {
-                            MUTED
+                            c_muted()
                         },
                     ));
                 }
-                if ui.small_button("Prev").on_hover_text("Shift+F3").clicked() {
+                if pill_btn(ui, "Prev").on_hover_text("Shift+F3").clicked() {
                     studio.find_step(true);
                 }
                 if ui
@@ -10409,7 +11615,7 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             if studio.find.replace_open {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Replace").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Replace").size(FONT_CAPTION).color(c_muted()));
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut studio.find.replace)
                             .id(ui.make_persistent_id("replace-field"))
@@ -10422,7 +11628,7 @@ fn find_bar(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     let enter =
                         response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.small_button("Replace").clicked() || enter {
+                    if pill_btn(ui, "Replace").clicked() || enter {
                         studio.replace_active();
                     }
                     if ui
@@ -10450,11 +11656,15 @@ fn style_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Create style")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Create style", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 ui.label("Style name");
                 ui.text_edit_singleline(&mut studio.style_name);
@@ -10488,11 +11698,15 @@ fn extract_layout_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Extract layout")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Extract layout", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 ui.label("New layout");
                 ui.text_edit_singleline(&mut studio.extract_layout_name);
@@ -10528,7 +11742,7 @@ fn paint_underline(
         crate::lsp::Severity::Error => ERROR,
         crate::lsp::Severity::Warning => WARNING,
         crate::lsp::Severity::Info => ACCENT,
-        crate::lsp::Severity::Hint => MUTED,
+        crate::lsp::Severity::Hint => c_muted(),
     };
     let stroke = egui::Stroke::new(1.0, color);
     let painter = ui.painter();
@@ -10773,9 +11987,9 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                     crate::lsp::Severity::Error => ERROR,
                                     crate::lsp::Severity::Warning => WARNING,
                                     crate::lsp::Severity::Info => ACCENT,
-                                    crate::lsp::Severity::Hint => GUTTER,
+                                    crate::lsp::Severity::Hint => c_gutter(),
                                 })
-                                .unwrap_or(GUTTER);
+                                .unwrap_or(c_gutter());
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 // Covered/missed lines get a thin left strip,
@@ -10836,7 +12050,7 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                     let icon = RichText::new(*icon_text)
                                         .monospace()
                                         .size(FONT_BADGE)
-                                        .color(if doc_is_test { RUN_GREEN } else { MUTED });
+                                        .color(if doc_is_test { RUN_GREEN } else { c_muted() });
                                     let response =
                                         ui.add(egui::Label::new(icon).sense(if doc_is_test {
                                             egui::Sense::click()
@@ -10868,7 +12082,16 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                 // Tokenise incrementally: only the lines changed since the
                 // last frame are re-scanned, and the editor reuses the rest.
                 studio.refresh_highlight();
-                let extension = studio.doc().map(|d| d.extension()).unwrap_or_default();
+                let extension = studio
+                    .doc()
+                    .map(|d| {
+                        if d.language.is_some() {
+                            d.extension()
+                        } else {
+                            crate::highlight::grammar_key_for_path(&d.path)
+                        }
+                    })
+                    .unwrap_or_default();
                 let highlight_tokens = studio.highlight_tokens.clone();
                 let mut layouter =
                     move |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _wrap: f32| {
@@ -10950,7 +12173,7 @@ fn editor_body(ui: &mut egui::Ui, studio: &mut Studio) {
                                     egui::pos2(output.galley_pos.x, y),
                                     egui::pos2(output.galley_pos.x + width, y),
                                 ],
-                                egui::Stroke::new(1.0, BORDER),
+                                egui::Stroke::new(1.0, c_border()),
                             );
                         }
                     }
@@ -11125,10 +12348,13 @@ fn declaration_candidates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut choice = None;
     let mut close = false;
     egui::Window::new("Choose declaration")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Choose declaration", is_light_theme());
             ui.label("Several declarations match this reference in the active variant.");
             for (index, declaration) in candidates.iter().enumerate() {
                 let label = format!("{}:{}", declaration.path.display(), declaration.line);
@@ -11156,11 +12382,14 @@ fn hover_popup(ui: &mut egui::Ui, studio: &mut Studio) {
     };
     let mut close = false;
     egui::Window::new("Quick Documentation")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 70.0))
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Quick Documentation", is_light_theme());
             egui::ScrollArea::vertical()
                 .max_height(260.0)
                 .auto_shrink([false, true])
@@ -11169,7 +12398,7 @@ fn hover_popup(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(text)
                             .monospace()
                             .size(FONT_CAPTION)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
                 });
             if ui.button("Close").clicked() {
@@ -11195,11 +12424,18 @@ fn references_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     } else {
         "Usages (local text search)"
     })
+        .title_bar(false)
+        .frame(dialog_surface(ui))
     .collapsible(false)
     .resizable(true)
     .default_width(560.0)
     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
     .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, &format!("{}", if semantic {
+        "Usages"
+    } else {
+        "Usages (local text search)"
+    }), is_light_theme());
         ui.label(
             RichText::new(if semantic {
                 format!("{} usages", references.len())
@@ -11210,7 +12446,7 @@ fn references_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
             })
             .size(FONT_CAPTION)
-            .color(MUTED),
+            .color(c_muted()),
         );
         egui::ScrollArea::vertical()
             .max_height(320.0)
@@ -11251,11 +12487,14 @@ fn completion_popup(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut accept = None;
     let mut close = false;
     egui::Window::new("Completion")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 40.0))
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Completion", is_light_theme());
             egui::ScrollArea::vertical()
                 .max_height(240.0)
                 .auto_shrink([false, true])
@@ -11274,7 +12513,7 @@ fn completion_popup(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Up/Down move - Enter/Tab accept - Esc close")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 if ui.button("Close").clicked() {
                     close = true;
@@ -11297,11 +12536,14 @@ fn code_actions_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut choice = None;
     let mut close = false;
     egui::Window::new("Quick Fixes")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(480.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Quick Fixes", is_light_theme());
             for (index, action) in actions.iter().enumerate() {
                 let label = match &action.kind {
                     Some(kind) => format!("{}  ({kind})", action.title),
@@ -11334,11 +12576,14 @@ fn generate_overrides_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Override Members")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Override Members", is_light_theme());
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
@@ -11382,11 +12627,14 @@ fn implement_members_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Implement Members")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Implement Members", is_light_theme());
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
@@ -11430,17 +12678,21 @@ fn file_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut copy_request: Option<String> = None;
     egui::Window::new(format!("File History - {}", studio.file_history_title))
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("File History - {}", studio.file_history_title), "", is_light_theme()) {
+                open = false;
+            }
             if studio.file_history_commits.is_empty() {
                 ui.label(
                     RichText::new("No revisions found for this file.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             egui::ScrollArea::vertical()
@@ -11455,7 +12707,7 @@ fn file_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .size(FONT_BADGE)
                                     .color(ACCENT),
                             );
-                            ui.label(RichText::new(&commit.author).size(FONT_BADGE).color(MUTED));
+                            ui.label(RichText::new(&commit.author).size(FONT_BADGE).color(c_muted()));
                             ui.label(RichText::new(&commit.message).size(FONT_BADGE));
                             // RS-695: the complete file at this revision.
                             if ui
@@ -11493,11 +12745,14 @@ fn auto_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen = None;
     let mut close = false;
     egui::Window::new(format!("Import {symbol}"))
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, &format!("Import {symbol}"), is_light_theme());
             for (index, label) in labels.iter().enumerate() {
                 if ui.selectable_label(false, label).clicked() {
                     chosen = Some(index);
@@ -11523,16 +12778,19 @@ fn secondary_display_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut simulate = false;
     let mut close = false;
     egui::Window::new("Secondary Display")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Secondary Display", is_light_theme());
             ui.horizontal(|ui| {
-                let a11y_label_15 = ui.label(RichText::new("Name").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_15 = ui.label(RichText::new("Name").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.secondary_name).desired_width(120.0))
                     .labelled_by(a11y_label_15.id);
-                let a11y_label_16 = ui.label(RichText::new("Size").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_16 = ui.label(RichText::new("Size").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.secondary_width).desired_width(60.0))
                     .labelled_by(a11y_label_16.id);
                 let a11y_label_17 = ui.label(RichText::new("x").size(FONT_CAPTION));
@@ -11543,7 +12801,7 @@ fn secondary_display_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_18 =
-                    ui.label(RichText::new("Activity").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Activity").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.secondary_activity)
                         .hint_text("com.example/.MainActivity")
@@ -11554,7 +12812,7 @@ fn secondary_display_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(crate::secondarydisplay::summary(&studio.secondary_displays))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             for display in &studio.secondary_displays {
                 ui.label(
@@ -11607,15 +12865,18 @@ fn build_type_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut run = false;
     let mut close = false;
     egui::Window::new("New Build Type")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "New Build Type", is_light_theme());
             let a11y_label_19 = ui.label(
                 RichText::new("build.gradle(.kts)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.buildtype_script)
@@ -11625,7 +12886,7 @@ fn build_type_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             )
             .labelled_by(a11y_label_19.id);
             ui.horizontal(|ui| {
-                let a11y_label_20 = ui.label(RichText::new("Name").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_20 = ui.label(RichText::new("Name").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.buildtype_name)
                         .hint_text("staging")
@@ -11633,7 +12894,7 @@ fn build_type_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_20.id);
                 let a11y_label_21 =
-                    ui.label(RichText::new("Derive from").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Derive from").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.buildtype_base).desired_width(120.0))
                     .labelled_by(a11y_label_21.id);
             });
@@ -11646,7 +12907,7 @@ fn build_type_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if !studio.buildtype_preview.is_empty() {
                 let a11y_label_22 =
-                    ui.label(RichText::new("Preview").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Preview").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::multiline(&mut studio.buildtype_preview)
                         .code_editor()
@@ -11658,7 +12919,7 @@ fn build_type_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(studio.build_type_task())
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -11709,13 +12970,16 @@ fn build_type_plan_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut run = false;
     let mut close = false;
     egui::Window::new("Create Build Type")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Create Build Type", is_light_theme());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Name").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Name").size(FONT_CAPTION).color(c_muted()));
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut studio.build_type_name)
                         .desired_width(120.0)
@@ -11729,7 +12993,7 @@ fn build_type_plan_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Derived from")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.build_type_base)
@@ -11738,7 +13002,7 @@ fn build_type_plan_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 );
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Flavors").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Flavors").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.build_type_flavors)
                         .desired_width(240.0)
@@ -11809,11 +13073,14 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Gradle JDK")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Gradle JDK", is_light_theme());
             match &studio.gradle_jdk_choice {
                 Some(choice) => {
                     ui.label(
@@ -11826,7 +13093,7 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             choice.source, choice.path
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 None => {
@@ -11843,12 +13110,12 @@ fn gradle_jdk_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("Gradle wrapper {version}"))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Gradle JDK").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Gradle JDK").size(FONT_CAPTION).color(c_muted()));
                 let combo = egui::ComboBox::from_id_salt("gradle-jdk-choice")
                     .width(400.0)
                     .selected_text(if studio.gradle_jdk_chosen.is_empty() {
@@ -11912,17 +13179,20 @@ fn signing_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut run = false;
     let mut close = false;
     egui::Window::new("Signed Release Artifact")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Signed Release Artifact", is_light_theme());
             let a11y_label_23 = ui.label(
                 RichText::new(
                     "Signing configuration (storeFile=..., storePassword=..., keyAlias=..., keyPassword=...)",
                 )
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.signing_config_text)
@@ -11931,7 +13201,7 @@ fn signing_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .desired_width(f32::INFINITY),
             ).labelled_by(a11y_label_23.id);
             ui.horizontal(|ui| {
-                let a11y_label_24 = ui.label(RichText::new("Module").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_24 = ui.label(RichText::new("Module").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.signing_module)
                         .hint_text("app")
@@ -11947,9 +13217,9 @@ fn signing_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ("Keystore", &steps.keystore),
                 ] {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(label).size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(label).size(FONT_BADGE).color(c_muted()));
                         ui.label(RichText::new(command).monospace().size(FONT_BADGE));
-                        if ui.small_button("Copy").clicked() {
+                        if pill_btn(ui, "Copy").clicked() {
                             ui.ctx().copy_text(command.clone());
                         }
                     });
@@ -11961,7 +13231,7 @@ fn signing_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_25 = ui.label(
                 RichText::new("apksigner verify output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.signing_verify_output)
@@ -12012,11 +13282,14 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut r8 = false;
     egui::Window::new("Built Artifacts")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Built Artifacts", is_light_theme());
             for artifact in &artifacts {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -12024,7 +13297,7 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .monospace()
                             .size(FONT_BADGE),
                     );
-                    if ui.small_button("Reveal").clicked() {
+                    if pill_btn(ui, "Reveal").clicked() {
                         reveal = Some(artifact.path.clone());
                     }
                 });
@@ -12036,7 +13309,7 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_26 = ui.label(
                 RichText::new("Universal APK (.apks listing)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.universal_listing)
@@ -12047,7 +13320,7 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_26.id);
             ui.horizontal(|ui| {
                 let a11y_label_27 =
-                    ui.label(RichText::new("Features").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Features").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.universal_features)
                         .hint_text("chat, map")
@@ -12082,9 +13355,13 @@ fn artifact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
 /// One merged-manifest element; attribute tooltips name their origin.
 fn manifest_element_ui(ui: &mut egui::Ui, element: &crate::manifestmerge::Element) {
-    egui::CollapsingHeader::new(RichText::new(&element.tag).monospace().size(FONT_CAPTION))
-        .default_open(element.tag == "manifest" || element.tag == "application")
-        .show(ui, |ui| {
+    crate::ui::collapsing_card(
+        ui,
+        "manifest",
+        &element.tag,
+        element.tag == "manifest" || element.tag == "application",
+        is_light_theme(),
+        |ui| {
             for attribute in &element.attributes {
                 ui.label(
                     RichText::new(format!("{} = \"{}\"", attribute.name, attribute.value))
@@ -12107,16 +13384,19 @@ fn manifest_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut inspect = false;
     let mut close = false;
     egui::Window::new("Binary Manifest")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Binary Manifest", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_28 = ui.label(
                     RichText::new("Manifest path")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.manifest_inspect_source)
@@ -12129,7 +13409,7 @@ fn manifest_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(RichText::new(&studio.manifest_inspect_message).size(FONT_CAPTION));
             }
             if !studio.manifest_inspect_text.is_empty() {
-                ui.label(RichText::new("Decoded").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Decoded").size(FONT_CAPTION).color(c_muted()));
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| {
@@ -12166,26 +13446,29 @@ fn abi_list_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut refresh = false;
     let mut close = false;
     egui::Window::new("Device ABIs")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Device ABIs", is_light_theme());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(studio.abi_list_command())
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                if ui.small_button("Copy").clicked() {
+                if pill_btn(ui, "Copy").clicked() {
                     ui.ctx().copy_text(studio.abi_list_command());
                 }
             });
             let a11y_label_29 = ui.label(
                 RichText::new("getprop output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.abilist_props)
@@ -12203,9 +13486,9 @@ fn abi_list_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(&studio.abilist_spec)
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
-                    if ui.small_button("Copy spec").clicked() {
+                    if pill_btn(ui, "Copy spec").clicked() {
                         let spec = studio.abilist_spec.clone();
                         ui.ctx().copy_text(spec);
                     }
@@ -12243,11 +13526,14 @@ fn merged_manifest_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let conflicts = studio.manifest_conflicts.clone();
     let mut close = false;
     egui::Window::new("Merged Manifest")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Merged Manifest", is_light_theme());
             if !conflicts.is_empty() {
                 ui.label(
                     RichText::new(format!("{} attribute conflict(s)", conflicts.len()))
@@ -12290,14 +13576,17 @@ fn foreground_service_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut verify = false;
     let mut close = false;
     egui::Window::new("Foreground Service Fixture")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Foreground Service Fixture", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_30 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.fgservice_package)
                         .hint_text("com.example.fixture")
@@ -12305,7 +13594,7 @@ fn foreground_service_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_30.id);
                 let a11y_label_31 =
-                    ui.label(RichText::new("Service").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Service").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.fgservice_service)
                         .hint_text(".FixtureService")
@@ -12315,7 +13604,7 @@ fn foreground_service_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_32 =
-                    ui.label(RichText::new("Target SDK").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Target SDK").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.fgservice_target_sdk)
                         .desired_width(60.0),
@@ -12341,7 +13630,7 @@ fn foreground_service_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_33 = ui.label(
                     RichText::new("dumpsys notification --noredact")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::multiline(&mut studio.fgservice_notification_dump)
@@ -12353,7 +13642,7 @@ fn foreground_service_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_34 = ui.label(
                     RichText::new("dumpsys activity services")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::multiline(&mut studio.fgservice_service_dump)
@@ -12395,20 +13684,23 @@ fn vector_asset_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut generate = false;
     let mut close = false;
     egui::Window::new("Vector Asset Studio")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Vector Asset Studio", is_light_theme());
             ui.horizontal(|ui| {
-                let caption = ui.label(RichText::new("Name").size(FONT_CAPTION).color(MUTED));
+                let caption = ui.label(RichText::new("Name").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.vector_asset_name).desired_width(220.0),
                 )
                 .labelled_by(caption.id);
             });
             let svg_caption =
-                ui.label(RichText::new("SVG artwork").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("SVG artwork").size(FONT_CAPTION).color(c_muted()));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.vector_asset_svg)
                     .desired_rows(12)
@@ -12449,16 +13741,19 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut save = false;
     let mut close = false;
     egui::Window::new("Translations Editor")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(760.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Translations Editor", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_35 = ui.label(
                     RichText::new("Filter locale")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.translation_filter)
@@ -12494,7 +13789,7 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("No missing keys for {locale_label}"))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else {
                 ui.label(
@@ -12528,7 +13823,7 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 RichText::new(format!("{}  {existing}", row.key))
                                     .monospace()
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         }
                     });
@@ -12561,7 +13856,7 @@ fn translations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         locale.clone()
                                     })
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                                 );
                                 let edit = ui.add(
                                     egui::TextEdit::singleline(
@@ -12616,13 +13911,16 @@ fn widget_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen: Option<String> = None;
     let mut close = false;
     egui::Window::new("Widget Palette")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Widget Palette", is_light_theme());
             ui.horizontal(|ui| {
-                let caption = ui.label(RichText::new("Search").size(FONT_CAPTION).color(MUTED));
+                let caption = ui.label(RichText::new("Search").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.widget_palette_query)
                         .desired_width(240.0),
@@ -12636,9 +13934,7 @@ fn widget_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .max_height(360.0)
                 .show(ui, |ui| {
                     for (group, widgets) in crate::widgetpalette::groups(&filtered) {
-                        egui::CollapsingHeader::new(RichText::new(group).font(bold(FONT_CAPTION)))
-                            .default_open(true)
-                            .show(ui, |ui| {
+                        crate::ui::collapsing_card(ui, "palette", &group, true, is_light_theme(), |ui| {
                                 for widget in widgets {
                                     if ui
                                         .selectable_label(false, &widget.name)
@@ -12673,11 +13969,15 @@ fn constraint_editor_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Constraint anchors")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(380.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Constraint anchors", "", is_light_theme()) {
+                open = false;
+            }
             ui.label("Selected view -> target. Sides: start, end, top, bottom.");
             egui::Grid::new("constraint-editor-grid")
                 .num_columns(2)
@@ -12727,16 +14027,19 @@ fn guidelines_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut add = false;
     let mut close = false;
     egui::Window::new("Guidelines and Barriers")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(500.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Guidelines and Barriers", is_light_theme());
             if studio.guidelines.is_empty() {
                 ui.label(
                     RichText::new("No guidelines in this layout.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else {
                 for guideline in &studio.guidelines {
@@ -12786,11 +14089,15 @@ fn validation_grid_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Layout validation")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Layout validation", "", is_light_theme()) {
+                open = false;
+            }
             if ui.button("Refresh").clicked() {
                 let report = studio.layout_validation_summary();
                 studio.validation_report = report;
@@ -12815,11 +14122,14 @@ fn extract_string_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut extract = false;
     let mut close = false;
     egui::Window::new("Extract String Resource")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Extract String Resource", is_light_theme());
             field_row(ui, "Name", &mut studio.extract_string_key, "app_name");
             ui.horizontal(|ui| {
                 if ui.button("Extract").clicked() {
@@ -12847,11 +14157,14 @@ fn launcher_icon_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut generate = false;
     let mut close = false;
     egui::Window::new("Launcher Icon")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Launcher Icon", is_light_theme());
             field_row(
                 ui,
                 "Foreground",
@@ -12900,7 +14213,7 @@ fn launcher_icon_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 /// One label + text field row shared by the resource dialogs.
 pub(crate) fn field_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
     ui.horizontal(|ui| {
-        let a11y_label_36 = ui.label(RichText::new(label).size(FONT_CAPTION).color(MUTED));
+        let a11y_label_36 = ui.label(RichText::new(label).size(FONT_CAPTION).color(c_muted()));
         ui.add(
             egui::TextEdit::singleline(value)
                 .desired_width(260.0)
@@ -12917,11 +14230,15 @@ fn anim_vector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Animated vector")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(480.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Animated vector", "", is_light_theme()) {
+                open = false;
+            }
             if ui.button("Open animation...").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Animated vector", &["xml"])
@@ -12935,7 +14252,7 @@ fn anim_vector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let duration = studio.anim_duration();
             ui.add(egui::Slider::new(&mut studio.anim_time_ms, 0..=duration).text("time (ms)"));
             let (path, label) = studio.anim_frame();
-            ui.label(RichText::new(label).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(label).size(FONT_BADGE).color(c_muted()));
             ui.separator();
             ui.label(egui::RichText::new(path).monospace().size(FONT_BADGE));
         });
@@ -12957,11 +14274,14 @@ fn res_create_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut create = false;
     let mut close = false;
     egui::Window::new(title)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, &format!("{}", title), is_light_theme());
             match studio.res_create_mode.as_str() {
                 "file" => {
                     field_row(ui, "Directory", &mut studio.res_create_dir, "res/values");
@@ -13139,15 +14459,18 @@ fn user_uninstall_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut verify = false;
     let mut close = false;
     egui::Window::new("Uninstall for User")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Uninstall for User", is_light_theme());
             let a11y_label_37 = ui.label(
                 RichText::new("pm list packages --user <id> output (User <id>: headers)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.useruninstall_list)
@@ -13158,14 +14481,14 @@ fn user_uninstall_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_37.id);
             ui.horizontal(|ui| {
                 let a11y_label_38 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.useruninstall_package)
                         .hint_text("com.app")
                         .desired_width(200.0),
                 )
                 .labelled_by(a11y_label_38.id);
-                let a11y_label_39 = ui.label(RichText::new("User").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_39 = ui.label(RichText::new("User").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.useruninstall_user).desired_width(60.0),
                 )
@@ -13181,7 +14504,7 @@ fn user_uninstall_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_40 = ui.label(
                 RichText::new("After uninstall (paste the new listing to verify)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.useruninstall_after)
@@ -13219,11 +14542,14 @@ fn recomposition_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut close = false;
     egui::Window::new("Recomposition")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Recomposition", is_light_theme());
             ui.label(RichText::new(&studio.recomposition_summary).size(FONT_CAPTION));
             egui::ScrollArea::vertical()
                 .id_salt("recomposition")
@@ -13250,7 +14576,7 @@ fn recomposition_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         );
                                     }
                                     None => {
-                                        ui.label(RichText::new("-").size(FONT_BADGE).color(MUTED));
+                                        ui.label(RichText::new("-").size(FONT_BADGE).color(c_muted()));
                                     }
                                 }
                                 ui.end_row();
@@ -13289,15 +14615,18 @@ fn package_version_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut check = false;
     let mut close = false;
     egui::Window::new("Installed Package Version")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Installed Package Version", is_light_theme());
             let a11y_label_41 = ui.label(
                 RichText::new("Installed metadata (dumpsys package / aapt badging)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.pkgversion_text)
@@ -13309,7 +14638,7 @@ fn package_version_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_42 = ui.label(
                 RichText::new("Expected fixture (versionCode=... versionName=...)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut studio.pkgversion_expected)
@@ -13363,28 +14692,32 @@ fn ui_check_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut open_line: Option<usize> = None;
     egui::Window::new("UI Check")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "UI Check", is_light_theme());
             ui.label(RichText::new(&summary).size(FONT_CAPTION));
             egui::ScrollArea::vertical()
                 .id_salt("ui-check")
                 .max_height(360.0)
                 .show(ui, |ui| {
                     for (severity, issues) in crate::uicheck::by_severity(&issues) {
-                        egui::CollapsingHeader::new(
-                            RichText::new(format!("{severity} ({})", issues.len()))
-                                .font(bold(FONT_CAPTION)),
-                        )
-                        .default_open(true)
-                        .show(ui, |ui| {
+                        crate::ui::collapsing_card(
+                            ui,
+                            "uicheck",
+                            &format!("{severity} ({})", issues.len()),
+                            true,
+                            is_light_theme(),
+                            |ui| {
                             for issue in issues {
                                 let color = match severity.as_str() {
                                     "error" => ERROR,
                                     "warning" => WARNING,
-                                    _ => MUTED,
+                                    _ => c_muted(),
                                 };
                                 if ui
                                     .selectable_label(
@@ -13426,11 +14759,15 @@ fn density_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Bitmap densities")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Bitmap densities", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 let name_label = ui.label("Bitmap name");
                 ui.add(egui::TextEdit::singleline(&mut studio.density_name).desired_width(180.0))
@@ -13515,22 +14852,25 @@ fn device_users_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut scope = false;
     let mut close = false;
     egui::Window::new("Device Users")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Device Users", is_light_theme());
             let serial = studio.selected_device.clone().unwrap_or_default();
             ui.label(
                 RichText::new(crate::userchoice::users_command(&serial))
                     .monospace()
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let a11y_label_43 = ui.label(
                 RichText::new("pm list users / dumpsys user output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.userchoice_listing)
@@ -13542,7 +14882,7 @@ fn device_users_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             if !users.is_empty() {
                 ui.label(RichText::new(crate::userchoice::summary(&users)).size(FONT_BADGE));
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("User").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("User").size(FONT_CAPTION).color(c_muted()));
                     for user in &users {
                         let selected = studio.userchoice_selected.trim() == user.id.to_string();
                         if ui
@@ -13561,7 +14901,7 @@ fn device_users_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .monospace()
                             .size(FONT_BADGE),
                     );
-                    if ui.small_button("Copy").clicked() {
+                    if pill_btn(ui, "Copy").clicked() {
                         ui.ctx().copy_text(studio.userchoice_message.clone());
                     }
                 });
@@ -13591,11 +14931,14 @@ fn preview_run_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut copy: Option<String> = None;
     egui::Window::new("Run Preview")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Run Preview", is_light_theme());
             if let Some(plan) = &plan {
                 ui.label(
                     RichText::new(&plan.task)
@@ -13635,15 +14978,18 @@ fn config_cache_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut parse_report = false;
     let mut close = false;
     egui::Window::new("Configuration Cache Report")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Configuration Cache Report", is_light_theme());
             let a11y_label_44 = ui.label(
                 RichText::new("Build output with the configuration-cache report")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.config_cache_report)
@@ -13677,7 +15023,7 @@ fn config_cache_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(crate::configcache::fix_hint(&problem.kind))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -13709,16 +15055,19 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut set_state: Option<(usize, String)> = None;
     let mut close = false;
     egui::Window::new("Compose Preview")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Compose Preview", is_light_theme());
             if studio.compose_targets.is_empty() {
                 ui.label(
                     RichText::new("No @Preview functions found.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             // Group selector: filters the list, and the same selection drives
@@ -13739,7 +15088,7 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .collect();
             let group_names = crate::previewgroups::selector(&grouped);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Group").size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new("Group").size(FONT_BADGE).color(c_muted()));
                 let group_combo = egui::ComboBox::from_id_salt("compose-group")
                     .selected_text(crate::previewgroups::selector_label(&studio.compose_group))
                     .show_ui(ui, |ui| {
@@ -13762,7 +15111,7 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         "preview group",
                     )
                 });
-                if !studio.compose_group.is_empty() && ui.small_button("Clear").clicked() {
+                if !studio.compose_group.is_empty() && pill_btn(ui, "Clear").clicked() {
                     studio.compose_group.clear();
                 }
             });
@@ -13806,18 +15155,18 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new(format!("State of {function} ({mode} mode)"))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
-                        if ui.small_button("Open source").clicked() {
+                        if pill_btn(ui, "Open source").clicked() {
                             open_source = Some(index);
                         }
-                        if ui.small_button("Run plan").clicked() {
+                        if pill_btn(ui, "Run plan").clicked() {
                             plan_run = Some(index);
                         }
                     });
                     // How the renderer would see this configuration.
                     for line in studio.compose_config(index) {
-                        ui.label(RichText::new(line).size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(line).size(FONT_BADGE).color(c_muted()));
                     }
                 }
                 for (state_index, state) in studio.compose_states.iter().enumerate() {
@@ -13845,7 +15194,7 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.ctx()
                                 .data_mut(|data| data.insert_temp(id, draft.clone()));
                         }
-                        if ui.small_button("Set value").clicked()
+                        if pill_btn(ui, "Set value").clicked()
                             || (response.has_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                         {
@@ -13857,10 +15206,10 @@ fn compose_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(format!("Samples: {}", studio.compose_samples.join(", ")))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
-                if ui.small_button("Reset state").clicked() {
+                if pill_btn(ui, "Reset state").clicked() {
                     reset = true;
                 }
             }
@@ -13910,11 +15259,14 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .data(|data| data.get_temp(easing_id))
         .unwrap_or_else(|| "linear".to_string());
     egui::Window::new("Compose Animations")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Compose Animations", is_light_theme());
             ui.horizontal(|ui| {
                 ui.add(
                     egui::Slider::new(&mut position, 0.0..=1.0)
@@ -13937,7 +15289,7 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("No animateFloatAsState calls in this file.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             egui::ScrollArea::vertical()
@@ -13965,7 +15317,7 @@ fn compose_animations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ))
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                         );
                     }
                 });
@@ -13992,15 +15344,18 @@ fn manifest_placeholder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Manifest Placeholders")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Manifest Placeholders", is_light_theme());
             let a11y_label_45 = ui.label(
                 RichText::new("build.gradle(.kts)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.manifestplace_gradle)
@@ -14012,7 +15367,7 @@ fn manifest_placeholder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_46 = ui.label(
                 RichText::new("AndroidManifest.xml (merged)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.manifestplace_manifest)
@@ -14023,20 +15378,20 @@ fn manifest_placeholder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_46.id);
             ui.horizontal(|ui| {
                 let a11y_label_47 =
-                    ui.label(RichText::new("Flavor").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Flavor").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.manifestplace_flavor)
                         .hint_text("free (empty = global)")
                         .desired_width(140.0),
                 )
                 .labelled_by(a11y_label_47.id);
-                let a11y_label_48 = ui.label(RichText::new("Key").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_48 = ui.label(RichText::new("Key").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.manifestplace_key).desired_width(120.0),
                 )
                 .labelled_by(a11y_label_48.id);
                 let a11y_label_49 =
-                    ui.label(RichText::new("Value").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Value").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.manifestplace_value)
                         .desired_width(160.0),
@@ -14050,7 +15405,7 @@ fn manifest_placeholder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Expanded manifest")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.label(
                     RichText::new(&studio.manifestplace_expanded)
@@ -14092,16 +15447,19 @@ fn live_edit_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let patches = studio.live_edit_patches();
     let mut close = false;
     egui::Window::new("Live Edit")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Live Edit", is_light_theme());
             if patches.is_empty() {
                 ui.label(
                     RichText::new("No unsaved changes to push.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else {
                 ui.label(RichText::new(crate::liveedit::summary(&patches)).size(FONT_CAPTION));
@@ -14119,7 +15477,7 @@ fn live_edit_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .monospace()
                                 .size(FONT_BADGE)
                                 .color(if supported {
-                                    TEXT
+                                    c_text()
                                 } else {
                                     ERROR
                                 }),
@@ -14158,13 +15516,16 @@ fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let refs = studio.res_rename_refs.len();
     let edits = studio.res_rename_plan.len();
     egui::Window::new("Rename Resource")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Rename Resource", is_light_theme());
             ui.horizontal(|ui| {
-                let kind = ui.label(RichText::new("Kind").size(FONT_CAPTION).color(MUTED));
+                let kind = ui.label(RichText::new("Kind").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.res_rename_kind)
@@ -14176,10 +15537,10 @@ fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if dialog_first_frame(ui.ctx(), "res_rename_dialog") {
                     response.request_focus();
                 }
-                let old = ui.label(RichText::new("Old").size(FONT_CAPTION).color(MUTED));
+                let old = ui.label(RichText::new("Old").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.res_rename_old).desired_width(150.0))
                     .labelled_by(old.id);
-                let new = ui.label(RichText::new("New").size(FONT_CAPTION).color(MUTED));
+                let new = ui.label(RichText::new("New").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.res_rename_new).desired_width(150.0))
                     .labelled_by(new.id);
             });
@@ -14187,7 +15548,7 @@ fn res_rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("{refs} reference(s), {edits} edit(s)"))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 egui::ScrollArea::vertical()
                     .id_salt("res-rename-refs")
@@ -14271,22 +15632,26 @@ fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     });
     let mut preview_changed = false;
     egui::Window::new("Resources")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Resources", is_light_theme());
             egui::ScrollArea::vertical()
                 .id_salt("resource-browser")
                 .max_height(420.0)
                 .show(ui, |ui| {
                     for (kind, items) in &groups {
-                        egui::CollapsingHeader::new(
-                            RichText::new(format!("{kind} ({})", items.len()))
-                                .font(bold(FONT_CAPTION)),
-                        )
-                        .default_open(true)
-                        .show(ui, |ui| {
+                        crate::ui::collapsing_card(
+                            ui,
+                            "res",
+                            &format!("{kind} ({})", items.len()),
+                            true,
+                            is_light_theme(),
+                            |ui| {
                             for (name, qualifier, path, line) in items {
                                 let label = if qualifier.is_empty() {
                                     name.clone()
@@ -14331,10 +15696,10 @@ fn resource_browser_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(line)
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
-                ui.label(RichText::new(&resource.path).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(&resource.path).size(FONT_BADGE).color(c_muted()));
             }
             if ui.button("Close").clicked() {
                 close = true;
@@ -14364,15 +15729,18 @@ fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut publish = false;
     let mut close = false;
     egui::Window::new("Maven Publication")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Maven Publication", is_light_theme());
             let a11y_label_50 = ui.label(
                 RichText::new("publishing { } block")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.maven_publish_script)
@@ -14383,7 +15751,7 @@ fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_50.id);
             ui.horizontal(|ui| {
                 let a11y_label_51 =
-                    ui.label(RichText::new("Module").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Module").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.maven_publish_module)
@@ -14399,7 +15767,7 @@ fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_52 = ui.label(
                     RichText::new("Repository root")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.maven_publish_repo_root)
@@ -14430,9 +15798,9 @@ fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(&plan.consumer)
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
-                    if ui.small_button("Copy repository").clicked() {
+                    if pill_btn(ui, "Copy repository").clicked() {
                         ui.ctx().copy_text(plan.consumer.clone());
                     }
                 });
@@ -14440,13 +15808,13 @@ fn maven_publish_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(format!("JAR: {}", plan.jar.display()))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.label(
                     RichText::new(format!("POM: {}", plan.pom.display()))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -14491,11 +15859,14 @@ fn render_failures_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open: Option<usize> = None;
     let mut close = false;
     egui::Window::new("Render Failures")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Render Failures", is_light_theme());
             egui::ScrollArea::vertical()
                 .id_salt("render-failures")
                 .max_height(360.0)
@@ -14535,13 +15906,16 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut send = false;
     let mut close = false;
     egui::Window::new("Cellular Radio")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Cellular Radio", is_light_theme());
             ui.horizontal(|ui| {
-                let serial = ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                let serial = ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.cellular_serial)
@@ -14554,7 +15928,7 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_53 =
-                    ui.label(RichText::new("Voice state").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Voice state").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.cellular_voice)
                         .desired_width(140.0)
@@ -14565,7 +15939,7 @@ fn cellular_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let dump = ui.label(
                 RichText::new("Paste the fixture's dumpsys service-state line (optional)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.cellular_dump_text)
@@ -14640,13 +16014,16 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Ambient Temperature")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Ambient Temperature", is_light_theme());
             ui.horizontal(|ui| {
-                let serial = ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                let serial = ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.temperature_serial)
@@ -14659,7 +16036,7 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_54 =
-                    ui.label(RichText::new("Celsius").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Celsius").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.temperature_set)
                         .desired_width(80.0)
@@ -14670,7 +16047,7 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let log = ui.label(
                 RichText::new("Fixture reading (`temperature=` line)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.temperature_log_text)
@@ -14690,7 +16067,7 @@ fn temperature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(format!("delivered {fahrenheit} F"))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             }
@@ -14728,14 +16105,17 @@ fn fingerprint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut send = false;
     let mut close = false;
     egui::Window::new("Fingerprint")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Fingerprint", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_55 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.fingerprint_serial)
@@ -14748,14 +16128,14 @@ fn fingerprint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_56 =
-                    ui.label(RichText::new("Finger id").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Finger id").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.fingerprint_id).desired_width(60.0))
                     .labelled_by(a11y_label_56.id);
             });
             let a11y_label_57 = ui.label(
                 RichText::new("Enrolled fingers (`Finger 1: thumb` lines)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.fingerprint_enrolled_text)
@@ -14777,7 +16157,7 @@ fn fingerprint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("Fixture callback: {}", plan.callback))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.label(RichText::new(&plan.command).monospace().size(FONT_BADGE));
             }
@@ -14816,17 +16196,20 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut read = false;
     let mut close = false;
     egui::Window::new("Incoming Call")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Incoming Call", is_light_theme());
             ui.horizontal(|ui| {
-                let serial = ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                let serial = ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.call_serial).desired_width(150.0))
                     .labelled_by(serial.id);
                 let a11y_label_58 =
-                    ui.label(RichText::new("Number").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Number").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.call_number)
                         .desired_width(120.0)
@@ -14848,7 +16231,7 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let dump = ui.label(
                 RichText::new("Paste `dumpsys telephony.registry` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.call_dump_text)
@@ -14865,7 +16248,7 @@ fn call_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 // read_call_state copies the summary into call_message; showing
                 // both would duplicate the row.
                 if summary != studio.call_message {
-                    ui.label(RichText::new(summary).size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new(summary).size(FONT_CAPTION).color(c_muted()));
                 }
             }
             if let Some(transition) = &studio.call_transition {
@@ -14927,14 +16310,17 @@ fn sms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut verify = false;
     let mut close = false;
     egui::Window::new("Incoming SMS")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Incoming SMS", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_59 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(egui::TextEdit::singleline(&mut studio.sms_serial).desired_width(150.0))
                     .labelled_by(a11y_label_59.id);
@@ -14943,7 +16329,7 @@ fn sms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if dialog_first_frame(ui.ctx(), "sms_dialog") {
                     response.request_focus();
                 }
-                let a11y_label_60 = ui.label(RichText::new("From").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_60 = ui.label(RichText::new("From").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.sms_from)
                         .desired_width(120.0)
@@ -14951,7 +16337,7 @@ fn sms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_60.id);
             });
-            let a11y_label_61 = ui.label(RichText::new("Body").size(FONT_CAPTION).color(MUTED));
+            let a11y_label_61 = ui.label(RichText::new("Body").size(FONT_CAPTION).color(c_muted()));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.sms_body)
                     .desired_rows(3)
@@ -14963,13 +16349,13 @@ fn sms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&delivery.command)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             let a11y_label_62 = ui.label(
                 RichText::new("Delivered log line from the messaging app")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.sms_delivered_text)
@@ -15027,14 +16413,17 @@ fn mic_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Virtual Microphone")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Virtual Microphone", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_63 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.mic_serial).desired_width(150.0))
                     .labelled_by(a11y_label_63.id);
                 if ui.button("Enable input").clicked() {
@@ -15047,7 +16436,7 @@ fn mic_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_64 = ui.label(
                 RichText::new("Console acknowledgement")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(egui::TextEdit::singleline(&mut studio.mic_console_text).desired_width(120.0))
                 .labelled_by(a11y_label_64.id);
@@ -15055,7 +16444,7 @@ fn mic_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let before_label = columns[0].label(
                     RichText::new("Samples before")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 columns[0]
                     .add(
@@ -15068,7 +16457,7 @@ fn mic_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let after_label = columns[1].label(
                     RichText::new("Samples after")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 columns[1]
                     .add(
@@ -15133,14 +16522,17 @@ fn proxy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut restore = false;
     let mut close = false;
     egui::Window::new("Emulator Proxy")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Emulator Proxy", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_65 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(egui::TextEdit::singleline(&mut studio.proxy_serial).desired_width(150.0))
                     .labelled_by(a11y_label_65.id);
@@ -15150,7 +16542,7 @@ fn proxy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_66 =
-                    ui.label(RichText::new("Proxy").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Proxy").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.proxy_text)
                         .desired_width(160.0)
@@ -15166,7 +16558,7 @@ fn proxy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         session.installed
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             if !studio.proxy_message.is_empty() {
@@ -15218,14 +16610,17 @@ fn latency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Network Latency")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Network Latency", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_67 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.latency_serial).desired_width(140.0),
@@ -15236,7 +16631,7 @@ fn latency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if dialog_first_frame(ui.ctx(), "latency_dialog") {
                     response.request_focus();
                 }
-                ui.label(RichText::new("Profile").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Profile").size(FONT_CAPTION).color(c_muted()));
                 let combo_a11y_6 = egui::ComboBox::from_id_salt("latency-profile")
                     .selected_text(&studio.latency_profile)
                     .show_ui(ui, |ui| {
@@ -15254,13 +16649,13 @@ fn latency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_68 =
-                    ui.label(RichText::new("Baseline ms").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Baseline ms").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.latency_baseline).desired_width(80.0),
                 )
                 .labelled_by(a11y_label_68.id);
                 let a11y_label_69 =
-                    ui.label(RichText::new("Measured ms").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Measured ms").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.latency_measured).desired_width(80.0),
                 )
@@ -15322,14 +16717,17 @@ fn throughput_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Network Throughput")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Network Throughput", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_70 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.throughput_serial)
@@ -15341,7 +16739,7 @@ fn throughput_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if dialog_first_frame(ui.ctx(), "throughput_dialog") {
                     response.request_focus();
                 }
-                ui.label(RichText::new("Profile").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Profile").size(FONT_CAPTION).color(c_muted()));
                 let combo_a11y_5 = egui::ComboBox::from_id_salt("throughput-profile")
                     .selected_text(&studio.throughput_profile)
                     .show_ui(ui, |ui| {
@@ -15361,7 +16759,7 @@ fn throughput_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_71 = ui.label(
                     RichText::new("Payload bytes")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.throughput_bytes).desired_width(90.0),
@@ -15370,14 +16768,14 @@ fn throughput_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_72 = ui.label(
                     RichText::new("Baseline kbps")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.throughput_baseline).desired_width(70.0),
                 )
                 .labelled_by(a11y_label_72.id);
                 let a11y_label_73 =
-                    ui.label(RichText::new("Measured s").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Measured s").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.throughput_measured).desired_width(60.0),
                 )
@@ -15436,14 +16834,17 @@ fn proximity_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Proximity Sensor")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Proximity Sensor", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_74 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.proximity_serial)
@@ -15465,7 +16866,7 @@ fn proximity_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_75 = ui.label(
                 RichText::new("Sensor log text (proximity= readings)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.proximity_log_text)
@@ -15479,7 +16880,7 @@ fn proximity_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("expected: {}", exercise.expected.join(" -> ")))
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 for command in &exercise.commands {
                     ui.label(RichText::new(command).monospace().size(FONT_BADGE));
@@ -15528,14 +16929,17 @@ fn pressure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Atmospheric Pressure")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Atmospheric Pressure", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_76 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.pressure_serial)
@@ -15547,7 +16951,7 @@ fn pressure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if dialog_first_frame(ui.ctx(), "pressure_dialog") {
                     response.request_focus();
                 }
-                let a11y_label_77 = ui.label(RichText::new("hPa").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_77 = ui.label(RichText::new("hPa").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.pressure_set)
                         .desired_width(90.0)
@@ -15558,7 +16962,7 @@ fn pressure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_78 = ui.label(
                 RichText::new("Fixture reading (`pressure=` line)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.pressure_log_text)
@@ -15577,7 +16981,7 @@ fn pressure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("~{:.0} m altitude", check.altitude_m))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -15612,21 +17016,24 @@ fn dpad_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut pressed: Option<&str> = None;
     let mut close = false;
     egui::Window::new("Directional Pad")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Directional Pad", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_79 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.dpad_serial).desired_width(150.0))
                     .labelled_by(a11y_label_79.id);
             });
             let a11y_label_80 = ui.label(
                 RichText::new("Focusable items (one per line)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dpad_focusables_text)
@@ -15646,7 +17053,7 @@ fn dpad_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(focus.summary())
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             if !studio.dpad_message.is_empty() {
@@ -15678,14 +17085,17 @@ fn charger_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut plug = false;
     let mut close = false;
     egui::Window::new("Charger Connection")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Charger Connection", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_81 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.charger_serial).desired_width(150.0))
                     .labelled_by(a11y_label_81.id);
                 if ui.button("Unplug").clicked() {
@@ -15697,7 +17107,7 @@ fn charger_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.columns(2, |columns| {
                 let before_label =
-                    columns[0].label(RichText::new("Before").size(FONT_CAPTION).color(MUTED));
+                    columns[0].label(RichText::new("Before").size(FONT_CAPTION).color(c_muted()));
                 columns[0]
                     .add(
                         egui::TextEdit::multiline(&mut studio.charger_before)
@@ -15707,7 +17117,7 @@ fn charger_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     )
                     .labelled_by(before_label.id);
                 let after_label =
-                    columns[1].label(RichText::new("After").size(FONT_CAPTION).color(MUTED));
+                    columns[1].label(RichText::new("After").size(FONT_CAPTION).color(c_muted()));
                 columns[1]
                     .add(
                         egui::TextEdit::multiline(&mut studio.charger_after)
@@ -15737,7 +17147,7 @@ fn charger_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             if ui.button("Close").clicked() {
@@ -15766,14 +17176,17 @@ fn media_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut pressed: Option<&str> = None;
     let mut close = false;
     egui::Window::new("Media Buttons")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Media Buttons", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_82 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.media_serial).desired_width(150.0))
                     .labelled_by(a11y_label_82.id);
             });
@@ -15807,7 +17220,7 @@ fn media_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&press.callback)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             egui::ScrollArea::vertical()
@@ -15841,14 +17254,17 @@ fn pinch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut send = false;
     let mut close = false;
     egui::Window::new("Two-finger Pinch")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Two-finger Pinch", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_83 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(egui::TextEdit::singleline(&mut studio.pinch_serial).desired_width(150.0))
                     .labelled_by(a11y_label_83.id);
@@ -15858,7 +17274,7 @@ fn pinch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_84 =
-                    ui.label(RichText::new("Steps").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Steps").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.pinch_steps).desired_width(40.0))
                     .labelled_by(a11y_label_84.id);
             });
@@ -15868,7 +17284,7 @@ fn pinch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ] {
                 ui.horizontal(|ui| {
                     let a11y_label_85 =
-                        ui.label(RichText::new(label).size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new(label).size(FONT_CAPTION).color(c_muted()));
                     ui.add(egui::TextEdit::singleline(value).desired_width(220.0))
                         .labelled_by(a11y_label_85.id);
                 });
@@ -15934,16 +17350,19 @@ fn task_output_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let sections = crate::taskoutput::parse(&lines);
     let mut close = false;
     egui::Window::new("Task Output")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Task Output", is_light_theme());
             if sections.is_empty() {
                 ui.label(
                     RichText::new("No build output yet. Run a build first.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             egui::ScrollArea::vertical()
@@ -15956,12 +17375,7 @@ fn task_output_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         } else {
                             section.task.clone()
                         };
-                        let color = if section.failed { ERROR } else { MUTED };
-                        egui::CollapsingHeader::new(
-                            RichText::new(title).size(FONT_CAPTION).color(color),
-                        )
-                        .default_open(section.failed)
-                        .show(ui, |ui| {
+                        crate::ui::collapsing_card(ui, "build-sec", &title, section.failed, is_light_theme(), |ui| {
                             for line in &section.lines {
                                 ui.label(RichText::new(line).monospace().size(FONT_BADGE));
                             }
@@ -15985,11 +17399,14 @@ fn build_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let mut load = false;
     egui::Window::new("Build Analyzer")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Build Analyzer", is_light_theme());
             ui.horizontal(|ui| {
                 if ui.button("Load report…").clicked() {
                     load = true;
@@ -16002,7 +17419,7 @@ fn build_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Load a Gradle profile or build log to see where time goes.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else {
                 ui.label(
@@ -16056,11 +17473,14 @@ fn agp_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("AGP Upgrade Assistant")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "AGP Upgrade Assistant", is_light_theme());
             if let Some((path, line, version)) = &studio.agp_current {
                 ui.label(
                     RichText::new(format!(
@@ -16073,7 +17493,7 @@ fn agp_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(&studio.agp_note)
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             if !studio.agp_plan.is_empty() {
                 ui.separator();
@@ -16098,7 +17518,7 @@ fn agp_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         studio.agp_plan[index].path, studio.agp_plan[index].line
                                     ))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                                 );
                             });
                             let edit = &studio.agp_plan[index];
@@ -16145,15 +17565,18 @@ fn variant_matching_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut explain = false;
     let mut close = false;
     egui::Window::new("Variant Matching")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Variant Matching", is_light_theme());
             let a11y_label_86 = ui.label(
                 RichText::new("Requested attributes (consumer)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut studio.variantmatch_consumer)
@@ -16164,7 +17587,7 @@ fn variant_matching_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_87 = ui.label(
                 RichText::new("Producers (one variant per line: name key=value, ...)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.variantmatch_producers)
@@ -16222,14 +17645,17 @@ fn add_dependency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Add Library Dependency")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Add Library Dependency", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_88 =
-                    ui.label(RichText::new("Coordinate").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Coordinate").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.add_dependency_coordinate)
@@ -16247,7 +17673,7 @@ fn add_dependency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_89 = ui.label(
                     RichText::new("Configuration")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.add_dependency_configuration)
@@ -16261,7 +17687,7 @@ fn add_dependency_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("{}:{}", edit.path, edit.line))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.label(
                     RichText::new(format!("+ {}", edit.after))
@@ -16312,14 +17738,17 @@ fn broadcast_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut send = false;
     let mut close = false;
     egui::Window::new("Test Broadcast")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Test Broadcast", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_90 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.broadcast_serial).desired_width(150.0),
                 )
@@ -16328,7 +17757,7 @@ fn broadcast_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_91 = ui.label(
                 RichText::new("Intent: action=<id> extra.<key>=<value>")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let response = ui
                 .add(
@@ -16346,7 +17775,7 @@ fn broadcast_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_92 = ui.label(
                 RichText::new("Receiver log line (optional)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.broadcast_log)
@@ -16370,7 +17799,7 @@ fn broadcast_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .monospace()
                             .size(FONT_BADGE),
                     );
-                    if ui.small_button("Copy").clicked() {
+                    if pill_btn(ui, "Copy").clicked() {
                         ui.ctx().copy_text(studio.broadcast_command.clone());
                     }
                 });
@@ -16426,15 +17855,18 @@ fn lockfile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut generate = false;
     let mut close = false;
     egui::Window::new("Dependency Locks")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Dependency Locks", is_light_theme());
             let a11y_label_93 = ui.label(
                 RichText::new("gradle.lockfile")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.lockfile_text)
@@ -16445,7 +17877,7 @@ fn lockfile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_93.id);
             ui.horizontal(|ui| {
                 let a11y_label_94 =
-                    ui.label(RichText::new("Module").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Module").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.lockfile_module)
                         .desired_width(260.0)
@@ -16453,7 +17885,7 @@ fn lockfile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_94.id);
                 let a11y_label_95 =
-                    ui.label(RichText::new("Version").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Version").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.lockfile_version)
                         .desired_width(110.0)
@@ -16484,7 +17916,7 @@ fn lockfile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(plan.command.as_str())
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -16548,15 +17980,18 @@ fn verification_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut parse_log = false;
     let mut close = false;
     egui::Window::new("Dependency Verification")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Dependency Verification", is_light_theme());
             let a11y_label_96 = ui.label(
                 RichText::new("gradle/verification-metadata.xml")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.verify_metadata_text)
@@ -16568,7 +18003,7 @@ fn verification_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_97 = ui.label(
                 RichText::new("Resolved checksums (module:version sha256) or a failed build log")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.verify_actual_text)
@@ -16612,7 +18047,7 @@ fn verification_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(format!("expected {expected}\nactual   {actual}"))
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             }
@@ -16622,9 +18057,9 @@ fn verification_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&command)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                if ui.small_button("Copy command").clicked() {
+                if pill_btn(ui, "Copy command").clicked() {
                     ui.ctx().copy_text(command.clone());
                 }
             });
@@ -16660,16 +18095,19 @@ fn convention_plugins_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open_target: Option<(String, usize)> = None;
     let mut close = false;
     egui::Window::new("Convention Plugins")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Convention Plugins", is_light_theme());
             if rows.is_empty() {
                 ui.label(
                     RichText::new("No convention plugin applications found.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             for (plugin, location) in &rows {
@@ -16681,9 +18119,9 @@ fn convention_plugins_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             plugin.class, location.path, location.line
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
-                    if ui.small_button("Go to").clicked() {
+                    if pill_btn(ui, "Go to").clicked() {
                         open_target = Some((location.path.clone(), location.line));
                     }
                 });
@@ -16711,12 +18149,18 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let snapshot = studio.catalog_ui_snapshot();
     let plugin_ids: Vec<String> = studio.plugin_registry.plugins().to_vec();
-    let installed_count = snapshot.rows.iter().filter(|row| row.installed).count();
+    let installed_count = snapshot
+        .rows
+        .iter()
+        .filter(|row| row.installed)
+        .count()
+        .max(plugin_ids.len());
     let enabled_count = snapshot
         .rows
         .iter()
         .filter(|row| row.installed && !row.disabled)
-        .count();
+        .count()
+        .max(plugin_ids.len());
     let mut action = PluginUiAction::default();
     let mut close = false;
 
@@ -16745,6 +18189,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
     let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Plugins")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(960.0_f32.min(max_dialog.x.max(320.0)))
@@ -16760,13 +18205,13 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new("Plugin Manager")
                             .font(bold(FONT_DIALOG_TITLE + 2.0))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("Manage installed language servers and tools. VS Code packages are never executed.")
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -16792,27 +18237,42 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 status_pill(
                     ui,
                     &format!("{installed_count} installed"),
-                    SUCCESS_TEXT,
-                    SUCCESS_BADGE,
+                    c_success_text(),
+                    c_success_badge(),
                 );
                 status_pill(
                     ui,
                     &format!("{enabled_count} enabled"),
                     ACCENT,
-                    INFO_BADGE,
+                    c_info_badge(),
                 );
                 if studio.discovery_pending() {
                     ui.label(
                         RichText::new("Checking installed tools…")
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 ui.label(
                     RichText::new(studio.plugin_registry.summary())
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
+            });
+            ui.add_space(SPACE_XS);
+            ui.horizontal_wrapped(|ui| {
+                if secondary_button(ui, "Install from File…").on_hover_text("Install a .rstudio-plugin package file").clicked() {
+                    action.install_file = true;
+                }
+                if secondary_button(ui, "Load Local Plugin…").on_hover_text("Validate and install a local plugin directory").clicked() {
+                    action.load_local_dir = true;
+                }
+                if secondary_button(ui, "Manage Repositories…").on_hover_text("Browse and configure custom plugin repositories").clicked() {
+                    action.open_repos = true;
+                }
+                if secondary_button(ui, "Create Plugin…").on_hover_text("Scaffold a new plugin using the Developer SDK").clicked() {
+                    action.open_create = true;
+                }
             });
             if let Some(error) = &studio.discovery_error {
                 ui.label(
@@ -16836,11 +18296,12 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .hint_text("Search installed plugins")
                             .frame(
                                 egui::Frame::NONE
-                                    .fill(FIELD)
+                                    .fill(c_field())
+                                    .stroke(Stroke::new(1.0, c_border()))
                                     .corner_radius(CornerRadius::same(RADIUS_MD))
-                                    .inner_margin(Margin::symmetric(9, 5)),
+                                    .inner_margin(Margin::symmetric(10, 5)),
                             )
-                            .text_color(BRIGHT)
+                            .text_color(c_bright())
                             .desired_width(240.0),
                     );
                 } else {
@@ -16850,11 +18311,12 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .hint_text("Search the catalog")
                             .frame(
                                 egui::Frame::NONE
-                                    .fill(FIELD)
+                                    .fill(c_field())
+                                    .stroke(Stroke::new(1.0, c_border()))
                                     .corner_radius(CornerRadius::same(RADIUS_MD))
-                                    .inner_margin(Margin::symmetric(9, 5)),
+                                    .inner_margin(Margin::symmetric(10, 5)),
                             )
-                            .text_color(BRIGHT)
+                            .text_color(c_bright())
                             .desired_width(260.0),
                     );
                 }
@@ -16863,7 +18325,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
             if tab == 0 {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Show").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Show").size(FONT_CAPTION).color(c_muted()));
                     for option in [
                         InstalledFilter::All,
                         InstalledFilter::Enabled,
@@ -16884,7 +18346,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
                 if !studio.plugin_registry.errors().is_empty() {
                     egui::Frame::NONE
-                        .fill(ERROR_BADGE)
+                        .fill(c_error_badge())
                         .stroke(Stroke::new(1.0, Color32::from_rgb(0x6A, 0x34, 0x34)))
                         .corner_radius(CornerRadius::same(RADIUS_MD))
                         .inner_margin(Margin::same(SPACE_SM as i8))
@@ -16895,9 +18357,10 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         });
                     ui.add_space(SPACE_SM);
                 }
+                let list_max_h = (ui.available_height() - 16.0).clamp(160.0, 400.0);
                 egui::ScrollArea::vertical()
                     .id_salt("plugins-dialog-installed-scroll")
-                    .max_height(400.0)
+                    .max_height(list_max_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let visible = studio.plugin_filtered_indices(false, &search, filter);
@@ -16905,13 +18368,13 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new("No catalog plugins installed yet. Open the Catalog tab or the Marketplace to install one.")
                                     .size(FONT_CAPTION)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         } else if visible.is_empty() {
                             ui.label(
                                 RichText::new("No installed plugins match this search or filter.")
                                     .size(FONT_CAPTION)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         }
                         let job = studio.catalog_setup.as_ref();
@@ -16947,12 +18410,12 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         ui.label(
                                             RichText::new(id)
                                                 .font(bold(FONT_CARD_TITLE + 0.5))
-                                                .color(BRIGHT),
+                                                .color(c_bright()),
                                         );
                                         ui.label(
                                             RichText::new("Enabled")
                                                 .size(FONT_BADGE)
-                                                .color(SUCCESS_TEXT),
+                                                .color(c_success_text()),
                                         );
                                     });
                                     ui.with_layout(
@@ -16969,6 +18432,18 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                                 } else {
                                                     studio.plugin_settings_open.insert(id.clone());
                                                 }
+                                            }
+                                            if secondary_button(ui, "Uninstall")
+                                                .on_hover_text("Remove this installed plugin")
+                                                .clicked()
+                                            {
+                                                action.remove = Some(id.clone());
+                                            }
+                                            if secondary_button(ui, "Update…")
+                                                .on_hover_text("Update this plugin from a newer .rstudio-plugin package")
+                                                .clicked()
+                                            {
+                                                action.update_file = true;
                                             }
                                         },
                                     );
@@ -16989,7 +18464,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         ))
                                         .monospace()
                                         .size(FONT_BADGE)
-                                        .color(MUTED),
+                                        .color(c_muted()),
                                     );
                                 }
                                 let capabilities = studio.plugin_registry.capabilities_of(id);
@@ -17000,8 +18475,77 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                             capabilities.join(", ")
                                         ))
                                         .size(FONT_BADGE)
-                                        .color(MUTED),
+                                        .color(c_muted()),
                                     );
+                                }
+                                let active_theme = studio.active_plugin_theme_key();
+                                for theme in studio.plugin_themes().iter().filter(|t| &t.plugin == id) {
+                                    let is_active = active_theme.as_deref() == Some(theme.key.as_str());
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Theme: {} ({})",
+                                                theme.label,
+                                                if theme.mode.is_empty() { "dark" } else { &theme.mode }
+                                            ))
+                                            .size(FONT_BADGE)
+                                            .color(c_text()),
+                                        );
+                                        if is_active {
+                                            status_pill(ui, "Active", c_success_text(), c_success_badge());
+                                            if secondary_button(ui, "Reset theme").clicked() {
+                                                action.apply_theme = Some(None);
+                                            }
+                                        } else if secondary_button(ui, "Apply theme").clicked() {
+                                            action.apply_theme = Some(Some(theme.key.clone()));
+                                        }
+                                    });
+                                }
+                                let active_icon_pack = studio.active_plugin_icon_pack_key();
+                                for icon_pack in studio.plugin_icons().iter().filter(|i| &i.plugin == id) {
+                                    let is_active =
+                                        active_icon_pack.as_deref() == Some(icon_pack.key.as_str());
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Icons: {} ({})",
+                                                icon_pack.label,
+                                                if icon_pack.style.is_empty() { "default" } else { &icon_pack.style }
+                                            ))
+                                            .size(FONT_BADGE)
+                                            .color(c_text()),
+                                        );
+                                        if is_active {
+                                            status_pill(ui, "Active", c_success_text(), c_success_badge());
+                                            if secondary_button(ui, "Reset icons").clicked() {
+                                                action.apply_icon_pack = Some(None);
+                                            }
+                                        } else if secondary_button(ui, "Apply icons").clicked() {
+                                            action.apply_icon_pack = Some(Some(icon_pack.key.clone()));
+                                        }
+                                    });
+                                }
+                                for fmt in studio.plugin_formatters().iter().filter(|f| &f.plugin == id) {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Formatter: {} ({}) -> {}",
+                                            fmt.label, fmt.language, fmt.command
+                                        ))
+                                        .size(FONT_BADGE)
+                                        .color(c_muted()),
+                                    );
+                                }
+                                for cmd in studio.plugin_commands().iter().filter(|c| &c.plugin == id) {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("Command: {}", cmd.label))
+                                                .size(FONT_BADGE)
+                                                .color(c_muted()),
+                                        );
+                                        if secondary_button(ui, "Run").clicked() {
+                                            action.run_command = Some(cmd.key.clone());
+                                        }
+                                    });
                                 }
                                 if open {
                                     let settings = studio.plugin_registry.settings_for(id);
@@ -17009,7 +18553,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         ui.label(
                                             RichText::new("This plugin declares no settings.")
                                                 .size(FONT_CAPTION)
-                                                .color(MUTED),
+                                                .color(c_muted()),
                                         );
                                     }
                                     for setting in &settings {
@@ -17017,7 +18561,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                             ui.label(
                                                 RichText::new(&setting.label)
                                                     .size(FONT_CAPTION)
-                                                    .color(MUTED),
+                                                    .color(c_muted()),
                                             );
                                             match setting.kind {
                                                 crate::pluginmanifest::SettingKind::Bool => {
@@ -17113,7 +18657,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new("No catalog entries match this search.")
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 } else {
                     let key = mix_list_key(
@@ -17153,7 +18697,7 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     "Installed plugins live in %APPDATA%\\RustStudio\\plugins. A disabled folder is skipped on reload.",
                 )
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
         });
     ui.ctx().data_mut(|data| {
@@ -17165,7 +18709,9 @@ fn plugins_registry_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     if close {
         studio.plugins_open = false;
     }
-    apply_plugin_ui_action(studio, action);
+    apply_plugin_ui_action(ui.ctx(), studio, action);
+    plugin_repos_dialog(ui, studio);
+    create_plugin_dialog(ui, studio);
 }
 
 /// Marketplace (M4): search plugin listings and install them in one click.
@@ -17248,6 +18794,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
     let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Marketplace")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(980.0_f32.min(max_dialog.x.max(320.0)))
@@ -17263,13 +18810,13 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new("Plugin Marketplace")
                             .font(bold(FONT_DIALOG_TITLE + 2.0))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("Search plugins and install them in one click. Rust Studio sets up the server, verifies it and marks it Ready.")
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -17330,6 +18877,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 if filter_chip(ui, "Technical details", technical).clicked() {
                     ui.ctx().data_mut(|data| data.insert_temp(technical_id, !technical));
                 }
+                ui.add_space(SPACE_SM);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     status_pill(
                         ui,
@@ -17338,22 +18886,22 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             if results_count == 1 { "" } else { "s" }
                         ),
                         ACCENT,
-                        INFO_BADGE,
+                        c_info_badge(),
                     );
                     if verified_count > 0 {
                         status_pill(
                             ui,
                             &format!("{verified_count} verified"),
                             ACCENT,
-                            INFO_BADGE,
+                            c_info_badge(),
                         );
                     }
                     if ready_count > 0 {
                         status_pill(
                             ui,
                             &format!("{ready_count} ready on this machine"),
-                            SUCCESS_TEXT,
-                            SUCCESS_BADGE,
+                            c_success_text(),
+                            c_success_badge(),
                         );
                     }
                 });
@@ -17361,8 +18909,8 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.add_space(SPACE_SM);
             if visible.is_empty() {
                 egui::Frame::NONE
-                    .fill(CARD)
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .fill(c_card())
+                    .stroke(Stroke::new(1.0, c_border()))
                     .corner_radius(CornerRadius::same(RADIUS_LG))
                     .inner_margin(Margin::same(SPACE_LG as i8))
                     .show(ui, |ui| {
@@ -17371,13 +18919,13 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new("No plugins match your search")
                                     .font(bold(FONT_SECTION))
-                                    .color(BRIGHT),
+                                    .color(c_bright()),
                             );
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new("Try another name, category, or clear the Installed only filter.")
                                     .size(FONT_CAPTION)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                             ui.add_space(SPACE_MD);
                         });
@@ -17391,6 +18939,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 // window. Small filtered lists and short custom listings stay
                 // fully laid out so every entry keeps its place in the
                 // accessibility tree.
+                let results_height = (max_dialog.y - 210.0).clamp(200.0, 470.0);
                 if all_catalog && visible.len() > 40 {
                     let key = mix_list_key(
                         "marketplace-results",
@@ -17412,7 +18961,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         visible.len(),
                         188.0,
                         SPACE_SM,
-                        470.0,
+                        results_height,
                         |ui, position| {
                             let Some(&index) = visible.get(position) else {
                                 return;
@@ -17433,7 +18982,7 @@ fn marketplace_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt("marketplace-results")
-                        .max_height(470.0)
+                        .max_height(results_height)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             for &index in visible.iter() {
@@ -17520,8 +19069,8 @@ fn marketplace_entry_card(
     });
     let needs_setup = entry.installed && !entry.disabled && !entry.ready && entry.catalog_entry;
     egui::Frame::NONE
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(c_card())
+        .stroke(Stroke::new(1.0, c_border()))
         .corner_radius(CornerRadius::same(RADIUS_LG))
         .inner_margin(Margin::same(SPACE_MD as i8 + 2))
         .show(ui, |ui| {
@@ -17547,12 +19096,12 @@ fn marketplace_entry_card(
                         ui.label(
                             RichText::new(&entry.name)
                                 .font(bold(FONT_SECTION + 1.0))
-                                .color(BRIGHT),
+                                .color(c_bright()),
                         );
                         ui.label(
                             RichText::new(format!("v{}", entry.version))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     });
                     ui.label(
@@ -17566,30 +19115,30 @@ fn marketplace_entry_card(
                             }
                         ))
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                     ui.add_space(2.0);
-                    ui.label(RichText::new(&entry.description).size(FONT_BODY).color(TEXT));
+                    ui.label(RichText::new(&entry.description).size(FONT_BODY).color(c_text()));
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
                         egui::Frame::NONE
-                            .fill(CHIP)
+                            .fill(c_chip())
                             .corner_radius(CornerRadius::same(9))
                             .inner_margin(Margin::symmetric(7, 2))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(entry.kind)
                                         .size(FONT_BADGE)
-                                        .color(MUTED),
+                                        .color(c_muted()),
                                 );
                             });
                         if entry.installed {
-                            status_pill(ui, "Installed", SUCCESS_TEXT, SUCCESS_BADGE);
+                            status_pill(ui, "Installed", c_success_text(), c_success_badge());
                         }
                         if entry.installed && entry.disabled {
-                            status_pill(ui, "Disabled", TEXT, CHIP);
+                            status_pill(ui, "Disabled", c_text(), c_chip());
                         } else if entry.ready {
-                            status_pill(ui, "Ready", SUCCESS_TEXT, SUCCESS_BADGE);
+                            status_pill(ui, "Ready", c_success_text(), c_success_badge());
                         } else if needs_setup {
                             status_pill(
                                 ui,
@@ -17605,34 +19154,34 @@ fn marketplace_entry_card(
                                 Color32::from_rgb(0x3D, 0x33, 0x1C),
                             );
                         } else if !entry.installed {
-                            status_pill(ui, "Available", ACCENT, INFO_BADGE);
+                            status_pill(ui, "Available", ACCENT, c_info_badge());
                         }
                     });
                     if entry.verified.starts_with("real server run") {
                         ui.label(
                             RichText::new("Verified once with a real server (catalog check, not this machine)")
                                 .size(FONT_BADGE)
-                                .color(SUCCESS_TEXT),
+                                .color(c_success_text()),
                         );
                     } else {
                         ui.label(
                             RichText::new("Catalog entry validated; not yet verified with a real server")
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     if needs_setup && !running && !entry.guided && !entry.server_available && !entry.hint.is_empty() {
                         ui.label(
                             RichText::new(format!("Manual setup: {}", entry.hint))
                                 .size(FONT_BADGE)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                     }
                     if entry.installed && !entry.disabled && !entry.ready && entry.server_available {
                         ui.label(
                             RichText::new("Server found; verify it to mark this plugin Ready.")
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     },
@@ -17691,16 +19240,16 @@ fn marketplace_entry_card(
                 ui.horizontal(|ui| {
                     let (text, fg, bg) = match job.phase {
                         crate::studio::CatalogSetupPhase::Running => {
-                            (job.stage.label().to_string(), ACCENT, INFO_BADGE)
+                            (job.stage.label().to_string(), ACCENT, c_info_badge())
                         }
                         crate::studio::CatalogSetupPhase::Succeeded => {
-                            ("Ready".to_string(), SUCCESS_TEXT, SUCCESS_BADGE)
+                            ("Ready".to_string(), c_success_text(), c_success_badge())
                         }
                         crate::studio::CatalogSetupPhase::Failed => {
-                            ("Failed".to_string(), ERROR, ERROR_BADGE)
+                            ("Failed".to_string(), ERROR, c_error_badge())
                         }
                         crate::studio::CatalogSetupPhase::Cancelled => {
-                            ("Cancelled".to_string(), TEXT, CHIP)
+                            ("Cancelled".to_string(), c_text(), c_chip())
                         }
                     };
                     status_pill(ui, &text, fg, bg);
@@ -17708,7 +19257,7 @@ fn marketplace_entry_card(
                         ui.label(
                             RichText::new("Keeping the IDE responsive while setup runs.")
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -17758,13 +19307,13 @@ fn marketplace_entry_card(
                     RichText::new(format!("Plugin ID: {}", entry.id))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 if let Some(version) = &entry.installed_version {
                     ui.label(
                         RichText::new(format!("Installed version: {version}"))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 if !entry.required_tool.is_empty() {
@@ -17779,30 +19328,30 @@ fn marketplace_entry_card(
                             }
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 if !entry.setup.is_empty() {
                     ui.label(
                         RichText::new(format!("Setup: {}", entry.setup))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 if !entry.vscode_ids.is_empty() {
                     ui.label(
                         RichText::new(format!("VS Code: {}", entry.vscode_ids.join(", ")))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 ui.label(
                     RichText::new(format!("Verified: {}", entry.verified))
                         .size(FONT_BADGE)
                         .color(if entry.verified.starts_with("real server run") {
-                            SUCCESS_TEXT
+                            c_success_text()
                         } else {
-                            MUTED
+                            c_muted()
                         }),
                 );
                 if !entry.verified_capabilities.is_empty() {
@@ -17812,18 +19361,18 @@ fn marketplace_entry_card(
                             entry.verified_capabilities.join(", ")
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 if !entry.tags.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         for tag in &entry.tags {
                             egui::Frame::NONE
-                                .fill(CHIP)
+                                .fill(c_chip())
                                 .corner_radius(CornerRadius::same(9))
                                 .inner_margin(Margin::symmetric(7, 2))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new(tag.as_str()).size(FONT_BADGE).color(MUTED));
+                                    ui.label(RichText::new(tag.as_str()).size(FONT_BADGE).color(c_muted()));
                                 });
                         }
                     });
@@ -17851,11 +19400,14 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         None
     };
     egui::Window::new("Plugin Tools")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Plugin Tools", is_light_theme());
             let windows = studio.tool_windows().to_vec();
             if windows.is_empty() {
                 ui.label(
@@ -17863,7 +19415,7 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         "No plugin tool windows are loaded. Add a [contributes.toolwindows.<key>] table to a plugin.toml and reload the registry.",
                     )
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             for window in &windows {
@@ -17882,7 +19434,7 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 window.requires.join(", ")
                             ))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                         );
                     }
                 });
@@ -17903,7 +19455,7 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new(format!("from {}", command.plugin))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     });
                 }
@@ -17923,7 +19475,7 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&active.command)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 let mut output = active.run.log.text();
                 egui::ScrollArea::vertical()
@@ -17950,7 +19502,7 @@ fn tool_windows_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Pick a tool window to start it.")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -17990,15 +19542,18 @@ fn wrapper_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut run = false;
     let mut close = false;
     egui::Window::new("Gradle Wrapper")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Gradle Wrapper", is_light_theme());
             let a11y_label_98 = ui.label(
                 RichText::new("gradle/wrapper/gradle-wrapper.properties")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.wrapper_properties_text)
@@ -18009,7 +19564,7 @@ fn wrapper_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_98.id);
             ui.horizontal(|ui| {
                 let a11y_label_99 =
-                    ui.label(RichText::new("New version").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("New version").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.wrapper_new_version)
                         .desired_width(120.0)
@@ -18047,7 +19602,7 @@ fn wrapper_upgrade_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(plan.summary.as_str())
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
         });
@@ -18074,15 +19629,18 @@ fn extract_catalog_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Extract to Version Catalog")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Extract to Version Catalog", is_light_theme());
             let a11y_label_100 = ui.label(
                 RichText::new("Build script line")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let response = ui
                 .add(
@@ -18099,7 +19657,7 @@ fn extract_catalog_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_101 = ui.label(
                 RichText::new("gradle/libs.versions.toml")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.extract_catalog_text)
@@ -18167,15 +19725,18 @@ fn toolchain_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Java Toolchain")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Java Toolchain", is_light_theme());
             let a11y_label_102 = ui.label(
                 RichText::new("Gradle JVM major version")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut studio.toolchain_gradle_jvm)
@@ -18186,7 +19747,7 @@ fn toolchain_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_103 = ui.label(
                 RichText::new("Build scripts")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.toolchain_scripts_text)
@@ -18207,9 +19768,9 @@ fn toolchain_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&report.description)
                         .size(FONT_CAPTION)
-                        .color(if report.differs { WARNING } else { MUTED }),
+                        .color(if report.differs { WARNING } else { c_muted() }),
                 );
-                ui.label(RichText::new(&report.summary).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(&report.summary).size(FONT_BADGE).color(c_muted()));
                 if let Some(toolchain) = &report.chosen {
                     let vendor = toolchain.vendor.as_deref().unwrap_or("any vendor");
                     ui.label(
@@ -18250,14 +19811,17 @@ fn build_field_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut insert = false;
     let mut close = false;
     egui::Window::new("BuildConfig Field")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "BuildConfig Field", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_104 =
-                    ui.label(RichText::new("Name").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Name").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.build_field_name)
@@ -18271,7 +19835,7 @@ fn build_field_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_105 =
-                    ui.label(RichText::new("Type").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Type").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.build_field_type)
                         .desired_width(90.0)
@@ -18281,7 +19845,7 @@ fn build_field_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_106 =
-                    ui.label(RichText::new("Value").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Value").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.build_field_value)
                         .desired_width(320.0)
@@ -18352,15 +19916,18 @@ fn artifacts_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Outgoing Artifacts")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Outgoing Artifacts", is_light_theme());
             let a11y_label_107 = ui.label(
                 RichText::new("Listing: one `module variant file kind` per line")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.artifacts_listing)
@@ -18371,7 +19938,7 @@ fn artifacts_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_107.id);
             ui.horizontal(|ui| {
                 let a11y_label_108 =
-                    ui.label(RichText::new("Module").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Module").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.artifacts_module)
                         .desired_width(120.0)
@@ -18379,7 +19946,7 @@ fn artifacts_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_108.id);
                 let a11y_label_109 =
-                    ui.label(RichText::new("Variant").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Variant").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.artifacts_variant)
                         .desired_width(100.0)
@@ -18389,7 +19956,7 @@ fn artifacts_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_110 =
-                    ui.label(RichText::new("Outputs dir").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Outputs dir").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.artifacts_outputs_dir)
                         .desired_width(320.0)
@@ -18415,11 +19982,11 @@ fn artifacts_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 );
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&report.path).monospace().size(FONT_BADGE));
-                    if ui.small_button("Copy path").clicked() {
+                    if pill_btn(ui, "Copy path").clicked() {
                         ui.ctx().copy_text(report.path.clone());
                     }
                 });
-                ui.label(RichText::new(&report.summary).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(&report.summary).size(FONT_BADGE).color(c_muted()));
             }
             ui.horizontal(|ui| {
                 if ui.button("Locate").clicked() {
@@ -18447,14 +20014,17 @@ fn rerun_proof_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut run = false;
     let mut close = false;
     egui::Window::new("Forced Rerun")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Forced Rerun", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_111 =
-                    ui.label(RichText::new("Tasks").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Tasks").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.rerun_tasks)
                         .desired_width(260.0)
@@ -18473,15 +20043,15 @@ fn rerun_proof_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&command)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                if ui.small_button("Copy command").clicked() {
+                if pill_btn(ui, "Copy command").clicked() {
                     ui.ctx().copy_text(command.clone());
                 }
             });
             ui.columns(2, |columns| {
                 let before_label =
-                    columns[0].label(RichText::new("Before").size(FONT_CAPTION).color(MUTED));
+                    columns[0].label(RichText::new("Before").size(FONT_CAPTION).color(c_muted()));
                 columns[0]
                     .add(
                         egui::TextEdit::multiline(&mut studio.rerun_before)
@@ -18491,7 +20061,7 @@ fn rerun_proof_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     )
                     .labelled_by(before_label.id);
                 let after_label =
-                    columns[1].label(RichText::new("After").size(FONT_CAPTION).color(MUTED));
+                    columns[1].label(RichText::new("After").size(FONT_CAPTION).color(c_muted()));
                 columns[1]
                     .add(
                         egui::TextEdit::multiline(&mut studio.rerun_after)
@@ -18519,7 +20089,7 @@ fn rerun_proof_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .size(FONT_CAPTION)
                     .color(if proof.proven { RUN_GREEN } else { WARNING }),
                 );
-                ui.label(RichText::new(&proof.summary).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(&proof.summary).size(FONT_BADGE).color(c_muted()));
                 for task in &proof.reexecuted {
                     ui.label(RichText::new(task).monospace().size(FONT_BADGE));
                 }
@@ -18564,19 +20134,22 @@ fn apk_compare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Compare APKs")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(760.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Compare APKs", is_light_theme());
             ui.label(
                 RichText::new("Entry listing: one `path size [compressed]` per line")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.columns(2, |columns| {
                 let old_label =
-                    columns[0].label(RichText::new("Old build").size(FONT_CAPTION).color(MUTED));
+                    columns[0].label(RichText::new("Old build").size(FONT_CAPTION).color(c_muted()));
                 columns[0]
                     .add(
                         egui::TextEdit::multiline(&mut studio.apk_compare_old)
@@ -18586,7 +20159,7 @@ fn apk_compare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     )
                     .labelled_by(old_label.id);
                 let new_label =
-                    columns[1].label(RichText::new("New build").size(FONT_CAPTION).color(MUTED));
+                    columns[1].label(RichText::new("New build").size(FONT_CAPTION).color(c_muted()));
                 columns[1]
                     .add(
                         egui::TextEdit::multiline(&mut studio.apk_compare_new)
@@ -18607,7 +20180,7 @@ fn apk_compare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&report.summary).size(FONT_CAPTION));
-                    if ui.small_button("Copy summary").clicked() {
+                    if pill_btn(ui, "Copy summary").clicked() {
                         ui.ctx().copy_text(report.summary.clone());
                     }
                 });
@@ -18617,7 +20190,7 @@ fn apk_compare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         report.changed, report.added, report.removed
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
                 egui::ScrollArea::vertical()
                     .max_height(220.0)
@@ -18661,15 +20234,18 @@ fn dex_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("DEX Method Counts")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "DEX Method Counts", is_light_theme());
             let a11y_label_112 = ui.label(
                 RichText::new("dexcount output: `name defined referenced` per line")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dex_output_text)
@@ -18682,7 +20258,7 @@ fn dex_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_113 = ui.label(
                     RichText::new("Method limit")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(egui::TextEdit::singleline(&mut studio.dex_limit).desired_width(90.0))
                     .labelled_by(a11y_label_113.id);
@@ -18700,12 +20276,12 @@ fn dex_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     if report.needs_multidex {
                         WARNING
                     } else {
-                        MUTED
+                        c_muted()
                     },
                 ));
                 egui::Grid::new("dex-rows").num_columns(4).show(ui, |ui| {
                     for header in ["DEX", "Defined", "Referenced", "Headroom"] {
-                        ui.label(RichText::new(header).size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(header).size(FONT_BADGE).color(c_muted()));
                     }
                     ui.end_row();
                     for row in &report.rows {
@@ -18722,7 +20298,7 @@ fn dex_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .color(if row.over_limit {
                                 ERROR
                             } else {
-                                MUTED
+                                c_muted()
                             }),
                         );
                         ui.end_row();
@@ -18756,15 +20332,18 @@ fn vehicle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Vehicle Properties")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Vehicle Properties", is_light_theme());
             let a11y_label_114 = ui.label(
                 RichText::new("Car service listing: `0xID NAME value=`")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.vehicle_text)
@@ -18775,7 +20354,7 @@ fn vehicle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_114.id);
             ui.horizontal(|ui| {
                 let a11y_label_115 =
-                    ui.label(RichText::new("Property id").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Property id").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.vehicle_id)
@@ -18789,7 +20368,7 @@ fn vehicle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     response.request_focus();
                 }
                 let a11y_label_116 =
-                    ui.label(RichText::new("Value").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Value").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.vehicle_value)
                         .desired_width(120.0)
@@ -18863,11 +20442,14 @@ fn sensor_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut send = false;
     let mut close = false;
     egui::Window::new("Virtual Sensor")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Virtual Sensor", is_light_theme());
             ui.label(
                 RichText::new(&studio.sensor_summary)
                     .monospace()
@@ -18877,7 +20459,7 @@ fn sensor_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 RichText::new(&studio.sensor_command)
                     .monospace()
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.separator();
             ui.horizontal(|ui| {
@@ -18923,11 +20505,14 @@ fn gradle_home_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut verify = false;
     let mut close = false;
     egui::Window::new("Gradle User Home")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Gradle User Home", is_light_theme());
             for (label, value) in [
                 ("Command line (-g)", &mut studio.gradle_home_cli),
                 ("GRADLE_USER_HOME", &mut studio.gradle_home_env),
@@ -18935,7 +20520,7 @@ fn gradle_home_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ] {
                 ui.horizontal(|ui| {
                     let a11y_label_117 =
-                        ui.label(RichText::new(label).size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new(label).size(FONT_CAPTION).color(c_muted()));
                     ui.add(egui::TextEdit::singleline(value).desired_width(380.0))
                         .labelled_by(a11y_label_117.id);
                 });
@@ -18943,7 +20528,7 @@ fn gradle_home_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_118 = ui.label(
                 RichText::new("gradle.properties")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.gradle_home_properties)
@@ -18968,16 +20553,16 @@ fn gradle_home_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&command)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                if ui.small_button("Copy command").clicked() {
+                if pill_btn(ui, "Copy command").clicked() {
                     ui.ctx().copy_text(command.clone());
                 }
             });
             let a11y_label_119 = ui.label(
                 RichText::new("Captured Gradle output (to verify the effective home)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.gradle_home_output)
@@ -19017,15 +20602,18 @@ fn restable_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Packaged Resources")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Packaged Resources", is_light_theme());
             let dump = ui.label(
                 RichText::new("Paste `aapt2 dump resources` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.restable_dump_text)
@@ -19036,7 +20624,7 @@ fn restable_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(dump.id);
             ui.horizontal(|ui| {
                 let a11y_label_120 =
-                    ui.label(RichText::new("Filter").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Filter").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.restable_query)
                         .desired_width(260.0)
@@ -19068,7 +20656,7 @@ fn restable_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 RichText::new(format!("    {config}: {value}"))
                                     .monospace()
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         }
                     }
@@ -19098,11 +20686,14 @@ fn keystore_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Create Keystore")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Create Keystore", is_light_theme());
             egui::Grid::new("keystore-fields")
                 .num_columns(2)
                 .show(ui, |ui| {
@@ -19114,13 +20705,13 @@ fn keystore_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ("Key size", &mut studio.keystore_key_size),
                     ] {
                         let a11y_label_121 =
-                            ui.label(RichText::new(label).size(FONT_CAPTION).color(MUTED));
+                            ui.label(RichText::new(label).size(FONT_CAPTION).color(c_muted()));
                         ui.add(egui::TextEdit::singleline(value).desired_width(360.0))
                             .labelled_by(a11y_label_121.id);
                         ui.end_row();
                     }
                     let a11y_label_122 =
-                        ui.label(RichText::new("Password").size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new("Password").size(FONT_CAPTION).color(c_muted()));
                     ui.add(
                         egui::TextEdit::singleline(&mut studio.keystore_password)
                             .password(true)
@@ -19131,7 +20722,7 @@ fn keystore_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     let a11y_label_123 = ui.label(
                         RichText::new("Key password")
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut studio.keystore_key_password)
@@ -19154,7 +20745,7 @@ fn keystore_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 for command in [&plan.create, &plan.inspect, &plan.export] {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(command).monospace().size(FONT_BADGE));
-                        if ui.small_button("Copy").clicked() {
+                        if pill_btn(ui, "Copy").clicked() {
                             ui.ctx().copy_text(command.to_string());
                         }
                     });
@@ -19164,7 +20755,7 @@ fn keystore_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         "keytool prompts for the passwords; they stay out of the command line.",
                     )
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -19193,15 +20784,18 @@ fn bundle_deploy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut install = false;
     let mut close = false;
     egui::Window::new("Bundle Deployment")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Bundle Deployment", is_light_theme());
             let a11y_label_124 = ui.label(
                 RichText::new("Split listing from bundletool (one APK path per line)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.bundle_splits_text)
@@ -19219,14 +20813,14 @@ fn bundle_deploy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ("SDK", &mut studio.bundle_sdk, 40.0),
                 ] {
                     let a11y_label_125 =
-                        ui.label(RichText::new(label).size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new(label).size(FONT_CAPTION).color(c_muted()));
                     ui.add(egui::TextEdit::singleline(value).desired_width(width))
                         .labelled_by(a11y_label_125.id);
                 }
             });
             ui.horizontal(|ui| {
                 let a11y_label_126 =
-                    ui.label(RichText::new(".apks").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new(".apks").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.bundle_apks_path).desired_width(300.0),
                 )
@@ -19245,7 +20839,7 @@ fn bundle_deploy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 for command in [&plan.install, &plan.bundletool] {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(command).monospace().size(FONT_BADGE));
-                        if ui.small_button("Copy").clicked() {
+                        if pill_btn(ui, "Copy").clicked() {
                             ui.ctx().copy_text(command.to_string());
                         }
                     });
@@ -19254,7 +20848,7 @@ fn bundle_deploy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&plan.device_spec)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -19300,15 +20894,18 @@ fn dex_filter_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("DEX Packages")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "DEX Packages", is_light_theme());
             let a11y_label_127 = ui.label(
                 RichText::new("Class listing: `fully.qualified.Class method-count`")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dex_filter_text)
@@ -19319,7 +20916,7 @@ fn dex_filter_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_127.id);
             ui.horizontal(|ui| {
                 let a11y_label_128 =
-                    ui.label(RichText::new("Namespace").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Namespace").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dex_filter_namespace)
                         .desired_width(260.0)
@@ -19382,15 +20979,18 @@ fn sdkdecls_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Final SDK Declarations")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Final SDK Declarations", is_light_theme());
             let a11y_label_129 = ui.label(
                 RichText::new("Packaged AndroidManifest.xml")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.sdkdecls_text)
@@ -19455,15 +21055,18 @@ fn xml_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Packaged XML")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Packaged XML", is_light_theme());
             let a11y_label_130 = ui.label(
                 RichText::new("Paste `aapt2 dump xmltree` output for one entry")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.xml_preview_text)
@@ -19516,15 +21119,18 @@ fn size_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("APK Size")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "APK Size", is_light_theme());
             let a11y_label_131 = ui.label(
                 RichText::new("Entries: `path size [compressed]` per line")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.size_entries_text)
@@ -19546,7 +21152,7 @@ fn size_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(crate::downloadsize::summary(report))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -19574,14 +21180,17 @@ fn backup_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Backup and Restore")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Backup and Restore", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_132 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.backup_package)
                         .desired_width(260.0)
@@ -19589,7 +21198,7 @@ fn backup_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_132.id);
                 let a11y_label_133 =
-                    ui.label(RichText::new("Header").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Header").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.backup_header_text)
                         .desired_width(160.0)
@@ -19600,7 +21209,7 @@ fn backup_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_134 = ui.label(
                 RichText::new("`bmgr list sets` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.backup_sets)
@@ -19613,7 +21222,7 @@ fn backup_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_135 = columns[0].label(
                     RichText::new("Preferences before")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 columns[0]
                     .add(
@@ -19626,7 +21235,7 @@ fn backup_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_136 = columns[1].label(
                     RichText::new("Preferences after")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 columns[1]
                     .add(
@@ -19653,7 +21262,7 @@ fn backup_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 );
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&plan.command).monospace().size(FONT_BADGE));
-                    if ui.small_button("Copy restore").clicked() {
+                    if pill_btn(ui, "Copy restore").clicked() {
                         ui.ctx().copy_text(plan.command.clone());
                     }
                 });
@@ -19693,15 +21302,18 @@ fn reverse_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut remove = false;
     let mut close = false;
     egui::Window::new("Reverse Port Mapping")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Reverse Port Mapping", is_light_theme());
             let a11y_label_137 = ui.label(
                 RichText::new("Current `adb reverse --list` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.reverse_listing)
@@ -19712,15 +21324,15 @@ fn reverse_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_137.id);
             ui.horizontal(|ui| {
                 let a11y_label_138 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.reverse_serial).desired_width(130.0))
                     .labelled_by(a11y_label_138.id);
                 let a11y_label_139 =
-                    ui.label(RichText::new("Device port").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Device port").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.reverse_remote).desired_width(60.0))
                     .labelled_by(a11y_label_139.id);
                 let a11y_label_140 =
-                    ui.label(RichText::new("Host port").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Host port").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.reverse_local).desired_width(60.0))
                     .labelled_by(a11y_label_140.id);
             });
@@ -19736,7 +21348,7 @@ fn reverse_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(&studio.reverse_message)
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -19794,16 +21406,19 @@ fn devshell_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut clear = false;
     let mut close = false;
     egui::Window::new("Device Shell")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Device Shell", is_light_theme());
             ui.label(
                 RichText::new(format!("cwd {}", studio.devshell_cwd))
                     .monospace()
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .max_height(260.0)
@@ -19859,14 +21474,17 @@ fn perms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Runtime Permissions")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Runtime Permissions", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_141 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.perms_package)
                         .desired_width(300.0)
@@ -19877,7 +21495,7 @@ fn perms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_142 = ui.label(
                 RichText::new("Fixture dump: `permission granted=true policy=false`")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.perms_dump_text)
@@ -19900,7 +21518,7 @@ fn perms_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(format!("{} revoke command(s)", studio.perms_commands.len()))
                             .size(FONT_CAPTION),
                     );
-                    if ui.small_button("Copy all").clicked() {
+                    if pill_btn(ui, "Copy all").clicked() {
                         ui.ctx().copy_text(studio.perms_commands.join("\n"));
                     }
                 });
@@ -19940,15 +21558,18 @@ fn dumpsys_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Device State Dump")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Device State Dump", is_light_theme());
             let a11y_label_143 = ui.label(
                 RichText::new("Paste a combined `adb shell dumpsys` report")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dumpsys_report_text)
@@ -19959,7 +21580,7 @@ fn dumpsys_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_143.id);
             ui.horizontal(|ui| {
                 let a11y_label_144 =
-                    ui.label(RichText::new("Service").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Service").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dumpsys_service)
                         .desired_width(130.0)
@@ -19967,7 +21588,7 @@ fn dumpsys_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_144.id);
                 let a11y_label_145 =
-                    ui.label(RichText::new("Section").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Section").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dumpsys_section)
                         .desired_width(130.0)
@@ -19975,7 +21596,7 @@ fn dumpsys_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 )
                 .labelled_by(a11y_label_145.id);
                 let a11y_label_146 =
-                    ui.label(RichText::new("Search").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Search").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dumpsys_needle)
                         .desired_width(130.0)
@@ -20028,18 +21649,21 @@ fn appdata_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut check = false;
     let mut close = false;
     egui::Window::new("Application Data")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Application Data", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_147 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.appdata_serial).desired_width(150.0))
                     .labelled_by(a11y_label_147.id);
                 let a11y_label_148 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.appdata_package)
                         .desired_width(280.0)
@@ -20057,7 +21681,7 @@ fn appdata_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_149 = ui.label(
                 RichText::new("`pm clear` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut studio.appdata_output).desired_width(f32::INFINITY),
@@ -20067,7 +21691,7 @@ fn appdata_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_150 = columns[0].label(
                     RichText::new("Preferences before")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 columns[0]
                     .add(
@@ -20080,7 +21704,7 @@ fn appdata_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_151 = columns[1].label(
                     RichText::new("Preferences after")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 columns[1]
                     .add(
@@ -20153,15 +21777,18 @@ fn appinfo_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = false;
     let mut close = false;
     egui::Window::new("Application Info")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(600.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Application Info", is_light_theme());
             let mut changed = false;
             ui.horizontal(|ui| {
                 let a11y_label_150 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.appinfo_serial).desired_width(150.0),
@@ -20169,7 +21796,7 @@ fn appinfo_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .labelled_by(a11y_label_150.id)
                     .changed();
                 let a11y_label_151 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.appinfo_package)
@@ -20182,7 +21809,7 @@ fn appinfo_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_152 = ui.label(
                 RichText::new("Paste `adb shell dumpsys package <package>` (optional)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             changed |= ui
                 .add(
@@ -20210,7 +21837,7 @@ fn appinfo_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&plan.summary)
                         .size(FONT_CAPTION)
-                        .color(if plan.system { WARNING } else { MUTED }),
+                        .color(if plan.system { WARNING } else { c_muted() }),
                 );
                 ui.label(RichText::new(&plan.command).monospace().size(FONT_BADGE));
             }
@@ -20254,20 +21881,23 @@ fn apkpaths_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut preview = false;
     let mut close = false;
     egui::Window::new("Installed APK Paths")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Installed APK Paths", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_153 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.apkpaths_serial).desired_width(150.0),
                 )
                 .labelled_by(a11y_label_153.id);
                 let a11y_label_154 =
-                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.apkpaths_package)
                         .desired_width(280.0)
@@ -20278,7 +21908,7 @@ fn apkpaths_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_155 = ui.label(
                 RichText::new("`pm path` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.apkpaths_output)
@@ -20305,9 +21935,9 @@ fn apkpaths_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             located.package
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
-                    if ui.small_button("Copy pulls").clicked() {
+                    if pill_btn(ui, "Copy pulls").clicked() {
                         ui.ctx().copy_text(located.pull.join("\n"));
                     }
                 });
@@ -20349,18 +21979,21 @@ fn storage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut parse = false;
     let mut close = false;
     egui::Window::new("Device Storage")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Device Storage", is_light_theme());
             ui.horizontal(|ui| {
                 let a11y_label_156 =
-                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Serial").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.storage_serial).desired_width(160.0))
                     .labelled_by(a11y_label_156.id);
                 let a11y_label_157 =
-                    ui.label(RichText::new("Low below").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Low below").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.storage_threshold)
                         .desired_width(70.0)
@@ -20371,7 +22004,7 @@ fn storage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_158 = ui.label(
                 RichText::new("`adb shell df /data` output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.storage_text)
@@ -20392,7 +22025,7 @@ fn storage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&reading.summary)
                         .size(FONT_CAPTION)
-                        .color(if reading.low { WARNING } else { MUTED }),
+                        .color(if reading.low { WARNING } else { c_muted() }),
                 );
                 ui.label(
                     RichText::new(format!(
@@ -20402,7 +22035,7 @@ fn storage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         if reading.low { " - low space" } else { "" }
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -20439,11 +22072,14 @@ fn vcam_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut reset = false;
     let mut close = false;
     egui::Window::new("Virtual Camera")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(320.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Virtual Camera", is_light_theme());
             ui.label(
                 RichText::new(&studio.vcam_summary)
                     .monospace()
@@ -20504,16 +22140,19 @@ fn composite_builds_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let builds = studio.composite_builds();
     let mut close = false;
     egui::Window::new("Composite Builds")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Composite Builds", is_light_theme());
             if builds.is_empty() {
                 ui.label(
                     RichText::new("No included builds in settings.gradle(.kts).")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else {
                 for line in crate::compositebuild::import_summary(&builds).lines() {
@@ -20536,11 +22175,14 @@ fn source_roots_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut close = false;
     egui::Window::new("Source Roots")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Source Roots", is_light_theme());
             ui.label(
                 RichText::new(crate::sourceroots::summary(&studio.source_roots)).size(FONT_CAPTION),
             );
@@ -20581,11 +22223,14 @@ fn getters_setters_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut action: Option<(bool, bool)> = None;
     let mut close = false;
     egui::Window::new("Generate Getters and Setters")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Generate Getters and Setters", is_light_theme());
             egui::ScrollArea::vertical()
                 .max_height(300.0)
                 .show(ui, |ui| {
@@ -20648,11 +22293,14 @@ fn safe_delete_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .map(|scan| scan.summary())
         .unwrap_or_else(|| crate::safedelete::report(&usages));
     egui::Window::new("Safe Delete")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Safe Delete", is_light_theme());
             let (headline, color) = match verdict {
                 Some(crate::safedelete::DeleteVerdict::Used) => (
                     format!(
@@ -20699,12 +22347,15 @@ fn inline_var_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Inline Variable")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("Variable").size(FONT_CAPTION).color(MUTED));
+            crate::ui::modal_title_row(ui, "Inline Variable", is_light_theme());
+            ui.label(RichText::new("Variable").size(FONT_CAPTION).color(c_muted()));
             ui.text_edit_singleline(&mut studio.inline_var_name);
             ui.horizontal(|ui| {
                 if ui.button("Inline").clicked() {
@@ -20732,15 +22383,18 @@ fn introduce_var_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Introduce Variable")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Introduce Variable", is_light_theme());
             ui.label(
                 RichText::new("Variable name")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.text_edit_singleline(&mut studio.introduce_var_name);
             ui.horizontal(|ui| {
@@ -20770,33 +22424,36 @@ fn extract_method_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Extract Method")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("Method name").size(FONT_CAPTION).color(MUTED));
+            crate::ui::modal_title_row(ui, "Extract Method", is_light_theme());
+            ui.label(RichText::new("Method name").size(FONT_CAPTION).color(c_muted()));
             ui.text_edit_singleline(&mut studio.extract_method_name);
             if let Some(preview) = studio.extract_method_preview() {
                 ui.add_space(4.0);
                 match preview {
                     Ok(extraction) => {
-                        ui.label(RichText::new("Preview").size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new("Preview").size(FONT_CAPTION).color(c_muted()));
                         ui.label(
                             RichText::new(&extraction.call)
                                 .monospace()
                                 .size(FONT_CAPTION)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                         ui.label(
                             RichText::new(&extraction.method)
                                 .monospace()
                                 .size(FONT_CAPTION)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                     }
                     Err(reason) => {
-                        ui.label(RichText::new(reason).size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new(reason).size(FONT_CAPTION).color(c_muted()));
                     }
                 }
             }
@@ -20829,13 +22486,16 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let plan = studio.move_class_plan.clone();
     egui::Window::new("Move Class")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(480.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Move Class", is_light_theme());
             ui.horizontal(|ui| {
-                let caption = ui.label(RichText::new("Type").size(FONT_CAPTION).color(MUTED));
+                let caption = ui.label(RichText::new("Type").size(FONT_CAPTION).color(c_muted()));
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut studio.move_class_type)
                         .desired_width(200.0),
@@ -20847,7 +22507,7 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             ui.horizontal(|ui| {
-                let a11y_label_159 = ui.label(RichText::new("Target package").size(FONT_CAPTION).color(MUTED));
+                let a11y_label_159 = ui.label(RichText::new("Target package").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.move_class_target)
                         .desired_width(260.0)
@@ -20858,7 +22518,7 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("{} -> {}", plan.source, plan.target))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 egui::ScrollArea::vertical()
                     .max_height(220.0)
@@ -20867,7 +22527,7 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new(format!("{}:{}", edit.path, edit.line))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                             ui.label(
                                 RichText::new(format!("- {}", edit.before))
@@ -20900,7 +22560,7 @@ fn move_class_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         "Move Class needs a Kotlin language server; the name-only plan is previewed but never applied.",
                     )
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
         });
@@ -20928,13 +22588,16 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut close = false;
     let count = studio.change_signature_preview.len();
     egui::Window::new("Change Signature")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Change Signature", is_light_theme());
             ui.horizontal(|ui| {
-                let caption = ui.label(RichText::new("Method").size(FONT_CAPTION).color(MUTED));
+                let caption = ui.label(RichText::new("Method").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut studio.change_signature_method)
@@ -20949,7 +22612,7 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_160 =
-                    ui.label(RichText::new("Parameter").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Parameter").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.change_signature_param)
                         .desired_width(220.0)
@@ -20959,7 +22622,7 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_161 =
-                    ui.label(RichText::new("Index").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Index").size(FONT_CAPTION).color(c_muted()));
                 let index = ui
                     .add(egui::Slider::new(
                         &mut studio.change_signature_index,
@@ -20976,7 +22639,7 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("empty parameter removes the index")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             });
             ui.horizontal(|ui| {
@@ -20994,7 +22657,7 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("{count} call site(s)"))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 egui::ScrollArea::vertical()
                     .max_height(240.0)
@@ -21003,7 +22666,7 @@ fn change_signature_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new(format!("{}:{}", site.path, site.line))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                             ui.label(
                                 RichText::new(format!("- {}", site.before))
@@ -21040,12 +22703,15 @@ fn rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Rename Symbol")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            let a11y_label_213 = ui.label(RichText::new("New name").size(FONT_CAPTION).color(MUTED));
+            crate::ui::modal_title_row(ui, "Rename Symbol", is_light_theme());
+            let a11y_label_213 = ui.label(RichText::new("New name").size(FONT_CAPTION).color(c_muted()));
             let response = ui
                 .text_edit_singleline(&mut studio.rename_query)
                 .labelled_by(a11y_label_213.id);
@@ -21071,7 +22737,7 @@ fn rename_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         "Rename needs a Kotlin language server; no textual rewrite is performed without it.",
                     )
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
         });
@@ -21095,16 +22761,19 @@ fn signature_popup(ui: &mut egui::Ui, studio: &mut Studio) {
     let signature = help.signatures.get(active).cloned().unwrap_or_default();
     let mut close = false;
     egui::Window::new("Parameter Info")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -40.0))
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Parameter Info", is_light_theme());
             ui.label(
                 RichText::new(signature)
                     .monospace()
                     .size(FONT_LABEL)
-                    .color(TEXT),
+                    .color(c_text()),
             );
             if let Some(parameter) = help.active_parameter {
                 ui.label(
@@ -21121,7 +22790,7 @@ fn signature_popup(ui: &mut egui::Ui, studio: &mut Studio) {
                         help.signatures.len()
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             if ui.button("Close").clicked() {
@@ -21142,19 +22811,16 @@ fn symbol_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen: Option<usize> = None;
     let mut request = false;
     egui::Window::new("Go to Symbol")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Go to Symbol", "", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.symbols_query)
                     .id(ui.make_persistent_id("symbol-search-field"))
@@ -21188,7 +22854,7 @@ fn symbol_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("Enter searches, then opens the selected hit")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.separator();
             egui::ScrollArea::vertical()
@@ -21199,7 +22865,7 @@ fn symbol_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Type a name and press Enter")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, symbol) in studio.symbols_results.iter().enumerate() {
@@ -21252,11 +22918,14 @@ fn implementation_picker(ui: &mut egui::Ui, studio: &mut Studio) {
         .collect();
     let mut chosen = None;
     egui::Window::new("Choose Implementation")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Choose Implementation", is_light_theme());
             for (index, (type_name, method, path, line)) in sites.iter().enumerate() {
                 let label = format!("{type_name}  ·  {method}");
                 if ui.selectable_label(false, label).clicked() {
@@ -21265,7 +22934,7 @@ fn implementation_picker(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("{path}:{line}"))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
         });
@@ -21286,15 +22955,18 @@ fn definition_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     };
     let mut close = false;
     egui::Window::new("Quick Definition")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Quick Definition", is_light_theme());
             ui.label(
                 RichText::new(format!("{}:{}", preview.path, preview.line))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .max_height(320.0)
@@ -21319,23 +22991,20 @@ fn bookmarks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen = None;
     let bookmarks = studio.bookmarks.clone();
     egui::Window::new("Bookmarks")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Bookmarks", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("F11 toggles a bookmark on the caret's line")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.separator();
             egui::ScrollArea::vertical()
@@ -21346,7 +23015,7 @@ fn bookmarks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No bookmarks")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, bookmark) in bookmarks.iter().enumerate() {
@@ -21377,11 +23046,14 @@ fn goto_line_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut apply = false;
     let mut close = false;
     egui::Window::new("Go to Line")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(260.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Go to Line", is_light_theme());
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.goto_line_query)
                     .id(ui.make_persistent_id("goto-line-field"))
@@ -21422,23 +23094,20 @@ fn local_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut restore = None;
     let mut diff = None;
     egui::Window::new("Local History")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Local History", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("Revisions are stored when a file is overwritten by a save.")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.separator();
             egui::ScrollArea::vertical()
@@ -21449,7 +23118,7 @@ fn local_history_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No saved revisions for this file")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, entry) in entries.iter().enumerate() {
@@ -21495,19 +23164,16 @@ fn recent_locations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen = None;
     egui::Window::new("Recent Locations")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Recent Locations", "", is_light_theme()) {
+                open = false;
+            }
             ui.separator();
             egui::ScrollArea::vertical()
                 .max_height(320.0)
@@ -21517,7 +23183,7 @@ fn recent_locations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No recent locations")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, (path, line)) in entries.iter().enumerate() {
@@ -21550,15 +23216,18 @@ fn new_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut create = false;
     let mut close = false;
     egui::Window::new("New File")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "New File", is_light_theme());
             let a11y_label_162 = ui.label(
                 RichText::new("Path relative to the project root")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let response = ui
                 .add(
@@ -21600,15 +23269,18 @@ fn new_module_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut enter = false;
     let mut close = false;
     egui::Window::new("New Module")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "New Module", is_light_theme());
             ui.label(
                 RichText::new("Android library module")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.horizontal(|ui| {
                 let a11y_label_163 = ui.label(RichText::new("Module name").size(FONT_CAPTION));
@@ -21670,17 +23342,20 @@ fn delete_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut delete = false;
     let mut close = false;
     egui::Window::new("Delete File")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(360.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Delete File", is_light_theme());
             ui.label(
                 RichText::new(format!(
                     "Delete {name}? The file can be restored from the command palette until another file is deleted or the app closes."
                 ))
                     .size(FONT_CAPTION)
-                    .color(TEXT),
+                    .color(c_text()),
             );
             ui.horizontal(|ui| {
                 if ui.button("Delete").clicked() {
@@ -21713,11 +23388,14 @@ fn surround_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen = None;
     let mut close = false;
     egui::Window::new("Surround With")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(320.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Surround With", is_light_theme());
             for (index, label) in &templates {
                 if ui.selectable_label(false, *label).clicked() {
                     chosen = Some(*index);
@@ -21747,25 +23425,29 @@ fn review_checks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut copy_url: Option<String> = None;
     egui::Window::new("Review Checks")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Review Checks", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 let a11y_label_166 =
-                    ui.label(RichText::new("Revision").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Revision").size(FONT_BADGE).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.review_revision).desired_width(90.0))
                     .labelled_by(a11y_label_166.id);
                 let a11y_label_167 =
-                    ui.label(RichText::new("Remote").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Remote").size(FONT_BADGE).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.review_remote).desired_width(180.0))
                     .labelled_by(a11y_label_167.id);
             });
             ui.label(
                 RichText::new(review.summary())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             if !review.provider().is_empty() {
                 ui.horizontal(|ui| {
@@ -21775,7 +23457,7 @@ fn review_checks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .size(FONT_BADGE)
                             .color(ACCENT),
                     );
-                    if ui.small_button("Copy provider page").clicked() {
+                    if pill_btn(ui, "Copy provider page").clicked() {
                         copy_url = Some(review.provider());
                     }
                 });
@@ -21783,7 +23465,7 @@ fn review_checks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_168 = ui.label(
                 RichText::new("Paste the provider's check lines (name status [log url]):")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.review_text)
@@ -21798,14 +23480,14 @@ fn review_checks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     let color = match check.status.as_str() {
                         "pass" => RUN_GREEN,
                         "fail" => ERROR,
-                        "skipped" => MUTED,
+                        "skipped" => c_muted(),
                         _ => ACCENT,
                     };
                     ui.label(
                         RichText::new(&check.name)
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
                     ui.label(RichText::new(&check.status).size(FONT_BADGE).color(color));
                     match review.check_url(&check.name) {
@@ -21814,20 +23496,20 @@ fn review_checks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 RichText::new(&url)
                                     .monospace()
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
-                            if ui.small_button("Copy").clicked() {
+                            if pill_btn(ui, "Copy").clicked() {
                                 copy_url = Some(url);
                             }
                         }
                         None => {
-                            ui.label(RichText::new("no log").size(FONT_BADGE).color(MUTED));
+                            ui.label(RichText::new("no log").size(FONT_BADGE).color(c_muted()));
                         }
                     }
                 });
             }
             if let Some(note) = studio.review_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
         });
     if let Some(url) = copy_url {
@@ -21847,32 +23529,36 @@ fn ignore_rules_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut add = false;
     let mut cancel = false;
     egui::Window::new(format!("Add to Ignore Rules - {}", studio.ignore_path))
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("Add to Ignore Rules - {}", studio.ignore_path), "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new(format!("rule: {}", plan.pattern))
                     .monospace()
                     .size(FONT_CAPTION)
-                    .color(TEXT),
+                    .color(c_text()),
             );
             ui.label(
                 RichText::new(format!("kind: {}", plan.kind))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.label(
                 RichText::new(plan.summary())
                     .size(FONT_BADGE)
-                    .color(if plan.is_noop() { MUTED } else { RUN_GREEN }),
+                    .color(if plan.is_noop() { c_muted() } else { RUN_GREEN }),
             );
             if let Some(rule) = &plan.covered_by {
                 ui.label(
                     RichText::new(format!("Existing rule {rule} already matches this path."))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -21882,7 +23568,7 @@ fn ignore_rules_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 {
                     add = true;
                 }
-                if ui.small_button("Cancel").clicked() {
+                if pill_btn(ui, "Cancel").clicked() {
                     cancel = true;
                 }
             });
@@ -21904,20 +23590,17 @@ fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     };
     let mut open = true;
     egui::Window::new("Diff")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(760.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new(&view.title).size(FONT_BADGE).color(MUTED));
+            if crate::ui::modal_header(ui, "Diff", "", is_light_theme()) {
+                open = false;
+            }
+            ui.label(RichText::new(&view.title).size(FONT_BADGE).color(c_muted()));
             if let Some(path) = view.title.strip_prefix("git diff - ").map(str::to_string) {
                 if ui
                     .small_button("Revert Lines…")
@@ -21957,7 +23640,7 @@ fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             if let Some(merge_path) = view.title.strip_prefix("git diff - ").map(str::to_string) {
                 ui.horizontal(|ui| {
-                    if ui.small_button("Prepare Merge Tool").clicked() {
+                    if pill_btn(ui, "Prepare Merge Tool").clicked() {
                         if let Err(message) = studio.open_external_merge(&merge_path) {
                             studio.merge_tool_note = Some(message);
                         }
@@ -21986,7 +23669,7 @@ fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                 });
                 if let Some(note) = studio.merge_tool_note.clone() {
-                    ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
                 }
             }
             let collapse_id = ui.make_persistent_id("diff-collapse-context");
@@ -22070,7 +23753,7 @@ fn diff_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             continue;
                         }
                         let (marker, color) = match line.kind {
-                            crate::diff::DiffKind::Equal => (" ", TEXT),
+                            crate::diff::DiffKind::Equal => (" ", c_text()),
                             crate::diff::DiffKind::Insert => ("+", RUN_GREEN),
                             crate::diff::DiffKind::Delete => ("-", ERROR),
                         };
@@ -22107,16 +23790,20 @@ fn revert_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut select_all: Option<usize> = None;
     let mut clear: Option<usize> = None;
     egui::Window::new(format!("Revert Lines - {}", session.path()))
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("Revert Lines - {}", session.path()), "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new(session.summary())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .id_salt("revert-hunks")
@@ -22131,10 +23818,10 @@ fn revert_window(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .size(FONT_BADGE)
                                     .color(ACCENT),
                             );
-                            if ui.small_button("All").clicked() {
+                            if pill_btn(ui, "All").clicked() {
                                 select_all = Some(hunk_index);
                             }
-                            if ui.small_button("Clear").clicked() {
+                            if pill_btn(ui, "Clear").clicked() {
                                 clear = Some(hunk_index);
                             }
                         });
@@ -22144,7 +23831,7 @@ fn revert_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             let (color, changed) = match marker {
                                 '+' => (RUN_GREEN, true),
                                 '-' => (ERROR, true),
-                                _ => (MUTED, false),
+                                _ => (c_muted(), false),
                             };
                             let label = RichText::new(format!("{marker} {body}"))
                                 .monospace()
@@ -22180,7 +23867,7 @@ fn revert_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 {
                     apply = true;
                 }
-                if ui.small_button("Cancel").clicked() {
+                if pill_btn(ui, "Cancel").clicked() {
                     cancel = true;
                 }
             });
@@ -22214,19 +23901,16 @@ fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen: Option<usize> = None;
     let mut generated_chosen: Option<String> = None;
     egui::Window::new("Go to Class")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(540.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Go to Class", "", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.class_search_query)
                     .id(ui.make_persistent_id("class-search-field"))
@@ -22237,7 +23921,7 @@ fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 response.request_focus();
                 studio.class_search_focus = false;
             }
-            ui.label(RichText::new("Ctrl+N").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Ctrl+N").size(FONT_BADGE).color(c_muted()));
             ui.separator();
             let results = studio.class_search_results();
             // Generated sources live under build/, which the symbol index does
@@ -22256,7 +23940,7 @@ fn class_search_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No matching symbols")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, declaration) in results.iter().enumerate() {
@@ -22326,19 +24010,16 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open_local: Option<String> = None;
     let mut open = true;
     egui::Window::new("Markdown Preview")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Markdown Preview", "", is_light_theme()) {
+                open = false;
+            }
             egui::ScrollArea::vertical()
                 .max_height(520.0)
                 .auto_shrink([false, false])
@@ -22347,7 +24028,7 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Empty document")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for block in &blocks {
@@ -22360,13 +24041,13 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     _ => 13.0,
                                 };
                                 ui.add_space(4.0);
-                                ui.label(RichText::new(&block.text).font(bold(size)).color(BRIGHT));
+                                ui.label(RichText::new(&block.text).font(bold(size)).color(c_bright()));
                             }
                             crate::markdown::BlockKind::Paragraph => {
                                 ui.label(
                                     RichText::new(crate::htmlentities::decode(&block.text))
                                         .size(FONT_CAPTION)
-                                        .color(TEXT),
+                                        .color(c_text()),
                                 );
                                 ui.add_space(4.0);
                             }
@@ -22377,7 +24058,7 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         crate::htmlentities::decode(&block.text)
                                     ))
                                     .size(FONT_CAPTION)
-                                    .color(TEXT),
+                                    .color(c_text()),
                                 );
                             }
                             crate::markdown::BlockKind::Quote => {
@@ -22388,7 +24069,7 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     ))
                                     .size(FONT_CAPTION)
                                     .italics()
-                                    .color(MUTED),
+                                    .color(c_muted()),
                                 );
                             }
                             crate::markdown::BlockKind::Code => {
@@ -22425,7 +24106,7 @@ fn markdown_preview_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     }
                                 }
                                 None => {
-                                    ui.label(RichText::new(text).size(FONT_BADGE).color(MUTED));
+                                    ui.label(RichText::new(text).size(FONT_BADGE).color(c_muted()));
                                 }
                             }
                         }
@@ -22447,11 +24128,15 @@ fn seam_lint_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Nine-patch seams")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(440.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Nine-patch seams", "", is_light_theme()) {
+                open = false;
+            }
             let border_hint = ui.label("WxH then black border pixels, e.g. 9x9 2,0 3,0 0,4");
             ui.text_edit_singleline(&mut studio.seam_border)
                 .labelled_by(border_hint.id);
@@ -22474,13 +24159,16 @@ fn signing_alias_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut refresh = false;
     let mut close = false;
     egui::Window::new("Signing Alias")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Signing Alias", is_light_theme());
             let a11y_label_169 =
-                ui.label(RichText::new("Keystore").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("Keystore").size(FONT_CAPTION).color(c_muted()));
             ui.add(
                 egui::TextEdit::singleline(&mut studio.signing_alias_store)
                     .hint_text("release.jks")
@@ -22492,16 +24180,16 @@ fn signing_alias_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(studio.signing_alias_command())
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
-                if ui.small_button("Copy").clicked() {
+                if pill_btn(ui, "Copy").clicked() {
                     ui.ctx().copy_text(studio.signing_alias_command());
                 }
             });
             let a11y_label_170 = ui.label(
                 RichText::new("keytool -list -v output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.signing_alias_listing)
@@ -22512,7 +24200,7 @@ fn signing_alias_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_170.id);
             if !studio.signing_alias_available.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Alias").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Alias").size(FONT_CAPTION).color(c_muted()));
                     let combo_a11y_4 = egui::ComboBox::from_id_salt("signing-alias")
                         .selected_text(studio.signing_alias_selected.clone())
                         .show_ui(ui, |ui| {
@@ -22565,6 +24253,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Settings")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(860.0_f32.min(max_dialog.x.max(320.0)))
@@ -22573,9 +24262,16 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .max_width(max_dialog.x.max(320.0))
         .max_height(max_dialog.y.max(320.0))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
         .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(
+                ui,
+                "Settings",
+                "Appearance, editor, keymap, toolchains & portable configuration",
+                is_light_theme(),
+            ) {
+                open = false;
+            }
             let search_id = ui.make_persistent_id("settings-search");
             let seen_id = ui.make_persistent_id("settings-search-seen");
             let nav_id = ui.make_persistent_id("settings-nav-section");
@@ -22611,16 +24307,18 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.horizontal_top(|ui| {
                 // Left navigation sidebar: implemented categories only.
                 let side = egui::Frame::NONE
-                    .fill(HEADER)
-                    .corner_radius(CornerRadius::same(RADIUS_MD))
+                    .fill(c_header())
+                    .stroke(Stroke::new(1.0, c_border()))
+                    .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(SPACE_SM as i8));
                 side.show(ui, |ui| {
                     ui.set_width(168.0);
-                    ui.set_min_height(520.0);
+                    ui.set_max_width(168.0);
+                    ui.set_min_height((max_dialog.y - 140.0).clamp(240.0, 480.0));
                     ui.label(
                         RichText::new("Categories")
                             .font(bold(FONT_BADGE))
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.add_space(SPACE_SM);
                     let nav_items = [
@@ -22642,7 +24340,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
                 ui.add_space(SPACE_MD);
                 ui.vertical(|ui| {
-                    ui.set_min_width(600.0);
+                    ui.set_min_width(420.0);
                     dialog_header(
                         ui,
                         "Customize Rust Studio",
@@ -22650,18 +24348,18 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     );
                     ui.horizontal(|ui| {
                         let caption = ui.label(
-                            RichText::new("Search").size(FONT_LABEL).color(MUTED),
+                            RichText::new("Search").size(FONT_LABEL).color(c_muted()),
                         );
                         ui.add(
                             egui::TextEdit::singleline(&mut search)
                                 .hint_text("font size, zoom, wrap...")
                                 .frame(
                                     egui::Frame::NONE
-                                        .fill(FIELD)
+                                        .fill(c_field())
                                         .corner_radius(CornerRadius::same(RADIUS_MD))
                                         .inner_margin(Margin::symmetric(9, 6)),
                                 )
-                                .text_color(BRIGHT)
+                                .text_color(c_bright())
                                 .desired_width(f32::INFINITY),
                         )
                         .labelled_by(caption.id);
@@ -22675,7 +24373,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             let editor_heading = ui.label(
                                 RichText::new("Editor")
                                     .font(bold(FONT_SECTION))
-                                    .color(BRIGHT),
+                                    .color(c_bright()),
                             );
                             if nav_request == Some(2) {
                                 editor_heading.scroll_to_me(Some(egui::Align::TOP));
@@ -22705,14 +24403,14 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.ctx().set_zoom_factor(zoom);
                     }
                     land(response);
-                    ui.label(RichText::new(zoom_percent(zoom)).size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new(zoom_percent(zoom)).size(FONT_BADGE).color(c_muted()));
                 });
                 ui.label(
                     RichText::new(
                         "Menus and tool panels scale; the editor font size stays as set.",
                     )
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             if matches("Tab size") {
@@ -22738,7 +24436,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_174 = ui.label(
                     RichText::new("File associations")
                         .font(bold(FONT_LABEL))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 let ext_id = ui.make_persistent_id("assoc-extension");
                 let editor_id = ui.make_persistent_id("assoc-editor");
@@ -22754,13 +24452,13 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.add(
                         egui::TextEdit::singleline(&mut extension)
                             .hint_text("extension")
-                            .desired_width(70.0),
+                            .desired_width(96.0),
                     )
                     .labelled_by(a11y_label_174.id);
                     ui.add(
                         egui::TextEdit::singleline(&mut editor)
                             .hint_text("editor, e.g. xml")
-                            .desired_width(100.0),
+                            .desired_width(120.0),
                     );
                     if ui.button("Associate").clicked()
                         && !extension.trim().is_empty()
@@ -22780,9 +24478,9 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new(format!(".{extension} -> {editor}"))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
-                        if ui.small_button("Remove").clicked() {
+                        if pill_btn(ui, "Remove").clicked() {
                             studio.disassociate_file_type(&extension);
                         }
                     });
@@ -22794,60 +24492,6 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new("Method separators").size(FONT_CAPTION),
                 );
                 land(response);
-            }
-            if matches("File associations") {
-                let a11y_label_175 = ui.label(
-                    RichText::new("File associations")
-                        .font(bold(FONT_LABEL))
-                        .color(BRIGHT),
-                );
-                let ext_id = ui.make_persistent_id("assoc-extension");
-                let editor_id = ui.make_persistent_id("assoc-editor");
-                let mut extension: String = ui
-                    .ctx()
-                    .data(|data| data.get_temp(ext_id))
-                    .unwrap_or_default();
-                let mut editor: String = ui
-                    .ctx()
-                    .data(|data| data.get_temp(editor_id))
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut extension)
-                            .hint_text("extension")
-                            .desired_width(70.0),
-                    )
-                    .labelled_by(a11y_label_175.id);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor)
-                            .hint_text("editor, e.g. xml")
-                            .desired_width(100.0),
-                    );
-                    if ui.button("Associate").clicked()
-                        && !extension.trim().is_empty()
-                        && !editor.trim().is_empty()
-                    {
-                        studio.associate_file_type(extension.trim(), editor.trim());
-                        extension.clear();
-                        editor.clear();
-                    }
-                });
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(ext_id, extension);
-                    data.insert_temp(editor_id, editor);
-                });
-                for (extension, editor) in studio.file_associations.clone() {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!(".{extension} -> {editor}"))
-                                .size(FONT_BADGE)
-                                .color(MUTED),
-                        );
-                        if ui.small_button("Remove").clicked() {
-                            studio.disassociate_file_type(&extension);
-                        }
-                    });
-                }
             }
             if matches("Trim trailing whitespace") {
                 ui.checkbox(
@@ -22896,7 +24540,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
                 if high_contrast {
                     for line in high_contrast_cues() {
-                        ui.label(RichText::new(line).size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(line).size(FONT_BADGE).color(c_muted()));
                     }
                 }
             }
@@ -22910,7 +24554,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let keymap_heading = ui.label(
                 RichText::new("Keymap")
                     .font(bold(FONT_SECTION))
-                    .color(BRIGHT),
+                    .color(c_bright()),
             );
             if nav_request == Some(3) {
                 keymap_heading.scroll_to_me(Some(egui::Align::TOP));
@@ -22925,7 +24569,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .collect();
             let active_profile = studio.keymap.name.clone();
             ui.horizontal(|ui| {
-                let a11y_label_176 = ui.label(RichText::new("Profile").size(FONT_BADGE).color(MUTED));
+                let a11y_label_176 = ui.label(RichText::new("Profile").size(FONT_BADGE).color(c_muted()));
                 let combo_a11y_3 = egui::ComboBox::from_id_salt("keymap-profile")
                     .selected_text(active_profile.clone())
                     .show_ui(ui, |ui| {
@@ -22960,7 +24604,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_177 = ui.label(
                     RichText::new("Find action by shortcut")
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut chord_search)
@@ -22970,7 +24614,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 .labelled_by(a11y_label_177.id);
                 let bound = actions_for_chord(&studio.keymap.bindings, &chord_search);
                 let (text, color) = if chord_search.trim().is_empty() {
-                    (String::new(), MUTED)
+                    (String::new(), c_muted())
                 } else if bound.is_empty() {
                     ("Unbound".to_string(), WARNING)
                 } else {
@@ -23001,19 +24645,19 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(format!("{:<28} {}", action, chord))
                             .monospace()
                             .size(FONT_BADGE)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
-                    if ui.small_button("Rebind").clicked() {
+                    if pill_btn(ui, "Rebind").clicked() {
                         studio.keymap_edit_action = action.clone();
                         studio.keymap_edit_chord = chord.clone();
                     }
-                    if ui.small_button("Reset").clicked() {
+                    if pill_btn(ui, "Reset").clicked() {
                         studio.keymap_reset(action);
                     }
                 });
             }
             ui.horizontal(|ui| {
-                let a11y_label_178 = ui.label(RichText::new("Chord").size(FONT_BADGE).color(MUTED));
+                let a11y_label_178 = ui.label(RichText::new("Chord").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.keymap_edit_chord)
                         .desired_width(120.0)
@@ -23034,7 +24678,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("Editing: {}", studio.keymap_edit_action))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             for (chord, actions) in studio.keymap_conflicts() {
@@ -23051,7 +24695,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let portable_heading = ui.label(
                     RichText::new("Portable settings")
                         .font(bold(FONT_SECTION))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 if nav_request == Some(4) {
                     portable_heading.scroll_to_me(Some(egui::Align::TOP));
@@ -23062,7 +24706,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     .data(|data| data.get_temp(portable_path_id))
                     .unwrap_or_default();
                 ui.horizontal(|ui| {
-                    let a11y_label_179 = ui.label(RichText::new("File").size(FONT_BADGE).color(MUTED));
+                    let a11y_label_179 = ui.label(RichText::new("File").size(FONT_BADGE).color(c_muted()));
                     ui.add(
                         egui::TextEdit::singleline(&mut path)
                             .hint_text("settings.txt")
@@ -23090,7 +24734,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(portable_import_text(&keys))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 ui.ctx()
@@ -23103,7 +24747,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let monitor_heading = ui.label(
                     RichText::new("Monitor")
                         .font(bold(FONT_SECTION))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 if nav_request == Some(5) {
                     monitor_heading.scroll_to_me(Some(egui::Align::TOP));
@@ -23114,7 +24758,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(format!("Mode: {}", studio.performance_mode.name()))
                             .size(FONT_BADGE),
                     );
-                    if ui.small_button("Cycle").clicked() {
+                    if pill_btn(ui, "Cycle").clicked() {
                         studio.cycle_performance_mode();
                     }
                 });
@@ -23124,10 +24768,10 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         &studio.performance_settings,
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
                 for line in monitor_usage_text(&studio.resource_usage(), studio.active_workers()) {
-                    ui.label(RichText::new(line).size(FONT_BADGE).color(TEXT));
+                    ui.label(RichText::new(line).size(FONT_BADGE).color(c_text()));
                 }
                 let building = studio
                     .run
@@ -23142,7 +24786,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     );
                 }
                 if studio.suspended_services.is_empty() {
-                    ui.label(RichText::new("No paused functions.").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("No paused functions.").size(FONT_BADGE).color(c_muted()));
                 }
                 for service in studio.suspended_services.clone() {
                     ui.horizontal(|ui| {
@@ -23151,7 +24795,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .size(FONT_BADGE)
                                 .color(WARNING),
                         );
-                        if ui.small_button("Resume").clicked() {
+                        if pill_btn(ui, "Resume").clicked() {
                             studio.resume_service(service);
                         }
                     });
@@ -23160,7 +24804,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     if studio.suspended_services.contains(&service) {
                         continue;
                     }
-                    if ui.small_button(format!("Pause {service:?}")).clicked() {
+                    if pill_btn(ui, format!("Pause {service:?}")).clicked() {
                         if let Err(message) = studio.suspend_service(service) {
                             studio.banner = Some(Banner::Error(message));
                         }
@@ -23215,7 +24859,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     }
                     let summary: Option<String> = ui.ctx().data(|data| data.get_temp(summary_id));
                     if let Some(summary) = summary {
-                        ui.label(RichText::new(summary).size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(summary).size(FONT_BADGE).color(c_muted()));
                     }
                 }
             }
@@ -23227,7 +24871,7 @@ fn settings_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Changes apply immediately to the current workspace.")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
@@ -23304,23 +24948,20 @@ fn clipboard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen = None;
     let mut clear = false;
     egui::Window::new("Clipboard History")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Clipboard History", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("Ctrl+Shift+V - click an entry to paste it")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.separator();
             egui::ScrollArea::vertical()
@@ -23331,7 +24972,7 @@ fn clipboard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Nothing copied yet")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, entry) in entries.iter().enumerate() {
@@ -23377,15 +25018,18 @@ fn port_forward_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut remove: Option<u16> = None;
     let mut close = false;
     egui::Window::new("Port Forwards")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Port Forwards", is_light_theme());
             ui.label(
                 RichText::new("adb forward --list")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .max_height(160.0)
@@ -23400,7 +25044,7 @@ fn port_forward_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .monospace()
                                 .size(FONT_BADGE),
                             );
-                            if ui.small_button("Remove").clicked() {
+                            if pill_btn(ui, "Remove").clicked() {
                                 remove = Some(forward.local);
                             }
                         });
@@ -23412,7 +25056,7 @@ fn port_forward_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_180 = ui.label(
                 RichText::new("Add: serial local remote, one per line")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.portforward_targets)
@@ -23468,19 +25112,16 @@ fn gradle_tasks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut reload = false;
     let mut open_deprecations = false;
     egui::Window::new("Gradle Tasks")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Gradle Tasks", "", is_light_theme()) {
+                open = false;
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut studio.gradle_tasks_query)
                     .id(ui.make_persistent_id("gradle-task-filter"))
@@ -23497,7 +25138,7 @@ fn gradle_tasks_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("No tasks loaded")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.separator();
@@ -23554,15 +25195,18 @@ fn dependency_scope_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut explain = false;
     let mut close = false;
     egui::Window::new("Dependency Scope")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Dependency Scope", is_light_theme());
             let a11y_label_181 = ui.label(
                 RichText::new("dependencies { } block")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dependency_scope_script)
@@ -23575,7 +25219,7 @@ fn dependency_scope_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let a11y_label_182 = ui.label(
                     RichText::new("Module filter")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dependency_scope_module)
@@ -23597,7 +25241,7 @@ fn dependency_scope_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         studio.dependency_scope_exports.join(", ")
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {
@@ -23627,23 +25271,27 @@ fn dependencies_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut explain_scope = false;
     egui::Window::new("Dependencies")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Dependencies", "", is_light_theme()) {
+                open = false;
+            }
             if loading {
                 ui.label(
                     RichText::new("Loading dependency list…")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             } else if lines.is_empty() {
                 ui.label(
                     RichText::new("No dependencies found")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             egui::ScrollArea::vertical()
@@ -23655,7 +25303,7 @@ fn dependencies_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             RichText::new(line)
                                 .monospace()
                                 .size(FONT_CAPTION)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                     }
                 });
@@ -23683,15 +25331,18 @@ fn deprecation_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut parse_log = false;
     let mut close = false;
     egui::Window::new("Gradle Deprecations")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Gradle Deprecations", is_light_theme());
             let a11y_label_183 = ui.label(
                 RichText::new("Gradle output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.deprecation_log)
@@ -23703,7 +25354,7 @@ fn deprecation_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_184 = ui.label(
                 RichText::new("Plugin map (id=script path, one per line)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.deprecation_plugins)
@@ -23767,15 +25418,18 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut parse_dump = false;
     let mut close = false;
     egui::Window::new("DEX Inspector")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "DEX Inspector", is_light_theme());
             let dump_label = ui.label(
                 RichText::new("dexdump -d output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dex_dump)
@@ -23787,7 +25441,7 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let mapping_label = ui.label(
                 RichText::new("ProGuard/R8 mapping (optional)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.dex_mapping)
@@ -23800,7 +25454,7 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let filter_label = ui.label(
                     RichText::new("Class filter")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(egui::TextEdit::singleline(&mut studio.dex_query).desired_width(220.0))
                     .labelled_by(filter_label.id);
@@ -23809,7 +25463,7 @@ fn dex_inspector_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 let constant_label = ui.label(
                     RichText::new("Known constant")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.dex_export_constant)
@@ -23878,19 +25532,16 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut extract = false;
     egui::Window::new(format!("APK Analyzer - {title}"))
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("APK Analyzer - {title}"), "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new(format!(
                     "{} entries - {} bytes uncompressed",
@@ -23898,12 +25549,12 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     total
                 ))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.label(
                 RichText::new(crate::sizecolumns::summary(&size_rows))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             if ui
                 .button("Inspect manifest")
@@ -23916,25 +25567,21 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&studio.apk_page_alignment)
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             let groups = crate::apkentries::by_component(&entries);
-            egui::CollapsingHeader::new(RichText::new("By component").font(bold(FONT_CAPTION)))
-                .default_open(true)
-                .show(ui, |ui| {
-                    for group in &groups {
-                        ui.label(
-                            RichText::new(component_line(group, total))
-                                .monospace()
-                                .size(FONT_BADGE)
-                                .color(TEXT),
-                        );
-                    }
-                });
-            egui::CollapsingHeader::new(RichText::new("Size details").font(bold(FONT_CAPTION)))
-                .default_open(false)
-                .show(ui, |ui| {
+            crate::ui::collapsing_card(ui, "apk", "By component", true, is_light_theme(), |ui| {
+                for group in &groups {
+                    ui.label(
+                        RichText::new(component_line(group, total))
+                            .monospace()
+                            .size(FONT_BADGE)
+                            .color(c_text()),
+                    );
+                }
+            });
+            crate::ui::collapsing_card(ui, "apk", "Size details", false, is_light_theme(), |ui| {
                     let (compressed, uncompressed) = crate::apkentries::apk_totals(&entries);
                     ui.label(
                         RichText::new(format!(
@@ -23944,13 +25591,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             crate::byteunit::human(uncompressed.saturating_sub(compressed)),
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                     for row in crate::apkentries::compression_rows(&entries)
                         .iter()
                         .take(200)
                     {
-                        ui.label(RichText::new(row).monospace().size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new(row).monospace().size(FONT_BADGE).color(c_muted()));
                     }
                 });
             ui.horizontal(|ui| {
@@ -23991,18 +25638,18 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(format!("SHA-256 {}", share.sha256))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.label(
                     RichText::new(format!("Downloads: {}", studio.share_downloads()))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.separator();
             ui.horizontal(|ui| {
                 let a11y_label_185 =
-                    ui.label(RichText::new("Save entry").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Save entry").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.apk_extract_name)
                         .hint_text("classes.dex")
@@ -24014,7 +25661,7 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .hint_text("target path")
                         .desired_width(220.0),
                 );
-                if ui.small_button("Extract").clicked() {
+                if pill_btn(ui, "Extract").clicked() {
                     extract = true;
                 }
             });
@@ -24025,7 +25672,7 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let validate_label = ui.label(
                 RichText::new("bundletool validate output")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.bundle_validate_text)
@@ -24035,13 +25682,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             )
             .labelled_by(validate_label.id);
             ui.horizontal(|ui| {
-                if ui.small_button("Parse validation").clicked() {
+                if pill_btn(ui, "Parse validation").clicked() {
                     studio.parse_bundle_validation();
                 }
                 ui.label(
                     RichText::new(&studio.bundle_validate_message)
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             });
             for line in &studio.bundle_validate_report {
@@ -24066,7 +25713,7 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 RichText::new(format!("{:>12}", crate::byteunit::human(row.raw)))
                                     .monospace()
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                             ui.label(
                                 RichText::new(format!(
@@ -24075,13 +25722,13 @@ fn apk_analyzer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ))
                                 .monospace()
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                             );
                             ui.label(
                                 RichText::new(&row.path)
                                     .monospace()
                                     .size(FONT_CAPTION)
-                                    .color(TEXT),
+                                    .color(c_text()),
                             )
                             .on_hover_text(crate::sizecolumns::explain(row));
                         });
@@ -24106,13 +25753,16 @@ fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut lookup = false;
     let mut close = false;
     egui::Window::new("R8 Mapping")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "R8 Mapping", is_light_theme());
             let a11y_label_186 =
-                ui.label(RichText::new("mapping.txt").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("mapping.txt").size(FONT_CAPTION).color(c_muted()));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.r8_mapping_text)
                     .code_editor()
@@ -24123,7 +25773,7 @@ fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_187 = ui.label(
                 RichText::new("Obfuscated stack trace")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.r8_trace_text)
@@ -24137,7 +25787,7 @@ fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     retrace = true;
                 }
                 let a11y_label_188 =
-                    ui.label(RichText::new("Class").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Class").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.r8_class).desired_width(200.0))
                     .labelled_by(a11y_label_188.id);
                 if ui.button("Look up").clicked() {
@@ -24148,7 +25798,7 @@ fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_189 = ui.label(
                 RichText::new("R8 why-are-you-keeping")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.r8_why_text)
@@ -24159,7 +25809,7 @@ fn r8_mapping_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_189.id);
             ui.horizontal(|ui| {
                 let a11y_label_190 =
-                    ui.label(RichText::new("Class").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Class").size(FONT_CAPTION).color(c_muted()));
                 ui.add(egui::TextEdit::singleline(&mut studio.r8_why_class).desired_width(240.0))
                     .labelled_by(a11y_label_190.id);
                 if ui.button("Follow").clicked() {
@@ -24209,15 +25859,18 @@ fn bundle_targeting_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut explain = false;
     let mut close = false;
     egui::Window::new("Bundle Targeting")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(680.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Bundle Targeting", is_light_theme());
             let a11y_label_191 = ui.label(
                 RichText::new("Splits (one per line: name: condition ...)")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.bundle_target_splits)
@@ -24228,7 +25881,7 @@ fn bundle_targeting_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             .labelled_by(a11y_label_191.id);
             ui.horizontal(|ui| {
                 let a11y_label_192 =
-                    ui.label(RichText::new("Device A").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Device A").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.bundle_target_spec_a)
                         .desired_width(300.0),
@@ -24237,7 +25890,7 @@ fn bundle_targeting_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             });
             ui.horizontal(|ui| {
                 let a11y_label_193 =
-                    ui.label(RichText::new("Device B").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Device B").size(FONT_CAPTION).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut studio.bundle_target_spec_b)
                         .desired_width(300.0),
@@ -24289,20 +25942,22 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut remu_start = false;
     let mut remu_stop = false;
     egui::Window::new("Device Manager")
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
-        .default_width(640.0)
+        .default_width(660.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
-            ui.horizontal(|ui| {
+            if crate::ui::modal_header(
+                ui,
+                "Device Manager",
+                "Manage physical devices, emulators & REMU guests",
+                is_light_theme(),
+            ) {
+                open = false;
+            }
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Refresh").clicked() {
                     refresh = true;
                 }
@@ -24330,7 +25985,7 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(format!("SDK: {}", sdk.root.display()))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
                 (None, Some(error)) => {
@@ -24381,12 +26036,12 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .cloned()
                         .collect();
                     if physical.is_empty() {
-                        ui.label(RichText::new("None connected").size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new("None connected").size(FONT_CAPTION).color(c_muted()));
                     }
                     for device in physical {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&device.model).size(FONT_CAPTION).color(TEXT));
-                            ui.label(RichText::new(&device.serial).size(FONT_BADGE).color(MUTED));
+                            ui.label(RichText::new(&device.model).size(FONT_CAPTION).color(c_text()));
+                            ui.label(RichText::new(&device.serial).size(FONT_BADGE).color(c_muted()));
                             let (state, color) = device_state_label(device.state);
                             ui.label(RichText::new(state).size(FONT_BADGE).color(color));
                         });
@@ -24395,7 +26050,7 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(RichText::new("Virtual devices").font(bold(FONT_LABEL)));
                     let avds = studio.avd_names.clone();
                     if avds.is_empty() {
-                        ui.label(RichText::new("No AVDs installed").size(FONT_CAPTION).color(MUTED));
+                        ui.label(RichText::new("No AVDs installed").size(FONT_CAPTION).color(c_muted()));
                     }
                     for avd in avds {
                         if !filter.is_empty() && !avd.to_lowercase().contains(&filter) {
@@ -24409,7 +26064,7 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .find(|device| device.avd.as_deref() == Some(avd.as_str()))
                             .map(|device| device.serial.clone());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&avd).size(FONT_CAPTION).color(TEXT));
+                            ui.label(RichText::new(&avd).size(FONT_CAPTION).color(c_text()));
                             let (label, color) = match state {
                                 Some(crate::emulator::EmulatorState::Ready) => ("Ready", RUN_GREEN),
                                 Some(crate::emulator::EmulatorState::Starting)
@@ -24424,19 +26079,19 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 Some(crate::emulator::EmulatorState::Disconnected) => {
                                     ("Disconnected", ERROR)
                                 }
-                                Some(crate::emulator::EmulatorState::Stopped) => ("Stopped", MUTED),
+                                Some(crate::emulator::EmulatorState::Stopped) => ("Stopped", c_muted()),
                                 None if running => ("Running", RUN_GREEN),
-                                None => ("Stopped", MUTED),
+                                None => ("Stopped", c_muted()),
                             };
                             ui.label(RichText::new(label).size(FONT_BADGE).color(color));
                             if let Some(serial) = serial {
-                                ui.label(RichText::new(serial).size(FONT_BADGE).color(MUTED));
+                                ui.label(RichText::new(serial).size(FONT_BADGE).color(c_muted()));
                             }
                             if running {
-                                if ui.small_button("Stop").clicked() {
+                                if pill_btn(ui, "Stop").clicked() {
                                     stop = Some(avd.clone());
                                 }
-                            } else if ui.small_button("Launch").clicked() {
+                            } else if pill_btn(ui, "Launch").clicked() {
                                 launch = Some(avd.clone());
                             }
                         });
@@ -24457,26 +26112,26 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             Some(crate::emulator::EmulatorState::Stopping) => ("Stopping…", WARNING),
                             Some(crate::emulator::EmulatorState::Failed) => ("Failed", ERROR),
                             Some(crate::emulator::EmulatorState::Disconnected) => ("Disconnected", ERROR),
-                            Some(crate::emulator::EmulatorState::Stopped) => ("Stopped", MUTED),
-                            None => ("Not started", MUTED),
+                            Some(crate::emulator::EmulatorState::Stopped) => ("Stopped", c_muted()),
+                            None => ("Not started", c_muted()),
                         };
                         ui.label(RichText::new(label).size(FONT_BADGE).color(color));
                         if let Some(serial) = studio.remu_serial() {
-                            ui.label(RichText::new(serial).size(FONT_BADGE).color(MUTED));
+                            ui.label(RichText::new(serial).size(FONT_BADGE).color(c_muted()));
                         }
                         ui.checkbox(&mut studio.remu_headless, "Headless")
                             .on_hover_text("Start REMU without its own window");
                         if remu_running {
-                            if ui.small_button("Stop REMU").clicked() {
+                            if pill_btn(ui, "Stop REMU").clicked() {
                                 remu_stop = true;
                             }
-                        } else if ui.small_button("Start REMU").clicked() {
+                        } else if pill_btn(ui, "Start REMU").clicked() {
                             remu_start = true;
                         }
                     });
                     if let Some(detail) = studio.remu_status_detail() {
                         ui.add(
-                            egui::Label::new(RichText::new(detail).size(FONT_BADGE).color(MUTED))
+                            egui::Label::new(RichText::new(detail).size(FONT_BADGE).color(c_muted()))
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                     }
@@ -24486,7 +26141,7 @@ fn device_manager_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 "remu.exe not found: build remu/target/release/remu.exe or set RUSTUDIO_REMU.",
                             )
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                         );
                     }
                 });
@@ -24532,7 +26187,7 @@ fn device_state_label(state: crate::devices::DeviceState) -> (&'static str, egui
         Offline => ("Offline", WARNING),
         Unauthorized => ("Unauthorized", ERROR),
         Booting => ("Booting", ACCENT),
-        Disconnected => ("Disconnected", MUTED),
+        Disconnected => ("Disconnected", c_muted()),
     }
 }
 
@@ -24546,25 +26201,22 @@ fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut qr_generate = false;
     let mut qr_pair = false;
     egui::Window::new("Pair Devices Using Wi-Fi")
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Pair Devices Using Wi-Fi", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new(
                     "On the device: Developer options > Wireless debugging > Pair device with pairing code.",
                 )
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -24593,7 +26245,7 @@ fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
             }
@@ -24656,7 +26308,7 @@ fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(format!("Service: {}", studio.qr_service))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 ui.label(
                     RichText::new(if studio.qr_ready {
@@ -24665,7 +26317,7 @@ fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         "Scan the code on the phone, then press Discover"
                     })
                     .size(FONT_BADGE)
-                    .color(if studio.qr_ready { RUN_GREEN } else { MUTED }),
+                    .color(if studio.qr_ready { RUN_GREEN } else { c_muted() }),
                 );
             }
             ui.separator();
@@ -24682,7 +26334,7 @@ fn wireless_pairing_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             });
             let (label, color) = match &studio.wireless_state {
-                crate::wireless::PairState::Idle => ("Idle", MUTED),
+                crate::wireless::PairState::Idle => ("Idle", c_muted()),
                 crate::wireless::PairState::Pairing => ("Pairing…", ACCENT),
                 crate::wireless::PairState::Paired => ("Paired", RUN_GREEN),
                 crate::wireless::PairState::Connecting => ("Connecting…", ACCENT),
@@ -24747,20 +26399,17 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut create = false;
     let mut refresh = false;
     egui::Window::new("Create Virtual Device")
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
-            let caption = ui.label(RichText::new("AVD name").size(FONT_CAPTION).color(MUTED));
+            if crate::ui::modal_header(ui, "Create Virtual Device", "", is_light_theme()) {
+                open = false;
+            }
+            let caption = ui.label(RichText::new("AVD name").size(FONT_CAPTION).color(c_muted()));
             let response = ui
                 .add(
                     egui::TextEdit::singleline(&mut studio.avd_wizard_name)
@@ -24776,10 +26425,10 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("System image")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("API").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("API").size(FONT_CAPTION).color(c_muted()));
                 let apis = crate::avd::api_levels(&studio.avd_wizard_images);
                 let api_combo = egui::ComboBox::from_id_salt("avd-wizard-api")
                     .selected_text(if studio.avd_wizard_api.is_empty() {
@@ -24796,7 +26445,7 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 api_combo.response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::accesskit::Role::ComboBox, true, "API")
                 });
-                ui.label(RichText::new("ABI").size(FONT_CAPTION).color(MUTED));
+                ui.label(RichText::new("ABI").size(FONT_CAPTION).color(c_muted()));
                 let abis = crate::avd::abis(&studio.avd_wizard_images, &studio.avd_wizard_api);
                 let abi_combo = egui::ComboBox::from_id_salt("avd-wizard-abi")
                     .selected_text(if studio.avd_wizard_abi.is_empty() {
@@ -24824,7 +26473,7 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     &studio.avd_wizard_abi,
                 ))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
             );
             let images: Vec<(usize, String)> = studio
                 .avd_wizard_images
@@ -24867,7 +26516,7 @@ fn avd_wizard_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("Hardware profile")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let profiles: Vec<(usize, String)> = studio
                 .avd_wizard_profiles
@@ -24964,16 +26613,20 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut line_action = None;
     let mut document_action: Option<u8> = None;
     egui::Window::new("Convert")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(320.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Convert", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("Applies to the selection, or to the whole file")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             for conversion in conversions {
                 if ui.selectable_label(false, conversion.label()).clicked() {
@@ -24981,7 +26634,7 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Lines").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Lines").size(FONT_BADGE).color(c_muted()));
             for (operation, label) in [
                 (crate::studio::LineOperation::TabsToSpaces, "Tabs to spaces"),
                 (crate::studio::LineOperation::SpacesToTabs, "Spaces to tabs"),
@@ -24997,7 +26650,7 @@ fn convert_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Documents").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Documents").size(FONT_BADGE).color(c_muted()));
             for (id, label) in [
                 (0u8, "Canonical JSON"),
                 (1, "Minify XML"),
@@ -25062,12 +26715,16 @@ fn live_templates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen: Option<&'static str> = None;
     let mut chosen_user: Option<usize> = None;
     egui::Window::new("Insert Live Template")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Insert Live Template", "", is_light_theme()) {
+                open = false;
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut studio.templates_query)
                     .id(ui.make_persistent_id("live-template-field"))
@@ -25084,7 +26741,7 @@ fn live_templates_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No matching template")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for template in matches {
@@ -25134,7 +26791,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let report = studio.vscode_import_report.clone();
     let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
     egui::Window::new("Import from VS Code")
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(760.0_f32.min(max_dialog.x.max(320.0)))
@@ -25145,22 +26802,29 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
-            ui.label(
-                RichText::new("Import from VS Code")
-                    .font(bold(FONT_DIALOG_TITLE))
-                    .color(BRIGHT),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Import from VS Code")
+                        .font(bold(FONT_DIALOG_TITLE))
+                        .color(c_bright()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("×").on_hover_text("Close").clicked() {
+                        open = false;
+                    }
+                });
+            });
             ui.add_space(2.0);
             ui.label(
                 RichText::new(
                     "Read settings.json, keybindings.json, snippets and extensions.json from a VS Code user folder. VS Code extension packages are never executed.",
                 )
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("User folder").size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new("User folder").size(FONT_BADGE).color(c_muted()));
                 ui.add(
                     egui::TextEdit::singleline(&mut path_edit)
                         .hint_text("%APPDATA%\\Code\\User")
@@ -25188,7 +26852,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
                 for warning in &plan.warnings {
                     ui.label(RichText::new(format!("Warning: {warning}")).size(FONT_BADGE).color(ERROR));
@@ -25203,7 +26867,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ),
                 );
                 for (key, value) in &plan.settings.applied {
-                    ui.label(RichText::new(format!("  {key} = {value}")).size(FONT_BADGE).color(TEXT));
+                    ui.label(RichText::new(format!("  {key} = {value}")).size(FONT_BADGE).color(c_text()));
                 }
                 if !plan.settings.skipped.is_empty() {
                     ui.label(
@@ -25212,7 +26876,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             plan.settings.skipped.join(", ")
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 ui.checkbox(
@@ -25230,7 +26894,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             binding.key, binding.action, binding.command
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
                 for skipped in &plan.keybindings.skipped {
@@ -25240,7 +26904,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             skipped.key, skipped.command, skipped.reason
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 ui.checkbox(
@@ -25258,7 +26922,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             snippet.name, snippet.prefix, snippet.source
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
                 ui.checkbox(
@@ -25283,7 +26947,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             }
                         ))
                         .size(FONT_BADGE)
-                        .color(TEXT),
+                        .color(c_text()),
                     );
                 }
                 for unsupported in &plan.extensions.unsupported {
@@ -25293,7 +26957,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             unsupported.vscode_id, unsupported.reason
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
             }
@@ -25302,7 +26966,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(report.summary())
                         .size(FONT_BADGE)
-                        .color(if report.errors.is_empty() { SUCCESS_TEXT } else { ERROR }),
+                        .color(if report.errors.is_empty() { c_success_text() } else { ERROR }),
                 );
             }
             ui.add_space(SPACE_SM);
@@ -25314,7 +26978,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         .font(bold(FONT_BODY))
                         .color(Color32::from_rgb(0x0C, 0x16, 0x26)),
                 )
-                .fill(if plan.is_some() { ACCENT } else { CHIP })
+                .fill(if plan.is_some() { ACCENT } else { c_chip() })
                 .corner_radius(CornerRadius::same(RADIUS_MD));
                 if ui.add_enabled(plan.is_some(), apply_button).clicked() {
                     apply = true;
@@ -25325,7 +26989,7 @@ fn vscode_import_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new("Portable settings import (JSON file) stays in Settings.")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             });
         });
@@ -25470,11 +27134,14 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let watch_id = egui::Id::unique("debugger-watch-expression");
     let watchpoint_id = egui::Id::unique("debugger-watchpoint-field");
     egui::Window::new("Debugger")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20.0, 80.0))
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Debugger", is_light_theme());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
@@ -25483,7 +27150,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         if dap { " · Dart DAP" } else { "" }
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
                 if ui
                     .add_enabled(controls.step, egui::Button::new("Step Over"))
@@ -25589,7 +27256,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
             if !threads.is_empty() {
                 let mut choose_thread = None;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Thread").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Thread").size(FONT_BADGE).color(c_muted()));
                     let combo = egui::ComboBox::from_id_salt("debug-thread")
                         .selected_text(
                             threads
@@ -25722,7 +27389,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
             // Watches: evaluate through the session API.
             ui.separator();
             ui.horizontal(|ui| {
-                let a11y_label_198 = ui.label(RichText::new("Watch").size(FONT_BADGE).color(MUTED));
+                let a11y_label_198 = ui.label(RichText::new("Watch").size(FONT_BADGE).color(c_muted()));
                 let mut expression: String = ui
                     .ctx()
                     .data(|data| data.get_temp(watch_id))
@@ -25768,7 +27435,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
             // Watchpoints: install field access/modification requests.
             ui.horizontal(|ui| {
                 let a11y_label_199 =
-                    ui.label(RichText::new("Watchpoint").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Watchpoint").size(FONT_BADGE).color(c_muted()));
                 let mut spec: String = ui
                     .ctx()
                     .data(|data| data.get_temp(watchpoint_id))
@@ -25805,7 +27472,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.separator();
             ui.horizontal(|ui| {
                 let a11y_label_200 =
-                    ui.label(RichText::new("Exception").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Exception").size(FONT_BADGE).color(c_muted()));
                 let class_id = egui::Id::unique("debugger-exception-class");
                 let policy_id = egui::Id::unique("debugger-exception-policy");
                 let mut class: String = ui
@@ -25892,7 +27559,7 @@ fn debugger_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         ))
                         .monospace()
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 if ui.button("Clear breakpoint requests").clicked() {
@@ -25916,12 +27583,16 @@ fn blame_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let lines = studio.blame_lines.clone();
     egui::Window::new("Git Blame")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Git Blame", "", is_light_theme()) {
+                open = false;
+            }
             egui::ScrollArea::vertical()
                 .max_height(420.0)
                 .auto_shrink([false, false])
@@ -25930,7 +27601,7 @@ fn blame_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No blame yet (is this a git repository?)")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for line in &lines {
@@ -25939,10 +27610,10 @@ fn blame_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 RichText::new(format!("{:>4}", line.line))
                                     .monospace()
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
-                            ui.label(RichText::new(&line.author).size(FONT_CAPTION).color(TEXT));
-                            ui.label(RichText::new(&line.summary).size(FONT_BADGE).color(MUTED));
+                            ui.label(RichText::new(&line.author).size(FONT_CAPTION).color(c_text()));
+                            ui.label(RichText::new(&line.summary).size(FONT_BADGE).color(c_muted()));
                         });
                     }
                 });
@@ -25961,21 +27632,25 @@ fn dircompare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         crate::dircompare::Session::new(&studio.dircompare_left, &studio.dircompare_right);
     let mut open = true;
     egui::Window::new("Compare Directories")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(620.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Compare Directories", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("One file per line: path size hash (from a tree walk)")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     let a11y_label_201 =
-                        ui.label(RichText::new("Left").size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new("Left").size(FONT_BADGE).color(c_muted()));
                     ui.add(
                         egui::TextEdit::multiline(&mut studio.dircompare_left)
                             .desired_rows(4)
@@ -25986,7 +27661,7 @@ fn dircompare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
                 ui.vertical(|ui| {
                     let a11y_label_202 =
-                        ui.label(RichText::new("Right").size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new("Right").size(FONT_BADGE).color(c_muted()));
                     ui.add(
                         egui::TextEdit::multiline(&mut studio.dircompare_right)
                             .desired_rows(4)
@@ -26021,7 +27696,7 @@ fn dircompare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(session.summary())
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             });
             egui::ScrollArea::vertical()
@@ -26034,12 +27709,12 @@ fn dircompare_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     for (path, kind) in filtered.visible() {
                         let color = match kind.as_str() {
                             "changed" => WARNING,
-                            "identical" => MUTED,
+                            "identical" => c_muted(),
                             "left-only" => ERROR,
                             _ => RUN_GREEN,
                         };
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(path).monospace().size(FONT_BADGE).color(TEXT));
+                            ui.label(RichText::new(path).monospace().size(FONT_BADGE).color(c_text()));
                             ui.label(RichText::new(kind).size(FONT_BADGE).color(color));
                         });
                     }
@@ -26058,12 +27733,16 @@ fn emoji_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen: Option<&'static str> = None;
     egui::Window::new("Emoji")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Emoji", "", is_light_theme()) {
+                open = false;
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut studio.emoji_query)
                     .id(ui.make_persistent_id("emoji-field"))
@@ -26106,15 +27785,19 @@ fn unified_toggle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let side = crate::unifiedtoggle::parse(&studio.unified_text);
     let mut open = true;
     egui::Window::new("Toggle Unified Diff")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Toggle Unified Diff", "", is_light_theme()) {
+                open = false;
+            }
             let a11y_label_203 = ui.label(
                 RichText::new("Rows: 12 old | 12 new  (or - for an absent side)")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut studio.unified_text)
@@ -26131,7 +27814,7 @@ fn unified_toggle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(crate::unifiedtoggle::summary(&side))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let output = if studio.unified_view {
                 let lines = crate::unifiedtoggle::unified_lines(&side);
@@ -26151,12 +27834,12 @@ fn unified_toggle_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             Some('+') => RUN_GREEN,
                             Some('-') => ERROR,
                             Some('@') => ACCENT,
-                            _ => TEXT,
+                            _ => c_text(),
                         };
                         ui.label(RichText::new(row).monospace().size(FONT_BADGE).color(color));
                     }
                 });
-            if ui.small_button("Copy").clicked() {
+            if pill_btn(ui, "Copy").clicked() {
                 ui.ctx().copy_text(output.join("\n"));
             }
         });
@@ -26174,12 +27857,16 @@ fn coverage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     };
     let mut open = true;
     egui::Window::new(format!("Coverage - {}", studio.coverage_title))
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("Coverage - {}", studio.coverage_title), "", is_light_theme()) {
+                open = false;
+            }
             let total = crate::coverage::percent(&report.line);
             ui.label(
                 RichText::new(format!(
@@ -26187,7 +27874,7 @@ fn coverage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     report.line.covered, report.line.missed
                 ))
                 .size(FONT_CAPTION)
-                .color(BRIGHT),
+                .color(c_bright()),
             );
             ui.separator();
             egui::ScrollArea::vertical()
@@ -26214,7 +27901,7 @@ fn coverage_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 RichText::new(&class.name)
                                     .monospace()
                                     .size(FONT_CAPTION)
-                                    .color(TEXT),
+                                    .color(c_text()),
                             );
                         });
                     }
@@ -26234,16 +27921,20 @@ fn line_filter_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut keep = false;
     let mut remove = false;
     egui::Window::new("Filter Lines")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Filter Lines", "", is_light_theme()) {
+                open = false;
+            }
             let a11y_label_204 = ui.label(
                 RichText::new("Applies to the selection, or the whole file")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let response = ui
                 .add(
@@ -26299,7 +27990,7 @@ fn layout_mode_bar(ui: &mut egui::Ui, studio: &mut Studio) {
             }
         }
         ui.separator();
-        ui.label(RichText::new("Layout editor").size(FONT_BADGE).color(MUTED));
+        ui.label(RichText::new("Layout editor").size(FONT_BADGE).color(c_muted()));
     });
     ui.separator();
 }
@@ -26458,11 +28149,15 @@ fn array_reorder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut movement: Option<(usize, usize)> = None;
     egui::Window::new("String array")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "String array", "", is_light_theme()) {
+                open = false;
+            }
             let items = studio.array_items();
             if items.is_empty() {
                 ui.label("Open a values file with a <string-array>.");
@@ -26474,10 +28169,10 @@ fn array_reorder_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     for (index, item) in items.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(format!("{index}: {item}"));
-                            if index > 0 && ui.small_button("Up").clicked() {
+                            if index > 0 && pill_btn(ui, "Up").clicked() {
                                 movement = Some((index, index - 1));
                             }
-                            if index + 1 < items.len() && ui.small_button("Down").clicked() {
+                            if index + 1 < items.len() && pill_btn(ui, "Down").clicked() {
                                 movement = Some((index, index + 1));
                             }
                         });
@@ -26700,11 +28395,15 @@ fn overlay_provenance_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Overlay provenance")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Overlay provenance", "", is_light_theme()) {
+                open = false;
+            }
             egui::Grid::new("overlay-provenance-grid")
                 .num_columns(2)
                 .show(ui, |ui| {
@@ -26757,11 +28456,15 @@ fn tile_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Bitmap tiling")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Bitmap tiling", "", is_light_theme()) {
+                open = false;
+            }
             egui::Grid::new("bitmap-tiling-grid")
                 .num_columns(2)
                 .show(ui, |ui| {
@@ -26800,11 +28503,15 @@ fn plural_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Plural quantity")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Plural quantity", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 ui.label("Quantity");
                 let combo_a11y_1 = egui::ComboBox::from_id_salt("plural-quantity")
@@ -26850,7 +28557,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("No XML elements found")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
         return;
     }
@@ -26862,7 +28569,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         .unwrap_or(false);
     ui.horizontal(|ui| {
         let profiles = crate::previewdevice::profiles();
-        let previous = ui.small_button("<");
+        let previous = pill_btn(ui, "<");
         previous.widget_info(|| {
             egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Previous device")
         });
@@ -26871,7 +28578,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 crate::previewdevice::previous(&profiles, &studio.preview_device);
         }
         ui.label(RichText::new(&studio.preview_device).size(FONT_BADGE));
-        let next = ui.small_button(">");
+        let next = pill_btn(ui, ">");
         next.widget_info(|| {
             egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "Next device")
         });
@@ -26923,13 +28630,13 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         .data(|data| data.get_temp(density_dpi_id))
         .unwrap_or_else(|| density.to_string());
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Value").size(FONT_BADGE).color(MUTED));
+        ui.label(RichText::new("Value").size(FONT_BADGE).color(c_muted()));
         ui.add(
             egui::TextEdit::singleline(&mut density_value)
                 .desired_width(70.0)
                 .hint_text("16dp"),
         );
-        ui.label(RichText::new("Density").size(FONT_BADGE).color(MUTED));
+        ui.label(RichText::new("Density").size(FONT_BADGE).color(c_muted()));
         ui.add(
             egui::TextEdit::singleline(&mut density_dpi)
                 .desired_width(60.0)
@@ -26937,7 +28644,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         );
         match density_line(&density_value, &density_dpi) {
             Ok(line) => {
-                ui.label(RichText::new(line).size(FONT_BADGE).color(TEXT));
+                ui.label(RichText::new(line).size(FONT_BADGE).color(c_text()));
             }
             Err(message) => {
                 ui.label(RichText::new(message).size(FONT_BADGE).color(ERROR));
@@ -27044,7 +28751,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             (draw_width as f32, draw_height as f32),
         ))
         .size(FONT_BADGE)
-        .color(MUTED),
+        .color(c_muted()),
     );
     if let Some(config) = &config {
         ui.label(
@@ -27057,7 +28764,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 config.resources.len()
             ))
             .size(FONT_BADGE)
-            .color(MUTED),
+            .color(c_muted()),
         );
     }
     let (rect, _) = ui.allocate_exact_size(
@@ -27086,7 +28793,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Align2::CENTER_CENTER,
             kind.label(),
             egui::FontId::monospace(8.0),
-            MUTED,
+            c_muted(),
         );
     }
     let mut preview_choice: Option<usize> = None;
@@ -27118,7 +28825,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             egui::Align2::LEFT_TOP,
             &item.label,
             egui::FontId::monospace(8.0),
-            TEXT,
+            c_text(),
         );
         let response = ui.interact(
             box_rect,
@@ -27136,7 +28843,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("Select a component")
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
     } else {
         let (tag, start) = studio
@@ -27147,7 +28854,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new(format!("Selected: {tag}"))
                 .size(FONT_BADGE)
-                .color(MUTED),
+                .color(c_muted()),
         );
         // Design-time text: tools:text wins over android:text, then a sample.
         let design_attrs: Vec<(String, String)> = studio
@@ -27170,7 +28877,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 crate::sampledata::resolve_text(&design_attrs, &tag)
             ))
             .size(FONT_BADGE)
-            .color(MUTED),
+            .color(c_muted()),
         );
         // Resolved value of a string reference while the reference is kept.
         let resolved_text: Option<String> = {
@@ -27191,7 +28898,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
         };
         // Data binding: variables and setter-type mismatches in this layout.
         for line in studio.databinding_report() {
-            ui.label(RichText::new(line).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(line).size(FONT_BADGE).color(c_muted()));
         }
         let properties = crate::layout_props::editable_for(&tag);
         let typed = crate::layout_props::typed_for(&tag);
@@ -27211,15 +28918,15 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                 _ => continue,
             };
             ui.horizontal(|ui| {
-                let caption = ui.label(RichText::new(property.label).size(FONT_BADGE).color(MUTED));
+                let caption = ui.label(RichText::new(property.label).size(FONT_BADGE).color(c_muted()));
                 let response = ui
                     .add(egui::TextEdit::singleline(buffer).desired_width(120.0))
                     .labelled_by(caption.id);
                 let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.small_button("Apply").clicked() || enter {
+                if pill_btn(ui, "Apply").clicked() || enter {
                     apply = Some((property.name, buffer.clone()));
                 }
-                if property.name == "android:id" && ui.small_button("Generate").clicked() {
+                if property.name == "android:id" && pill_btn(ui, "Generate").clicked() {
                     generate_id = true;
                 }
             });
@@ -27248,7 +28955,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(format!("= {resolved}"))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             }
@@ -27270,7 +28977,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             .data(|data| data.get_temp(new_value_id))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("New attribute").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("New attribute").size(FONT_BADGE).color(c_muted()));
             let attribute_picker = egui::ComboBox::from_id_salt("layout-new-attribute-picker")
                 .selected_text(&chosen)
                 .width(180.0)
@@ -27287,7 +28994,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     .hint_text("value")
                     .desired_width(110.0),
             );
-            if ui.small_button("Add").clicked() {
+            if pill_btn(ui, "Add").clicked() {
                 if let Err(message) = studio.apply_layout_attribute(&chosen, &new_value) {
                     studio.banner = Some(Banner::Error(message));
                 }
@@ -27311,7 +29018,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
             .data(|data| data.get_temp(value_id))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Margin side").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Margin side").size(FONT_BADGE).color(c_muted()));
             let side_combo = egui::ComboBox::from_id_salt("layout-margin-side-picker")
                 .selected_text(&side)
                 .width(110.0)
@@ -27328,7 +29035,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                     .hint_text("16dp")
                     .desired_width(90.0),
             );
-            if ui.small_button("Apply margin").clicked() {
+            if pill_btn(ui, "Apply margin").clicked() {
                 margin_apply = Some((side.clone(), value.clone()));
             }
         });
@@ -27362,7 +29069,7 @@ fn design_panel(ui: &mut egui::Ui, studio: &mut Studio) {
                         .size(FONT_BADGE)
                         .color(WARNING),
                 );
-                if ui.small_button("Declare").clicked() {
+                if pill_btn(ui, "Declare").clicked() {
                     if let Err(message) = studio.declare_missing_namespaces() {
                         studio.banner = Some(Banner::Error(message));
                     }
@@ -27511,16 +29218,20 @@ fn hex_view_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .unwrap_or_else(|| path.display().to_string());
     let mut open = true;
     egui::Window::new(format!("Hex - {name}"))
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("Hex - {name}"), "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new(path.display().to_string())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::both()
                 .max_height(520.0)
@@ -27530,7 +29241,7 @@ fn hex_view_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(text)
                             .monospace()
                             .size(FONT_CAPTION)
-                            .color(TEXT),
+                            .color(c_text()),
                     );
                 });
         });
@@ -27547,16 +29258,20 @@ fn json_path_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("JSON Path")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "JSON Path", "", is_light_theme()) {
+                open = false;
+            }
             let a11y_label_205 = ui.label(
                 RichText::new("RFC 6901 pointer, e.g. /dependencies/0/name")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let response = ui
                 .add(
@@ -27580,7 +29295,7 @@ fn json_path_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         RichText::new(&studio.json_path_result)
                             .monospace()
                             .size(FONT_CAPTION)
-                            .color(TEXT),
+                            .color(c_text()),
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
@@ -27599,11 +29314,15 @@ fn theme_explorer_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Theme inheritance")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Theme inheritance", "", is_light_theme()) {
+                open = false;
+            }
             egui::Grid::new("theme-explorer-grid")
                 .num_columns(2)
                 .show(ui, |ui| {
@@ -27638,12 +29357,16 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut enter = false;
     let rgb = crate::colorconv::hex_to_rgb(&studio.color_hex);
     egui::Window::new("Color")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(320.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Color", "", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.color_hex)
                     .desired_width(f32::INFINITY)
@@ -27673,7 +29396,7 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         hsv.v * 100.0
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
                 let background = crate::colorconv::Rgb {
                     r: 0x2B,
@@ -27699,7 +29422,7 @@ fn color_picker_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ] {
                     let color = crate::colorconv::hex_to_rgb(hex)
                         .map(|rgb| Color32::from_rgb(rgb.r, rgb.g, rgb.b))
-                        .unwrap_or(MUTED);
+                        .unwrap_or(c_muted());
                     let response = ui.add(
                         egui::Button::new(" ")
                             .fill(color)
@@ -27799,25 +29522,57 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen: Option<String> = None;
     let mut chosen_file: Option<String> = None;
     let mut chosen_symbol: Option<(String, usize)> = None;
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(48.0, 48.0);
+    if modal_backdrop(ui.ctx(), "command-palette-backdrop", true) {
+        open = false;
+    }
     egui::Window::new("Find Action")
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
-        .default_width(460.0)
+        .default_width(540.0_f32.min(max_dialog.x.max(300.0)))
+        .max_width(max_dialog.x.max(300.0))
+        .max_height(max_dialog.y.max(240.0))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(
+                ui,
+                "Find Action",
+                "Search commands, files & symbols across the project",
+                is_light_theme(),
+            ) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.command_palette_query)
                     .id(ui.make_persistent_id("command-palette-field"))
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(c_field())
+                            .stroke(Stroke::new(1.0, c_border()))
+                            .corner_radius(CornerRadius::same(RADIUS_MD))
+                            .inner_margin(Margin::symmetric(10, 6)),
+                    )
+                    .text_color(c_bright())
                     .desired_width(f32::INFINITY)
-                    .hint_text("Action name"),
+                    .hint_text("Search actions, files, and symbols…"),
             );
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    response.rect,
+                    CornerRadius::same(RADIUS_MD),
+                    Stroke::new(1.5, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if studio.command_palette_focus {
                 response.request_focus();
                 studio.command_palette_focus = false;
             }
+            ui.add_space(SPACE_SM);
             egui::ScrollArea::vertical()
-                .max_height(320.0)
+                .max_height((max_dialog.y - 120.0).clamp(180.0, 380.0))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for action in &matches {
@@ -27853,7 +29608,7 @@ fn command_palette_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             crate::search_everywhere::HitKind::Symbol => "Symbols",
                             crate::search_everywhere::HitKind::Action => "Actions",
                         };
-                        ui.label(RichText::new(title).font(bold(FONT_BADGE)).color(MUTED));
+                        ui.label(RichText::new(title).font(bold(FONT_BADGE)).color(c_muted()));
                         for hit in group {
                             if ui
                                 .selectable_label(false, &hit.label)
@@ -28040,7 +29795,7 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut reopen = false;
     let mut rerun = false;
     ui.horizontal(|ui| {
-        if ui.small_button("Load reports").clicked() {
+        if pill_btn(ui, "Load reports").clicked() {
             load = true;
         }
         let (passed, failed, skipped) = crate::testreport::totals(&studio.test_suites);
@@ -28049,7 +29804,7 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 "{passed} passed, {failed} failed, {skipped} skipped"
             ))
             .size(FONT_BADGE)
-            .color(MUTED),
+            .color(c_muted()),
         );
         let hide_id = ui.make_persistent_id("test-results-hide-passing");
         let ignored_id = ui.make_persistent_id("test-results-show-ignored");
@@ -28104,7 +29859,7 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
         .flatten();
     if !reports.is_empty() {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Exported runs").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Exported runs").size(FONT_BADGE).color(c_muted()));
             if ui
                 .add_enabled(chosen.is_some(), egui::Button::new("Reopen"))
                 .clicked()
@@ -28130,7 +29885,7 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 .unwrap_or_else(|| "none".to_string())
         ))
         .size(FONT_BADGE)
-        .color(MUTED),
+        .color(c_muted()),
     );
     // The chooser is a per-frame local, so remember it for the Reopen click.
     ui.ctx()
@@ -28210,7 +29965,7 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(&suite.name)
                         .font(bold(FONT_CAPTION))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 for case in &suite.cases {
                     if !visible_cases.contains(&crate::testreport::identity(case)) {
@@ -28230,14 +29985,14 @@ fn test_results_view(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new(crate::testreport::identity(case))
                                 .size(FONT_CAPTION)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                         ui.label(
                             RichText::new(crate::durationfmt::human(
                                 (case.duration_ms / 1000) as u32,
                             ))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                         );
                     });
                     // Every status is navigable: the declaration needs no
@@ -28438,23 +30193,20 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
         .selected
         .min(store.configurations.len().saturating_sub(1));
     egui::Window::new("Run Configurations")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Run Configurations", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(
                 RichText::new("Included project configurations")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             for index in 0..studio.configs.len() {
                 let config = studio.configs[index].clone();
@@ -28471,7 +30223,7 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             let a11y_label_206 = ui.label(
                 RichText::new("Other project")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             if ui
                 .selectable_label(studio.use_custom, "Module-qualified assemble task")
@@ -28496,7 +30248,7 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Ready to run")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     Err(message) => {
@@ -28510,7 +30262,7 @@ fn edit_configurations_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("Named configurations")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .id_salt("run-configuration-names")
@@ -28740,13 +30492,15 @@ fn wizard_field(
     let mut response = None;
     ui.horizontal(|ui| {
         let caption = ui.add_sized(
-            [132.0, 20.0],
+            [136.0, 26.0],
             egui::Label::new(RichText::new(label).size(FONT_LABEL)).truncate(),
         );
         response = Some(
             ui.add_sized(
-                [width, 22.0],
-                egui::TextEdit::singleline(text).id(egui::Id::unique(id)),
+                [width, 26.0],
+                egui::TextEdit::singleline(text)
+                    .id(egui::Id::unique(id))
+                    .margin(Margin::symmetric(8, 4)),
             )
             .labelled_by(caption.id),
         );
@@ -28805,25 +30559,29 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     };
 
     egui::Window::new("New Project")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(width)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(18)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
             ui.set_width(width);
+            if crate::ui::modal_header(
+                ui,
+                "New Project",
+                "Create a new Android project from a template",
+                is_light_theme(),
+            ) {
+                studio.new_project = None;
+                return;
+            }
             match wizard.step {
                 WizardStep::Template => {
                     ui.label(
                         RichText::new("Choose a project template")
                             .font(bold(FONT_CARD_TITLE))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.add_space(2.0);
                     ui.label(
@@ -28831,14 +30589,14 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             "The template creates the project structure and starter source.",
                         )
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                     ui.add_space(12.0);
                     let built_in = egui::Frame::NONE
-                        .fill(Color32::from_rgb(0x4A, 0x6F, 0xB5))
-                        .stroke(Stroke::new(1.0, ACCENT))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::same(12))
+                        .fill(c_selected_bg())
+                        .stroke(Stroke::new(1.5, ACCENT))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(14))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(TEMPLATE_NAME)
@@ -28875,7 +30633,7 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             RichText::new(&template.command)
                                 .monospace()
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     if studio.plugin_registry.templates.is_empty() {
@@ -28885,7 +30643,7 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 "Other templates are not available yet. This list only shows templates that generate a working project.",
                             )
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                         );
                     }
 
@@ -28916,13 +30674,13 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     ui.label(
                         RichText::new(title)
                             .font(bold(FONT_CARD_TITLE))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("Configure the new project.")
                             .size(FONT_CAPTION)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                     ui.add_space(14.0);
 
@@ -29017,7 +30775,7 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             Ok(command) => {
                                 ui.add_space(6.0);
                                 ui.label(
-                                    RichText::new(command).monospace().size(FONT_BADGE).color(MUTED),
+                                    RichText::new(command).monospace().size(FONT_BADGE).color(c_muted()),
                                 );
                             }
                             Err(error) => {
@@ -29035,7 +30793,7 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             wizard.app_name.trim()
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                     if let Some(error) = &wizard.error {
                         ui.add_space(6.0);
@@ -29057,7 +30815,7 @@ fn new_project_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         "The installed manifest is older than the bundled catalog.",
                                     )
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                                 );
                             });
                         }
@@ -29184,18 +30942,15 @@ fn pending_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut choice: Option<SwitchChoice> = None;
     let mut open = true;
     egui::Window::new("Unsaved changes")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(14)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Unsaved changes", "", is_light_theme()) {
+                open = false;
+            }
             ui.label(RichText::new(question).size(FONT_LABEL));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -29240,11 +30995,14 @@ fn close_others_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut choice: Option<bool> = None;
     let mut cancel = false;
     egui::Window::new("Close Other Tabs")
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "Close Other Tabs", is_light_theme());
             ui.label(
                 RichText::new(format!(
                     "{dirty} other tab(s) have unsaved changes. Keep only {keep_name}?"
@@ -29281,10 +31039,13 @@ fn stage_lines_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut toggled: Option<(usize, usize)> = None;
     let mut select_all: Option<usize> = None;
     egui::Window::new(format!("Stage Lines - {path}"))
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(760.0)
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, &format!("Stage Lines - {path}"), is_light_theme());
             let Some(session) = studio.stage_session.as_ref() else {
                 return;
             };
@@ -29292,7 +31053,7 @@ fn stage_lines_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(session.summary())
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             });
             if let Some(error) = &studio.stage_error {
@@ -29310,7 +31071,7 @@ fn stage_lines_window(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .size(FONT_BADGE)
                                     .color(ACCENT),
                             );
-                            if ui.small_button("All").clicked() {
+                            if pill_btn(ui, "All").clicked() {
                                 select_all = Some(hunk_index);
                             }
                         });
@@ -29320,7 +31081,7 @@ fn stage_lines_window(ui: &mut egui::Ui, studio: &mut Studio) {
                             let color = match line.chars().next() {
                                 Some('+') => RUN_GREEN,
                                 Some('-') => ERROR,
-                                _ => MUTED,
+                                _ => c_muted(),
                             };
                             ui.horizontal(|ui| {
                                 let stage = ui.add_enabled(
@@ -29390,17 +31151,13 @@ fn save_conflict_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     };
     let mut action: Option<u8> = None;
     egui::Window::new("File changed on disk")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(14)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            crate::ui::modal_title_row(ui, "File changed on disk", is_light_theme());
             ui.label(
                 RichText::new(format!(
                     "{} changed on disk after it was opened here.",
@@ -29414,7 +31171,7 @@ fn save_conflict_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     "Nothing has been written. Overwrite keeps the editor version; Reload takes the disk version.",
                 )
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -29453,22 +31210,27 @@ fn recent_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen: Option<PathBuf> = None;
     egui::Window::new("Recent Files")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
-        .default_width(460.0)
+        .default_width(480.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Recent Files", "Ctrl+E", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.recent_files_query)
                     .id(ui.make_persistent_id("recent-files-field"))
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(c_field())
+                            .stroke(Stroke::new(1.0, c_border()))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 6)),
+                    )
+                    .text_color(c_bright())
                     .desired_width(f32::INFINITY)
                     .hint_text("Search recent files"),
             );
@@ -29476,7 +31238,7 @@ fn recent_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 response.request_focus();
                 studio.recent_files_focus = false;
             }
-            ui.label(RichText::new("Ctrl+E").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Ctrl+E").size(FONT_BADGE).color(c_muted()));
             ui.separator();
 
             let candidates = studio.recent_file_candidates();
@@ -29497,9 +31259,10 @@ fn recent_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No recent files")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
+                    let icon_style = studio.active_icon_pack_style();
                     for (index, path) in candidates.iter().enumerate() {
                         let name = path
                             .file_name()
@@ -29512,15 +31275,19 @@ fn recent_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .map(|p| p.display().to_string())
                             .unwrap_or_else(|| path.display().to_string());
                         let selected = index == studio.recent_files_index;
-                        if ui
-                            .selectable_label(
-                                selected,
-                                RichText::new(format!("{name}    {relative}")).size(FONT_CAPTION),
-                            )
-                            .clicked()
-                        {
-                            chosen = Some(path.clone());
-                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            paint_file_icon(ui, &name, 14.0, icon_style);
+                            if ui
+                                .selectable_label(
+                                    selected,
+                                    RichText::new(format!("{name}    {relative}")).size(FONT_CAPTION),
+                                )
+                                .clicked()
+                            {
+                                chosen = Some(path.clone());
+                            }
+                        });
                     }
                 });
             if count > 0 && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -29543,19 +31310,16 @@ fn file_structure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen: Option<usize> = None;
     egui::Window::new("File Structure")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(380.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "File Structure", "", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.file_structure_query)
                     .id(ui.make_persistent_id("file-structure-field"))
@@ -29566,7 +31330,7 @@ fn file_structure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 response.request_focus();
                 studio.file_structure_focus = false;
             }
-            ui.label(RichText::new("Ctrl+F12").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Ctrl+F12").size(FONT_BADGE).color(c_muted()));
             ui.separator();
 
             let items = studio.file_structure_items();
@@ -29587,7 +31351,7 @@ fn file_structure_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No matching symbols")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, item) in items.iter().enumerate() {
@@ -29620,20 +31384,17 @@ fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen: Option<usize> = None;
     egui::Window::new(format!("Type Hierarchy - {}", studio.type_hierarchy_name))
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("Ctrl+H").size(FONT_BADGE).color(MUTED));
+            if crate::ui::modal_header(ui, &format!("Type Hierarchy - {}", studio.type_hierarchy_name), "", is_light_theme()) {
+                open = false;
+            }
+            ui.label(RichText::new("Ctrl+H").size(FONT_BADGE).color(c_muted()));
             ui.separator();
             egui::ScrollArea::vertical()
                 .max_height(320.0)
@@ -29643,7 +31404,7 @@ fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No supertypes or subtypes")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, node) in studio.type_hierarchy_nodes.iter().enumerate() {
@@ -29667,7 +31428,7 @@ fn type_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.label(
                                     RichText::new(format!("{file}:{}", decl.line))
                                         .size(FONT_BADGE)
-                                        .color(MUTED),
+                                        .color(c_muted()),
                                 );
                             }
                         });
@@ -29690,21 +31451,18 @@ fn call_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen: Option<usize> = None;
     let mut flip = false;
     egui::Window::new(format!("Call Hierarchy - {}", studio.call_hierarchy_name))
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, &format!("Call Hierarchy - {}", studio.call_hierarchy_name), "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Ctrl+Alt+C").size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new("Ctrl+Alt+C").size(FONT_BADGE).color(c_muted()));
                 if ui
                     .selectable_label(
                         studio.call_hierarchy_show_callers,
@@ -29733,7 +31491,7 @@ fn call_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No callers or callees")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for (index, node) in studio.call_hierarchy_nodes.iter().enumerate() {
@@ -29752,7 +31510,7 @@ fn call_hierarchy_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new(format!("{file}:{}", node.line))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         });
                     }
@@ -29780,19 +31538,16 @@ fn project_intelligence_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut toggled: Option<Group> = None;
 
     egui::Window::new("Project Intelligence")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Project Intelligence", "", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.project_intel_query)
                     .id(ui.make_persistent_id("project-intel-field"))
@@ -29802,7 +31557,7 @@ fn project_intelligence_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             if dialog_first_frame(ui.ctx(), "project-intelligence") {
                 response.request_focus();
             }
-            ui.label(RichText::new("Ctrl+Alt+P").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Ctrl+Alt+P").size(FONT_BADGE).color(c_muted()));
             ui.separator();
 
             // One row list for headers and items, so the scroll area can draw
@@ -29886,7 +31641,7 @@ fn project_intelligence_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(crate::projectintel::summary(&studio.project_intel_items))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
         });
 
@@ -29909,25 +31664,22 @@ fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen_test: Option<usize> = None;
 
     egui::Window::new("Change Impact")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
-            ui.label(RichText::new("Ctrl+Alt+I").size(FONT_BADGE).color(MUTED));
+            if crate::ui::modal_header(ui, "Change Impact", "", is_light_theme()) {
+                open = false;
+            }
+            ui.label(RichText::new("Ctrl+Alt+I").size(FONT_BADGE).color(c_muted()));
             let Some(impact) = studio.impact.as_ref() else {
                 ui.label(
                     RichText::new("No impact analysis")
                         .size(FONT_CAPTION)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
                 return;
             };
@@ -29947,7 +31699,7 @@ fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(impact.summary())
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             if let Some(note) = low_confidence_note(impact.confidence) {
                 ui.label(RichText::new(note).size(FONT_BADGE).color(ERROR));
@@ -29980,7 +31732,7 @@ fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No dependents - consider broader testing.")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                 });
@@ -29990,7 +31742,7 @@ fn change_impact_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 ui.label(
                     RichText::new(format!("Affected modules: {}", impact.modules.join(", ")))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             if !impact.tests.is_empty() {
@@ -30051,20 +31803,17 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut chosen = None;
     let mut open = true;
     egui::Window::new("Find in Files")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(720.0)
         .default_height(460.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Find in Files", "Search text across the entire project", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 let field_width = (ui.available_width() - 70.0).max(120.0);
                 let response = ui.add_sized(
@@ -30094,7 +31843,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
             ui.horizontal(|ui| {
                 let a11y_label_207 =
-                    ui.label(RichText::new("Mask").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Mask").size(FONT_CAPTION).color(c_muted()));
                 let response = ui
                     .add_sized(
                         [(ui.available_width() - 12.0).max(120.0), 20.0],
@@ -30110,7 +31859,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
 
             ui.horizontal(|ui| {
                 let a11y_label_208 =
-                    ui.label(RichText::new("With").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("With").size(FONT_CAPTION).color(c_muted()));
                 ui.add_sized(
                     [(ui.available_width() - 200.0).max(120.0), 20.0],
                     egui::TextEdit::singleline(&mut studio.find_in_files.replace_with)
@@ -30152,7 +31901,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     preview.relative, preview.occurrences
                                 ))
                                 .font(bold(FONT_BADGE))
-                                .color(BRIGHT),
+                                .color(c_bright()),
                             );
                             if preview.lines.is_empty() {
                                 let mut value = studio
@@ -30188,7 +31937,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                                 replace_line.old.trim_end()
                                             ))
                                             .size(FONT_BADGE)
-                                            .color(MUTED),
+                                            .color(c_muted()),
                                         );
                                     });
                                     ui.label(
@@ -30233,9 +31982,9 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             };
             ui.label(RichText::new(summary).size(FONT_CAPTION).color(
                 if studio.find_in_files.searching {
-                    MUTED
+                    c_muted()
                 } else {
-                    TEXT
+                    c_text()
                 },
             ));
             ui.separator();
@@ -30249,7 +31998,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("Search results appear here, grouped by file.")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     let font = FontId::monospace(12.0);
@@ -30259,12 +32008,12 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(
                                 RichText::new(&file.relative)
                                     .font(bold(FONT_CAPTION))
-                                    .color(BRIGHT),
+                                    .color(c_bright()),
                             );
                             ui.label(
                                 RichText::new(format!("({})", file.matches.len()))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         });
                         for hit in &file.matches {
@@ -30275,7 +32024,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font.clone(),
-                                    color: MUTED,
+                                    color: c_muted(),
                                     ..Default::default()
                                 },
                             );
@@ -30287,7 +32036,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font.clone(),
-                                    color: TEXT,
+                                    color: c_text(),
                                     ..Default::default()
                                 },
                             );
@@ -30296,7 +32045,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font.clone(),
-                                    color: BRIGHT,
+                                    color: c_bright(),
                                     background: Color32::from_rgb(0x4A, 0x6D, 0x3A),
                                     ..Default::default()
                                 },
@@ -30306,7 +32055,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font.clone(),
-                                    color: TEXT,
+                                    color: c_text(),
                                     ..Default::default()
                                 },
                             );
@@ -30325,7 +32074,7 @@ fn find_in_files_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new("Enter open - Esc close - Up/Down select - Ctrl+Shift+F")
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
         });
 
@@ -30348,22 +32097,27 @@ fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut open = true;
     let mut chosen: Option<PathBuf> = None;
     egui::Window::new("Go to File")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
-        .default_width(520.0)
+        .default_width(540.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .open(&mut open)
-        .frame(
-            egui::Frame::NONE
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::same(12)),
-        )
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Go to File", "Ctrl+Shift+N", is_light_theme()) {
+                open = false;
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut studio.goto_file_query)
                     .id(ui.make_persistent_id("goto-file-field"))
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(c_field())
+                            .stroke(Stroke::new(1.0, c_border()))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 6)),
+                    )
+                    .text_color(c_bright())
                     .desired_width(f32::INFINITY)
                     .hint_text("File name or path"),
             );
@@ -30371,7 +32125,7 @@ fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 response.request_focus();
                 studio.goto_file_focus = false;
             }
-            ui.label(RichText::new("Ctrl+Shift+N").size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new("Ctrl+Shift+N").size(FONT_BADGE).color(c_muted()));
             ui.separator();
             let candidates = studio.file_candidates(&studio.goto_file_query);
             let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -30383,23 +32137,32 @@ fn goto_file_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No matching files")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                         for (name, distance) in studio.file_suggestions(&studio.goto_file_query) {
                             ui.label(
                                 RichText::new(format!("Did you mean {name}? ({distance})"))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         }
                     }
+                    let icon_style = studio.active_icon_pack_style();
                     for (path, relative) in &candidates {
-                        if ui
-                            .selectable_label(false, RichText::new(relative).size(FONT_CAPTION))
-                            .clicked()
-                        {
-                            chosen = Some(path.clone());
-                        }
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| relative.clone());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            paint_file_icon(ui, &name, 14.0, icon_style);
+                            if ui
+                                .selectable_label(false, RichText::new(relative).size(FONT_CAPTION))
+                                .clicked()
+                            {
+                                chosen = Some(path.clone());
+                            }
+                        });
                     }
                 });
             if enter {
@@ -30573,11 +32336,15 @@ fn ninepatch_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     let mut open = true;
     egui::Window::new("Nine-patch regions")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Nine-patch regions", "", is_light_theme()) {
+                open = false;
+            }
             let original = ui.label("Original: WxH then black border pixels, e.g. 9x9 2,0 3,0 0,3");
             ui.add(egui::TextEdit::singleline(&mut studio.ninepatch_border))
                 .labelled_by(original.id);
@@ -30605,19 +32372,23 @@ fn sigverify_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let trusted = studio.sigverify_trusted.clone();
     let mut open = true;
     egui::Window::new("Commit Signatures")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Commit Signatures", "", is_light_theme()) {
+                open = false;
+            }
             if let Some(note) = studio.sigverify_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
             ui.label(
                 RichText::new(format!("{} trusted signer(s)", trusted.len()))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             egui::ScrollArea::vertical()
                 .id_salt("sigverify-rows")
@@ -30628,7 +32399,7 @@ fn sigverify_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         ui.label(
                             RichText::new("No signed log loaded (is this a git repository?)")
                                 .size(FONT_CAPTION)
-                                .color(MUTED),
+                                .color(c_muted()),
                         );
                     }
                     for commit in &commits {
@@ -30636,20 +32407,20 @@ fn sigverify_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         let color = match class {
                             "trusted" => RUN_GREEN,
                             "unknown signer" => WARNING,
-                            _ => MUTED,
+                            _ => c_muted(),
                         };
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(&commit.hash)
                                     .monospace()
                                     .size(FONT_BADGE)
-                                    .color(TEXT),
+                                    .color(c_text()),
                             );
                             ui.label(RichText::new(class).size(FONT_BADGE).color(color));
                             ui.label(
                                 RichText::new(commit.signer.as_deref().unwrap_or("-"))
                                     .size(FONT_BADGE)
-                                    .color(MUTED),
+                                    .color(c_muted()),
                             );
                         });
                     }
@@ -30670,15 +32441,19 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let alignment = crate::syncscroll::align(&left, &right);
     let mut open = true;
     egui::Window::new("Sync Scroll")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Sync Scroll", "", is_light_theme()) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     let a11y_label_209 =
-                        ui.label(RichText::new("Left").size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new("Left").size(FONT_BADGE).color(c_muted()));
                     ui.add(
                         egui::TextEdit::multiline(&mut studio.sync_left)
                             .desired_rows(6)
@@ -30689,7 +32464,7 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
                 ui.vertical(|ui| {
                     let a11y_label_210 =
-                        ui.label(RichText::new("Right").size(FONT_BADGE).color(MUTED));
+                        ui.label(RichText::new("Right").size(FONT_BADGE).color(c_muted()));
                     ui.add(
                         egui::TextEdit::multiline(&mut studio.sync_right)
                             .desired_rows(6)
@@ -30700,7 +32475,7 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                 });
             });
             ui.horizontal(|ui| {
-                let a11y_label_211 = ui.label(RichText::new("Top").size(FONT_BADGE).color(MUTED));
+                let a11y_label_211 = ui.label(RichText::new("Top").size(FONT_BADGE).color(c_muted()));
                 let mut top = studio.sync_top as u32;
                 if ui
                     .add(egui::Slider::new(&mut top, 0..=left.len().max(1) as u32))
@@ -30710,7 +32485,7 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                     studio.sync_top = top as usize;
                 }
                 let a11y_label_212 =
-                    ui.label(RichText::new("Height").size(FONT_BADGE).color(MUTED));
+                    ui.label(RichText::new("Height").size(FONT_BADGE).color(c_muted()));
                 let mut height = studio.sync_height as u32;
                 if ui
                     .add(egui::Slider::new(&mut height, 1..=20))
@@ -30723,7 +32498,7 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
             ui.label(
                 RichText::new(crate::syncscroll::summary(&alignment))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
             let (left_window, right_window) = crate::syncscroll::aligned_visible(
                 &left,
@@ -30739,7 +32514,7 @@ fn sync_scroll_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             RichText::new(format!("L {line}"))
                                 .monospace()
                                 .size(FONT_BADGE)
-                                .color(TEXT),
+                                .color(c_text()),
                         );
                     }
                 });
@@ -30770,17 +32545,21 @@ fn amend_window(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut cancel = false;
     let mut run = false;
     egui::Window::new("Amend Commit")
-        .open(&mut open)
+        .title_bar(false)
+        .frame(dialog_surface(ui))
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Amend Commit", "", is_light_theme()) {
+                open = false;
+            }
             if let Some(before) = &before {
                 ui.label(
                     RichText::new(crate::amendcommit::summary(before))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             ui.label(
@@ -30792,7 +32571,7 @@ fn amend_window(ui: &mut egui::Ui, studio: &mut Studio) {
                         ERROR
                     }),
             );
-            let message_label = ui.label(RichText::new("Message").size(FONT_CAPTION).color(MUTED));
+            let message_label = ui.label(RichText::new("Message").size(FONT_CAPTION).color(c_muted()));
             ui.add(
                 egui::TextEdit::multiline(&mut studio.amend_message)
                     .desired_rows(5)
@@ -30800,7 +32579,7 @@ fn amend_window(ui: &mut egui::Ui, studio: &mut Studio) {
             )
             .labelled_by(message_label.id);
             if let Some(note) = studio.amend_note.clone() {
-                ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+                ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
             }
             ui.horizontal(|ui| {
                 if ui
@@ -30809,7 +32588,7 @@ fn amend_window(ui: &mut egui::Ui, studio: &mut Studio) {
                 {
                     run = true;
                 }
-                if ui.small_button("Cancel").clicked() {
+                if pill_btn(ui, "Cancel").clicked() {
                     cancel = true;
                 }
             });
@@ -31130,6 +32909,9 @@ mod tests {
         let physical = crate::devices::DeviceInfo {
             serial: "R5CT1234".to_string(),
             kind: crate::devices::DeviceKind::Physical,
+            connection: crate::devices::DeviceConnection::Usb,
+            provider: crate::devices::DeviceProvider::Physical,
+            engine: None,
             state: crate::devices::DeviceState::Online,
             model: "Pixel".to_string(),
             android_version: "14".to_string(),
@@ -31142,6 +32924,9 @@ mod tests {
         ));
         let emulator = crate::devices::DeviceInfo {
             kind: crate::devices::DeviceKind::Emulator,
+            connection: crate::devices::DeviceConnection::Tcp,
+            provider: crate::devices::DeviceProvider::AndroidEmulator,
+            engine: Some(crate::devices::DeviceEngine::Standard),
             ..physical
         };
         assert!(snapshot_target_ready(
@@ -31607,7 +33392,7 @@ mod tests {
 
         assert_eq!(
             sync_readiness(&SyncState::Never),
-            ("Sync: not run".to_string(), MUTED)
+            ("Sync: not run".to_string(), c_muted())
         );
         assert_eq!(
             sync_readiness(&SyncState::Running {
@@ -31649,13 +33434,13 @@ mod tests {
         );
         assert_eq!(
             index_readiness(true, 0),
-            ("Index: empty".to_string(), MUTED)
+            ("Index: empty".to_string(), c_muted())
         );
         assert_eq!(index_readiness(true, 7).0, "Index: 7 symbol(s)");
 
         assert_eq!(
             provider_readiness(false, None),
-            ("Provider: off".to_string(), MUTED)
+            ("Provider: off".to_string(), c_muted())
         );
         assert_eq!(
             provider_readiness(false, Some("boom")),
@@ -31668,7 +33453,7 @@ mod tests {
 
         assert_eq!(
             device_readiness(false, 0, None, false, None),
-            ("Device: unknown".to_string(), MUTED)
+            ("Device: unknown".to_string(), c_muted())
         );
         assert_eq!(
             device_readiness(true, 0, None, false, None),
@@ -32201,13 +33986,13 @@ fn appearance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.label(
         RichText::new("Theme")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(SPACE_XS);
     ui.label(
         RichText::new("Pick a theme for the editor, tool windows and dialogs.")
             .size(FONT_CAPTION)
-            .color(MUTED),
+            .color(c_muted()),
     );
     ui.add_space(SPACE_SM);
     let light = studio.editor_light_theme;
@@ -32226,17 +34011,17 @@ fn appearance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.label(
         RichText::new("Interface zoom")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(SPACE_XS);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.set_width(280.0);
-            ui.label(RichText::new("Zoom").font(bold(FONT_BODY)).color(BRIGHT));
+            ui.label(RichText::new("Zoom").font(bold(FONT_BODY)).color(c_bright()));
             ui.label(
                 RichText::new("Scale menus and panels. The editor font size stays as set.")
                     .size(FONT_CAPTION)
-                    .color(MUTED),
+                    .color(c_muted()),
             );
         });
         ui.horizontal(|ui| {
@@ -32244,9 +34029,9 @@ fn appearance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
             let before = zoom;
             if ui
                 .add(
-                    egui::Button::new(RichText::new("−").size(FONT_BODY).color(BRIGHT))
-                        .fill(Color32::from_rgb(0x2E, 0x32, 0x3B))
-                        .stroke(Stroke::new(1.0, BORDER))
+                    egui::Button::new(RichText::new("−").size(FONT_BODY).color(c_bright()))
+                        .fill(c_hover_bg())
+                        .stroke(Stroke::new(1.0, c_border()))
                         .min_size(egui::vec2(28.0, 26.0)),
                 )
                 .on_hover_text("Smaller")
@@ -32260,14 +34045,14 @@ fn appearance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     RichText::new(zoom_percent(zoom))
                         .monospace()
                         .size(FONT_BODY)
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 ),
             );
             if ui
                 .add(
-                    egui::Button::new(RichText::new("+").size(FONT_BODY).color(BRIGHT))
-                        .fill(Color32::from_rgb(0x2E, 0x32, 0x3B))
-                        .stroke(Stroke::new(1.0, BORDER))
+                    egui::Button::new(RichText::new("+").size(FONT_BODY).color(c_bright()))
+                        .fill(c_hover_bg())
+                        .stroke(Stroke::new(1.0, c_border()))
                         .min_size(egui::vec2(28.0, 26.0)),
                 )
                 .on_hover_text("Larger")
@@ -32280,9 +34065,9 @@ fn appearance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
             }
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Reset").size(FONT_CAPTION).color(TEXT))
-                        .fill(Color32::from_rgb(0x2E, 0x32, 0x3B))
-                        .stroke(Stroke::new(1.0, BORDER)),
+                    egui::Button::new(RichText::new("Reset").size(FONT_CAPTION).color(c_text()))
+                        .fill(c_hover_bg())
+                        .stroke(Stroke::new(1.0, c_border())),
                 )
                 .clicked()
             {
@@ -32364,7 +34149,7 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
         .collect();
     let active_profile = studio.keymap.name.clone();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Profile").size(FONT_CAPTION).color(MUTED));
+        ui.label(RichText::new("Profile").size(FONT_CAPTION).color(c_muted()));
         let profile_combo = egui::ComboBox::from_id_salt("welcome-keymap-profile")
             .selected_text(active_profile.clone())
             .show_ui(ui, |ui| {
@@ -32394,17 +34179,17 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
         .data(|data| data.get_temp(filter_id))
         .unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Find action").size(FONT_CAPTION).color(MUTED));
+        ui.label(RichText::new("Find action").size(FONT_CAPTION).color(c_muted()));
         ui.add(
             egui::TextEdit::singleline(&mut filter)
                 .hint_text("Search actions or shortcuts")
                 .frame(
                     egui::Frame::NONE
-                        .fill(FIELD)
+                        .fill(c_field())
                         .corner_radius(CornerRadius::same(RADIUS_MD))
                         .inner_margin(Margin::symmetric(9, 5)),
                 )
-                .text_color(BRIGHT)
+                .text_color(c_bright())
                 .desired_width(240.0),
         );
     });
@@ -32428,17 +34213,17 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.horizontal(|ui| {
         ui.add_sized(
             [260.0, 18.0],
-            egui::Label::new(RichText::new("ACTION").font(bold(FONT_BADGE)).color(MUTED)),
+            egui::Label::new(RichText::new("ACTION").font(bold(FONT_BADGE)).color(c_muted())),
         );
         ui.add_sized(
             [180.0, 18.0],
             egui::Label::new(
                 RichText::new("SHORTCUT")
                     .font(bold(FONT_BADGE))
-                    .color(MUTED),
+                    .color(c_muted()),
             ),
         );
-        ui.label(RichText::new("ACTIONS").font(bold(FONT_BADGE)).color(MUTED));
+        ui.label(RichText::new("ACTIONS").font(bold(FONT_BADGE)).color(c_muted()));
     });
     ui.separator();
     if bindings.is_empty() {
@@ -32446,7 +34231,7 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("No matching shortcuts.")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
     }
     egui::ScrollArea::vertical()
@@ -32457,7 +34242,7 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
             for (action, chord) in &bindings {
                 let selected = studio.keymap_edit_action == *action;
                 let fill = if selected {
-                    SELECTED_BG
+                    c_selected_bg()
                 } else {
                     Color32::TRANSPARENT
                 };
@@ -32470,7 +34255,7 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.add_sized(
                                 [260.0, 22.0],
                                 egui::Label::new(
-                                    RichText::new(action).size(FONT_BODY).color(BRIGHT),
+                                    RichText::new(action).size(FONT_BODY).color(c_bright()),
                                 ),
                             );
                             ui.add_sized(
@@ -32479,14 +34264,14 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
                                     RichText::new(chord)
                                         .monospace()
                                         .size(FONT_LABEL)
-                                        .color(TEXT),
+                                        .color(c_text()),
                                 ),
                             );
-                            if ui.small_button("Rebind").clicked() {
+                            if pill_btn(ui, "Rebind").clicked() {
                                 studio.keymap_edit_action = action.clone();
                                 studio.keymap_edit_chord = chord.clone();
                             }
-                            if ui.small_button("Reset").clicked() {
+                            if pill_btn(ui, "Reset").clicked() {
                                 studio.keymap_reset(action);
                             }
                         });
@@ -32496,18 +34281,18 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.add_space(SPACE_SM);
     if !studio.keymap_edit_action.is_empty() {
         egui::Frame::NONE
-            .fill(PANEL)
-            .stroke(Stroke::new(1.0, BORDER))
+            .fill(c_panel())
+            .stroke(Stroke::new(1.0, c_border()))
             .corner_radius(CornerRadius::same(RADIUS_MD))
             .inner_margin(Margin::same(SPACE_SM as i8))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(format!("Rebinding {}", studio.keymap_edit_action))
                         .font(bold(FONT_LABEL))
-                        .color(BRIGHT),
+                        .color(c_bright()),
                 );
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Chord").size(FONT_CAPTION).color(MUTED));
+                    ui.label(RichText::new("Chord").size(FONT_CAPTION).color(c_muted()));
                     ui.add(
                         egui::TextEdit::singleline(&mut studio.keymap_edit_chord)
                             .desired_width(140.0)
@@ -32524,7 +34309,7 @@ fn keymap_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     }
     for (chord, actions) in studio.keymap_conflicts() {
         ui.horizontal(|ui| {
-            status_pill(ui, "Conflict", ERROR, ERROR_BADGE);
+            status_pill(ui, "Conflict", ERROR, c_error_badge());
             ui.label(
                 RichText::new(format!("{chord}: {}", actions.join(", ")))
                     .size(FONT_CAPTION)
@@ -32545,13 +34330,13 @@ fn plugins_imports_settings_page(
     ui.label(
         RichText::new("Plugins")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(2.0);
     ui.label(
         RichText::new("Manage installed language servers and browse the catalog.")
             .size(FONT_CAPTION)
-            .color(MUTED),
+            .color(c_muted()),
     );
     ui.add_space(SPACE_SM);
     ui.horizontal(|ui| {
@@ -32566,7 +34351,7 @@ fn plugins_imports_settings_page(
     ui.label(
         RichText::new("Import")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(2.0);
     ui.label(
@@ -32574,7 +34359,7 @@ fn plugins_imports_settings_page(
             "Bring over settings, keybindings, snippets and matching catalog plugins from VS Code.",
         )
         .size(FONT_CAPTION)
-        .color(MUTED),
+        .color(c_muted()),
     );
     ui.add_space(SPACE_SM);
     ui.horizontal(|ui| {
@@ -32588,7 +34373,7 @@ fn plugins_imports_settings_page(
     if !studio.plugin_registry.errors().is_empty() {
         ui.add_space(SPACE_MD);
         egui::Frame::NONE
-            .fill(ERROR_BADGE)
+            .fill(c_error_badge())
             .stroke(Stroke::new(1.0, Color32::from_rgb(0x6A, 0x34, 0x34)))
             .corner_radius(CornerRadius::same(RADIUS_MD))
             .inner_margin(Margin::same(SPACE_SM as i8))
@@ -32611,7 +34396,7 @@ fn tools_settings_page(
     ui.label(
         RichText::new("All settings")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(2.0);
     ui.label(
@@ -32619,7 +34404,7 @@ fn tools_settings_page(
             "Open the full settings window for file associations, portable settings, monitor and signing options.",
         )
         .size(FONT_CAPTION)
-        .color(MUTED),
+        .color(c_muted()),
     );
     ui.add_space(SPACE_SM);
     if primary_button(ui, "Open all settings").clicked() {
@@ -32629,13 +34414,13 @@ fn tools_settings_page(
     ui.label(
         RichText::new("Plugin tools")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(2.0);
     ui.label(
         RichText::new("Open the plugin manager, browse the marketplace or import from VS Code.")
             .size(FONT_CAPTION)
-            .color(MUTED),
+            .color(c_muted()),
     );
     ui.add_space(SPACE_SM);
     ui.horizontal(|ui| {
@@ -32653,21 +34438,21 @@ fn tools_settings_page(
     ui.label(
         RichText::new("File associations")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(2.0);
     if studio.file_associations.is_empty() {
         ui.label(
             RichText::new("No custom associations. Add them in Open all settings.")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
     } else {
         for (extension, editor) in &studio.file_associations {
             ui.label(
                 RichText::new(format!(".{extension} -> {editor}"))
                     .size(FONT_CAPTION)
-                    .color(TEXT),
+                    .color(c_text()),
             );
         }
     }
@@ -32677,7 +34462,7 @@ fn performance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.label(
         RichText::new("Performance mode")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(2.0);
     ui.label(
@@ -32686,11 +34471,11 @@ fn performance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
             &studio.performance_settings,
         ))
         .size(FONT_CAPTION)
-        .color(MUTED),
+        .color(c_muted()),
     );
     ui.add_space(SPACE_SM);
     ui.horizontal(|ui| {
-        status_pill(ui, studio.performance_mode.name(), ACCENT, INFO_BADGE);
+        status_pill(ui, studio.performance_mode.name(), ACCENT, c_info_badge());
         if secondary_button(ui, "Cycle").clicked() {
             studio.cycle_performance_mode();
         }
@@ -32711,11 +34496,11 @@ fn performance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
     ui.label(
         RichText::new("Current usage")
             .font(bold(FONT_SECTION))
-            .color(BRIGHT),
+            .color(c_bright()),
     );
     ui.add_space(SPACE_XS);
     for line in monitor_usage_text(&studio.resource_usage(), studio.active_workers()) {
-        ui.label(RichText::new(line).size(FONT_CAPTION).color(TEXT));
+        ui.label(RichText::new(line).size(FONT_CAPTION).color(c_text()));
     }
     let building = studio
         .run
@@ -32733,7 +34518,7 @@ fn performance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
         ui.label(
             RichText::new("No paused functions.")
                 .size(FONT_CAPTION)
-                .color(MUTED),
+                .color(c_muted()),
         );
     }
     for service in studio.suspended_services.clone() {
@@ -32743,7 +34528,7 @@ fn performance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
                     .size(FONT_CAPTION)
                     .color(WARNING),
             );
-            if ui.small_button("Resume").clicked() {
+            if pill_btn(ui, "Resume").clicked() {
                 studio.resume_service(service);
             }
         });
@@ -32752,7 +34537,7 @@ fn performance_settings_page(ui: &mut egui::Ui, studio: &mut Studio) {
         if studio.suspended_services.contains(&service) {
             continue;
         }
-        if ui.small_button(format!("Pause {service:?}")).clicked() {
+        if pill_btn(ui, format!("Pause {service:?}")).clicked() {
             if let Err(message) = studio.suspend_service(service) {
                 studio.banner = Some(Banner::Error(message));
             }
@@ -32774,18 +34559,36 @@ struct PluginUiAction {
     remove: Option<String>,
     update: Option<String>,
     reload: bool,
+    verify_all: bool,
     refresh: bool,
     open_vscode: bool,
     open_marketplace: bool,
+    install_file: bool,
+    load_local_dir: bool,
+    update_file: bool,
+    open_repos: bool,
+    open_create: bool,
+    apply_theme: Option<Option<String>>,
+    apply_icon_pack: Option<Option<String>>,
+    run_command: Option<String>,
     changes: Vec<(String, String, String)>,
 }
 
-fn apply_plugin_ui_action(studio: &mut Studio, action: PluginUiAction) {
+fn apply_plugin_ui_action(ctx: &egui::Context, studio: &mut Studio, action: PluginUiAction) {
     if action.reload {
         match studio.reload_plugins() {
             Ok(()) => studio.banner = Some(Banner::Info("Plugins reloaded.".to_string())),
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
+    }
+    if action.verify_all {
+        match studio.start_verify_all_plugins() {
+            Ok(_) => ctx.request_repaint_after(Duration::from_millis(80)),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
+    if studio.verify_all_pending() {
+        ctx.request_repaint_after(Duration::from_millis(80));
     }
     if action.refresh {
         studio.refresh_plugin_discovery();
@@ -32817,6 +34620,57 @@ fn apply_plugin_ui_action(studio: &mut Studio, action: PluginUiAction) {
             Err(message) => studio.banner = Some(Banner::Error(message)),
         }
     }
+    if action.install_file {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Rust Studio Plugin", &["rstudio-plugin"])
+            .pick_file()
+        {
+            match studio.install_plugin_package_file(&path) {
+                Ok(message) => studio.banner = Some(Banner::Info(message)),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        }
+    }
+    if action.load_local_dir {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            match studio.install_plugin_directory(&dir) {
+                Ok(message) => studio.banner = Some(Banner::Info(message)),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        }
+    }
+    if action.update_file {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Rust Studio Plugin", &["rstudio-plugin"])
+            .pick_file()
+        {
+            match studio.update_plugin_package_file(&path) {
+                Ok(message) => studio.banner = Some(Banner::Info(message)),
+                Err(message) => studio.banner = Some(Banner::Error(message)),
+            }
+        }
+    }
+    if action.open_repos {
+        let id = egui::Id::unique("plugin-repos-dialog-open");
+        ctx.data_mut(|data| data.insert_temp(id, true));
+    }
+    if action.open_create {
+        let id = egui::Id::unique("create-plugin-dialog-open");
+        ctx.data_mut(|data| data.insert_temp(id, true));
+    }
+    if let Some(theme_key) = action.apply_theme {
+        studio.set_active_plugin_theme(theme_key.as_deref());
+        sync_active_plugin_theme(ctx, studio);
+    }
+    if let Some(icon_key) = action.apply_icon_pack {
+        studio.set_active_plugin_icon_pack(icon_key.as_deref());
+    }
+    if let Some(cmd_key) = action.run_command {
+        match studio.run_plugin_command(&cmd_key) {
+            Ok(()) => studio.banner = Some(Banner::Info(format!("Started plugin command '{cmd_key}'."))),
+            Err(message) => studio.banner = Some(Banner::Error(message)),
+        }
+    }
     if action.open_vscode {
         studio.open_vscode_import();
     }
@@ -32826,6 +34680,339 @@ fn apply_plugin_ui_action(studio: &mut Studio, action: PluginUiAction) {
     for (plugin, key, value) in action.changes {
         studio.set_plugin_setting(&plugin, &key, &value);
     }
+}
+
+fn parse_hex_color(raw: &str) -> Option<Color32> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some(Color32::from_rgb(r, g, b))
+}
+
+fn sync_active_plugin_theme(ctx: &egui::Context, studio: &Studio) {
+    let state_id = egui::Id::unique("applied-plugin-theme-key");
+    let desired = studio.active_plugin_theme_key().unwrap_or_default();
+    let applied: String = ctx
+        .data(|data| data.get_temp(state_id))
+        .unwrap_or_default();
+    if applied == desired {
+        return;
+    }
+    if desired.is_empty() {
+        apply_theme_mode(ctx, studio.editor_light_theme);
+        ctx.data_mut(|data| data.insert_temp(state_id, String::new()));
+        return;
+    }
+    let Some(theme) = studio.active_plugin_theme() else {
+        return;
+    };
+    let light = theme.mode.eq_ignore_ascii_case("light");
+    apply_theme_mode(ctx, light);
+    let mut visuals = ctx.global_style().visuals.clone();
+    if let Some(bg) = parse_hex_color(&theme.background) {
+        visuals.panel_fill = bg;
+        visuals.extreme_bg_color = bg;
+    }
+    if let Some(panel) = parse_hex_color(&theme.panel) {
+        visuals.window_fill = panel;
+        visuals.widgets.noninteractive.bg_fill = panel;
+    }
+    if let Some(accent) = parse_hex_color(&theme.accent) {
+        visuals.hyperlink_color = accent;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, accent);
+        visuals.widgets.active.bg_stroke = Stroke::new(2.0, accent);
+        visuals.selection.stroke = Stroke::new(1.0, accent);
+    }
+    if let Some(text) = parse_hex_color(&theme.text) {
+        visuals.override_text_color = Some(text);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, text);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, text);
+    }
+    ctx.set_visuals(visuals);
+    ctx.data_mut(|data| data.insert_temp(state_id, desired));
+}
+
+fn plugin_repos_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let open_id = egui::Id::unique("plugin-repos-dialog-open");
+    let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let name_id = egui::Id::unique("plugin-repo-name");
+    let url_id = egui::Id::unique("plugin-repo-url");
+    let mut repo_name: String = ui.ctx().data(|d| d.get_temp(name_id)).unwrap_or_default();
+    let mut repo_url: String = ui.ctx().data(|d| d.get_temp(url_id)).unwrap_or_default();
+    let (repos, entries, errors) = studio.plugin_repos_browse();
+    let mut add = false;
+    let mut remove_name: Option<String> = None;
+    let mut install_item: Option<(String, String)> = None;
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(64.0, 64.0);
+    egui::Window::new("Custom Plugin Repositories")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(680.0_f32.min(max_dialog.x.max(320.0)))
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(dialog_surface(ui))
+        .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Custom Plugin Repositories", "", is_light_theme()) {
+                open = false;
+            }
+            dialog_header(
+                ui,
+                "Custom Repositories",
+                "Register local folders, catalog.json files, or file:// URLs.",
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut repo_name)
+                        .hint_text("Name")
+                        .desired_width(140.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut repo_url)
+                        .hint_text("Path or file:// URL")
+                        .desired_width(300.0),
+                );
+                if secondary_button(ui, "Browse…").clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        repo_url = dir.display().to_string();
+                    }
+                }
+                if primary_button(ui, "Add").clicked() {
+                    add = true;
+                }
+            });
+            ui.add_space(SPACE_SM);
+            for err in &errors {
+                ui.label(RichText::new(err).size(FONT_CAPTION).color(ERROR));
+            }
+            if repos.is_empty() {
+                ui.label(
+                    RichText::new("No custom repositories configured yet.")
+                        .size(FONT_CAPTION)
+                        .color(c_muted()),
+                );
+            } else {
+                for repo in &repos {
+                    card_frame().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&repo.name).font(bold(FONT_BODY)).color(c_bright()));
+                            ui.label(RichText::new(&repo.url).size(FONT_CAPTION).color(c_muted()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if secondary_button(ui, "Remove").clicked() {
+                                    remove_name = Some(repo.name.clone());
+                                }
+                            });
+                        });
+                    });
+                    ui.add_space(SPACE_XS);
+                }
+            }
+            if !entries.is_empty() {
+                ui.add_space(SPACE_SM);
+                section_heading(ui, "Available plugins");
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        for entry in &entries {
+                            card_frame().show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} v{} ({})",
+                                                entry.plugin.name, entry.plugin.version, entry.repo_name
+                                            ))
+                                            .font(bold(FONT_BODY))
+                                            .color(c_bright()),
+                                        );
+                                        if !entry.plugin.description.is_empty() {
+                                            ui.label(
+                                                RichText::new(&entry.plugin.description)
+                                                    .size(FONT_CAPTION)
+                                                    .color(c_muted()),
+                                            );
+                                        }
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if !entry.compatible {
+                                                status_pill(ui, "Incompatible", ERROR, c_error_badge());
+                                            } else if entry.update_available {
+                                                if primary_button(ui, "Update").clicked() {
+                                                    install_item = Some((
+                                                        entry.repo_url.clone(),
+                                                        entry.plugin.id.clone(),
+                                                    ));
+                                                }
+                                            } else if entry.installed_version.is_some() {
+                                                status_pill(ui, "Installed", c_success_text(), c_success_badge());
+                                            } else if primary_button(ui, "Install").clicked() {
+                                                install_item = Some((
+                                                    entry.repo_url.clone(),
+                                                    entry.plugin.id.clone(),
+                                                ));
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                            ui.add_space(SPACE_XS);
+                        }
+                    });
+            }
+        });
+    if add {
+        match studio.add_plugin_repo(&repo_name, &repo_url) {
+            Ok(msg) => {
+                studio.banner = Some(Banner::Info(msg));
+                repo_name.clear();
+                repo_url.clear();
+            }
+            Err(err) => studio.banner = Some(Banner::Error(err)),
+        }
+    }
+    if let Some(name) = remove_name {
+        match studio.remove_plugin_repo(&name) {
+            Ok(msg) => studio.banner = Some(Banner::Info(msg)),
+            Err(err) => studio.banner = Some(Banner::Error(err)),
+        }
+    }
+    if let Some((repo_url, id)) = install_item {
+        match studio.install_plugin_from_repo(&repo_url, &id) {
+            Ok(msg) => studio.banner = Some(Banner::Info(msg)),
+            Err(err) => studio.banner = Some(Banner::Error(err)),
+        }
+    }
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(open_id, open);
+        d.insert_temp(name_id, repo_name);
+        d.insert_temp(url_id, repo_url);
+    });
+}
+
+fn create_plugin_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
+    let open_id = egui::Id::unique("create-plugin-dialog-open");
+    let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let id_key = egui::Id::unique("create-plugin-id");
+    let name_key = egui::Id::unique("create-plugin-name");
+    let tpl_key = egui::Id::unique("create-plugin-tpl");
+    let dir_key = egui::Id::unique("create-plugin-dir");
+    let mut plugin_id: String = ui.ctx().data(|d| d.get_temp(id_key)).unwrap_or_default();
+    let mut plugin_name: String = ui.ctx().data(|d| d.get_temp(name_key)).unwrap_or_default();
+    let mut template: String = ui
+        .ctx()
+        .data(|d| d.get_temp(tpl_key))
+        .unwrap_or_else(|| "basic-tool".to_string());
+    let mut out_dir: String = ui.ctx().data(|d| d.get_temp(dir_key)).unwrap_or_default();
+    let mut create_only = false;
+    let mut create_and_load = false;
+    let mut cancel = false;
+    let max_dialog = ui.ctx().content_rect().size() - egui::vec2(64.0, 64.0);
+    egui::Window::new("Create Plugin")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0_f32.min(max_dialog.x.max(320.0)))
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(dialog_surface(ui))
+        .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(ui, "Create Plugin", "", is_light_theme()) {
+                open = false;
+            }
+            dialog_header(
+                ui,
+                "Create Plugin",
+                "Scaffold a new Rust Studio plugin project (API 305).",
+            );
+            wizard_field(ui, "Plugin ID", "create-plugin-id-input", &mut plugin_id, 280.0);
+            wizard_field(ui, "Display Name", "create-plugin-name-input", &mut plugin_name, 280.0);
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [136.0, 26.0],
+                    egui::Label::new(RichText::new("Template").size(FONT_LABEL)),
+                );
+                egui::ComboBox::from_id_salt("create-plugin-template")
+                    .selected_text(template.clone())
+                    .show_ui(ui, |ui| {
+                        for tpl in ["basic-tool", "lsp", "theme-pack", "rust-cli"] {
+                            ui.selectable_value(&mut template, tpl.to_string(), tpl);
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [136.0, 26.0],
+                    egui::Label::new(RichText::new("Output Folder").size(FONT_LABEL)),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut out_dir)
+                        .desired_width(210.0)
+                        .hint_text("Folder path"),
+                );
+                if secondary_button(ui, "Browse…").clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        out_dir = dir.display().to_string();
+                    }
+                }
+            });
+            ui.add_space(SPACE_MD);
+            ui.horizontal(|ui| {
+                if primary_button(ui, "Create & Load").clicked() {
+                    create_and_load = true;
+                }
+                if secondary_button(ui, "Create").clicked() {
+                    create_only = true;
+                }
+                if secondary_button(ui, "Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if cancel {
+        open = false;
+    }
+    if create_only || create_and_load {
+        let dir = PathBuf::from(&out_dir);
+        let name = if plugin_name.trim().is_empty() {
+            plugin_id.as_str()
+        } else {
+            plugin_name.as_str()
+        };
+        match studio.scaffold_new_plugin(&plugin_id, name, &template, &dir) {
+            Ok(msg) => {
+                if create_and_load {
+                    match studio.install_plugin_directory(&dir) {
+                        Ok(install_msg) => {
+                            studio.banner = Some(Banner::Info(format!("{msg} {install_msg}")));
+                            open = false;
+                        }
+                        Err(err) => studio.banner = Some(Banner::Error(err)),
+                    }
+                } else {
+                    studio.banner = Some(Banner::Info(msg));
+                    open = false;
+                }
+            }
+            Err(err) => studio.banner = Some(Banner::Error(err)),
+        }
+    }
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(open_id, open);
+        d.insert_temp(id_key, plugin_id);
+        d.insert_temp(name_key, plugin_name);
+        d.insert_temp(tpl_key, template);
+        d.insert_temp(dir_key, out_dir);
+    });
 }
 
 /// Folder that holds installed plugin manifests.
@@ -32885,7 +35072,7 @@ fn setting_toggle_row(
         egui::Align2::LEFT_CENTER,
         title,
         FontId::proportional(FONT_BODY),
-        BRIGHT,
+        c_bright(),
     );
     if !help.is_empty() {
         ui.painter().text(
@@ -32893,7 +35080,7 @@ fn setting_toggle_row(
             egui::Align2::LEFT_CENTER,
             help,
             FontId::proportional(FONT_CAPTION),
-            MUTED,
+            c_muted(),
         );
     }
     let switch = egui::Rect::from_min_size(
@@ -32936,15 +35123,15 @@ fn number_stepper_row(
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.set_width(280.0);
-            ui.label(RichText::new(title).font(bold(FONT_BODY)).color(BRIGHT));
-            ui.label(RichText::new(help).size(FONT_CAPTION).color(MUTED));
+            ui.label(RichText::new(title).font(bold(FONT_BODY)).color(c_bright()));
+            ui.label(RichText::new(help).size(FONT_CAPTION).color(c_muted()));
         });
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 let decrease = ui.add(
-                    egui::Button::new(RichText::new("−").size(FONT_BODY).color(BRIGHT))
-                        .fill(Color32::from_rgb(0x2E, 0x32, 0x3B))
-                        .stroke(Stroke::new(1.0, BORDER))
+                    egui::Button::new(RichText::new("−").size(FONT_BODY).color(c_bright()))
+                        .fill(c_hover_bg())
+                        .stroke(Stroke::new(1.0, c_border()))
                         .min_size(egui::vec2(28.0, 26.0)),
                 );
                 if decrease.clicked() {
@@ -32956,13 +35143,13 @@ fn number_stepper_row(
                         RichText::new(format!("{value:.decimals$}"))
                             .monospace()
                             .size(FONT_BODY)
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     ),
                 );
                 let increase = ui.add(
-                    egui::Button::new(RichText::new("+").size(FONT_BODY).color(BRIGHT))
-                        .fill(Color32::from_rgb(0x2E, 0x32, 0x3B))
-                        .stroke(Stroke::new(1.0, BORDER))
+                    egui::Button::new(RichText::new("+").size(FONT_BODY).color(c_bright()))
+                        .fill(c_hover_bg())
+                        .stroke(Stroke::new(1.0, c_border()))
                         .min_size(egui::vec2(28.0, 26.0)),
                 );
                 if increase.clicked() {
@@ -33008,9 +35195,9 @@ fn theme_card(
     let (rect, response) = ui.allocate_exact_size(egui::vec2(220.0, 88.0), egui::Sense::click());
     let hovered = response.hovered();
     let fill = if selected {
-        SELECTED_BG
+        c_selected_bg()
     } else if hovered {
-        HOVER_BG
+        c_hover_bg()
     } else {
         Color32::from_rgb(0x24, 0x28, 0x30)
     };
@@ -33019,7 +35206,7 @@ fn theme_card(
     } else if hovered {
         Stroke::new(1.0, Color32::from_rgb(0x50, 0x57, 0x66))
     } else {
-        Stroke::new(1.0, BORDER)
+        Stroke::new(1.0, c_border())
     };
     {
         let painter = ui.painter_at(rect);
@@ -33049,7 +35236,7 @@ fn theme_card(
         painter.rect_stroke(
             swatch,
             CornerRadius::same(4),
-            Stroke::new(1.0, BORDER),
+            Stroke::new(1.0, c_border()),
             egui::StrokeKind::Inside,
         );
         let side = egui::Rect::from_min_size(swatch.min, egui::vec2(18.0, 62.0));
@@ -33079,14 +35266,14 @@ fn theme_card(
             egui::Align2::LEFT_CENTER,
             title,
             FontId::proportional(FONT_SECTION),
-            BRIGHT,
+            c_bright(),
         );
         painter.text(
             rect.min + egui::vec2(84.0, 52.0),
             egui::Align2::LEFT_CENTER,
             subtitle,
             FontId::proportional(FONT_CAPTION),
-            MUTED,
+            c_muted(),
         );
         if selected {
             let centre = rect.max - egui::vec2(16.0, 16.0);
@@ -33100,23 +35287,25 @@ fn theme_card(
 
 /// Small pill-style tab/filter button.
 fn filter_chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
-    let text_color = if selected { BRIGHT } else { TEXT };
+    let text_color = if selected { c_bright() } else { c_text() };
     let fill = if selected {
-        SELECTED_BG
+        c_selected_bg()
+    } else if is_light_theme() {
+        Color32::from_rgb(0xEC, 0xEF, 0xF4)
     } else {
-        Color32::from_rgb(0x2A, 0x2E, 0x37)
+        Color32::from_rgb(0x23, 0x25, 0x2C)
     };
     let stroke = if selected {
         Stroke::new(1.0, ACCENT)
     } else {
-        Stroke::new(1.0, BORDER)
+        Stroke::new(1.0, c_border())
     };
     ui.add(
         egui::Button::new(RichText::new(label).size(FONT_LABEL).color(text_color))
             .fill(fill)
             .stroke(stroke)
             .corner_radius(CornerRadius::same(13))
-            .min_size(egui::vec2(0.0, 24.0)),
+            .min_size(egui::vec2(0.0, 26.0)),
     )
 }
 
@@ -33136,19 +35325,19 @@ fn setup_progress_card(
         ui.horizontal(|ui| {
             let (text, fg, bg) = match job.phase {
                 crate::studio::CatalogSetupPhase::Running => {
-                    (job.stage.label().to_string(), ACCENT, INFO_BADGE)
+                    (job.stage.label().to_string(), ACCENT, c_info_badge())
                 }
                 crate::studio::CatalogSetupPhase::Succeeded => {
-                    ("Ready".to_string(), SUCCESS_TEXT, SUCCESS_BADGE)
+                    ("Ready".to_string(), c_success_text(), c_success_badge())
                 }
                 crate::studio::CatalogSetupPhase::Failed => {
-                    ("Failed".to_string(), ERROR, ERROR_BADGE)
+                    ("Failed".to_string(), ERROR, c_error_badge())
                 }
                 crate::studio::CatalogSetupPhase::Cancelled => {
-                    ("Cancelled".to_string(), TEXT, CHIP)
+                    ("Cancelled".to_string(), c_text(), c_chip())
                 }
             };
-            ui.label(RichText::new(&label).font(bold(FONT_LABEL)).color(BRIGHT));
+            ui.label(RichText::new(&label).font(bold(FONT_LABEL)).color(c_bright()));
             status_pill(ui, &text, fg, bg);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if job.is_running() {
@@ -33334,12 +35523,12 @@ fn catalog_card(
                     ui.label(
                         RichText::new(&view.name)
                             .font(bold(FONT_CARD_TITLE + 0.5))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.label(
                         RichText::new(format!("v{}", view.version))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 });
                 ui.label(
@@ -33348,15 +35537,15 @@ fn catalog_card(
                         view.category, view.kind, view.description
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if row.installed {
                     let (label, fg, bg) = if row.disabled {
-                        ("Disabled", TEXT, CHIP)
+                        ("Disabled", c_text(), c_chip())
                     } else if row.setup.is_ready() {
-                        ("Ready", SUCCESS_TEXT, SUCCESS_BADGE)
+                        ("Ready", c_success_text(), c_success_badge())
                     } else {
                         (
                             "Setup required",
@@ -33400,7 +35589,7 @@ fn catalog_card(
             } else {
                 "Install adds the manifest. Setup guidance opens if a manual step is needed."
             };
-            ui.label(RichText::new(note).size(FONT_BADGE).color(MUTED));
+            ui.label(RichText::new(note).size(FONT_BADGE).color(c_muted()));
         }
     });
 }
@@ -33440,15 +35629,15 @@ fn installed_plugin_card(
                     ui.label(
                         RichText::new(name)
                             .font(bold(FONT_CARD_TITLE + 0.5))
-                            .color(BRIGHT),
+                            .color(c_bright()),
                     );
                     ui.label(
                         RichText::new(format!("Version {version}"))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 });
-                ui.label(RichText::new(description).size(FONT_CAPTION).color(TEXT));
+                ui.label(RichText::new(description).size(FONT_CAPTION).color(c_text()));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if running {
@@ -33483,18 +35672,18 @@ fn installed_plugin_card(
         });
         ui.horizontal_wrapped(|ui| {
             if let Some(job) = this_job.filter(|job| job.is_running()) {
-                status_pill(ui, job.stage.label(), ACCENT, INFO_BADGE);
+                status_pill(ui, job.stage.label(), ACCENT, c_info_badge());
             } else if failed {
-                status_pill(ui, "Failed", ERROR, ERROR_BADGE);
+                status_pill(ui, "Failed", ERROR, c_error_badge());
                 if let Some(error) = this_job.and_then(|job| job.error.as_deref()) {
                     ui.add(
                         egui::Label::new(RichText::new(error).size(FONT_BADGE).color(ERROR)).wrap(),
                     );
                 }
             } else if row.disabled {
-                status_pill(ui, "Disabled", TEXT, CHIP);
+                status_pill(ui, "Disabled", c_text(), c_chip());
             } else if row.setup.is_ready() {
-                status_pill(ui, "Ready", SUCCESS_TEXT, SUCCESS_BADGE);
+                status_pill(ui, "Ready", c_success_text(), c_success_badge());
                 if let Some(evidence) = studio.catalog_verified.get(&row.id) {
                     let short = evidence.split('(').next().unwrap_or(evidence).trim();
                     let summary = if short.len() > 80 {
@@ -33503,7 +35692,7 @@ fn installed_plugin_card(
                         short.to_string()
                     };
                     ui.add(
-                        egui::Label::new(RichText::new(summary).size(FONT_BADGE).color(MUTED))
+                        egui::Label::new(RichText::new(summary).size(FONT_BADGE).color(c_muted()))
                             .wrap(),
                     )
                     .on_hover_text(evidence);
@@ -33519,7 +35708,7 @@ fn installed_plugin_card(
                     egui::Label::new(
                         RichText::new("Server found; verification has not run on this machine.")
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     )
                     .wrap(),
                 );
@@ -33535,7 +35724,7 @@ fn installed_plugin_card(
                         egui::Label::new(
                             RichText::new(format!("Install {program} on PATH, then click Set up."))
                                 .size(FONT_BADGE)
-                                .color(MUTED),
+                                .color(c_muted()),
                         )
                         .wrap(),
                     );
@@ -33544,7 +35733,7 @@ fn installed_plugin_card(
             if let Some(job) =
                 this_job.filter(|job| job.phase == crate::studio::CatalogSetupPhase::Succeeded)
             {
-                status_pill(ui, "Verified", SUCCESS_TEXT, SUCCESS_BADGE);
+                status_pill(ui, "Verified", c_success_text(), c_success_badge());
                 let _ = job;
             }
         });
@@ -33558,14 +35747,14 @@ fn installed_plugin_card(
                 } else {
                     format!("Tool command: {}", entry.server)
                 };
-                ui.label(RichText::new(server_line).size(FONT_CAPTION).color(TEXT));
+                ui.label(RichText::new(server_line).size(FONT_CAPTION).color(c_text()));
                 ui.label(
                     RichText::new(format!(
                         "Category: {} · {} · {}",
                         view.category, view.kind, view.version
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
                 if let Some(meta) = crate::plugincatalog::metadata(entry.id) {
                     ui.label(
@@ -33574,14 +35763,14 @@ fn installed_plugin_card(
                             meta.verification.label()
                         ))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                     );
                 }
                 if !entry.hint.is_empty() {
                     ui.label(
                         RichText::new(format!("Setup guidance: {}", entry.hint))
                             .size(FONT_BADGE)
-                            .color(MUTED),
+                            .color(c_muted()),
                     );
                 }
             }
@@ -33590,7 +35779,7 @@ fn installed_plugin_card(
                 ui.label(
                     RichText::new(format!("Capabilities: {}", capabilities.join(", ")))
                         .size(FONT_BADGE)
-                        .color(MUTED),
+                        .color(c_muted()),
                 );
             }
             if let Some(dir) = plugin_root_dir() {
@@ -33600,7 +35789,7 @@ fn installed_plugin_card(
                         dir.join(&row.id).join("plugin.toml").display()
                     ))
                     .size(FONT_BADGE)
-                    .color(MUTED),
+                    .color(c_muted()),
                 );
             }
             ui.horizontal(|ui| {

@@ -64,6 +64,18 @@ const STACK_FRAME_EVALUATE: (u8, u8) = (16, 1);
 pub trait Transport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), String>;
     fn recv(&mut self) -> Result<Vec<u8>, String>;
+    /// Raw bytes before the JDWP handshake. Framed transports override this
+    /// so the 14-byte greeting is not parsed as a packet header.
+    fn recv_raw(&mut self) -> Result<Vec<u8>, String> {
+        self.recv()
+    }
+    /// Wait at most `timeout` for one complete packet. `Ok(None)` means the
+    /// timeout expired; an event arriving later must not be lost. Transports
+    /// without timed reads keep the default error.
+    fn recv_timeout(&mut self, timeout: std::time::Duration) -> Result<Option<Vec<u8>>, String> {
+        let _ = timeout;
+        Err("timed reads are not supported by this transport".to_string())
+    }
 }
 
 /// One decoded JDWP packet. Command set/command fields are not needed by the
@@ -150,7 +162,14 @@ impl<T: Transport> DebuggerClient<T> {
     /// Exchange the JDWP greeting. Must run before any packet.
     pub fn handshake(&mut self) -> Result<(), String> {
         self.transport.send(HANDSHAKE)?;
-        let echo = self.take(HANDSHAKE.len())?;
+        while self.incoming.len() < HANDSHAKE.len() {
+            let chunk = self.transport.recv_raw()?;
+            if chunk.is_empty() {
+                return Err("debugger transport closed".to_string());
+            }
+            self.incoming.extend_from_slice(&chunk);
+        }
+        let echo: Vec<u8> = self.incoming.drain(..HANDSHAKE.len()).collect();
         if echo != HANDSHAKE {
             return Err("JDWP handshake was not echoed".to_string());
         }
@@ -210,6 +229,38 @@ impl<T: Transport> DebuggerClient<T> {
     pub fn next_debug_event(&mut self, id_size: usize) -> Result<DebugEvent, String> {
         let payload = self.next_event()?;
         Ok(decode_event(&payload, id_size))
+    }
+
+    /// Wait at most `timeout` for the next event packet. `Ok(None)` means no
+    /// event arrived in time, so the caller can keep serving other requests.
+    pub fn try_next_event(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Vec<u8>>, String> {
+        if let Some(event) = self.events.pop_front() {
+            return Ok(Some(event));
+        }
+        loop {
+            let Some(packet_bytes) = self.transport.recv_timeout(timeout)? else {
+                return Ok(None);
+            };
+            let (packet, _) = crate::jdwp::decode(&packet_bytes)?;
+            if packet.kind == crate::jdwp::PacketKind::Command {
+                return Ok(Some(packet.data));
+            }
+            // A stray reply with no pending command cannot be an event.
+        }
+    }
+
+    /// Like [`Self::next_debug_event`], bounded by `timeout`.
+    pub fn try_next_debug_event(
+        &mut self,
+        id_size: usize,
+        timeout: std::time::Duration,
+    ) -> Result<Option<DebugEvent>, String> {
+        Ok(self
+            .try_next_event(timeout)?
+            .map(|payload| decode_event(&payload, id_size)))
     }
 
     /// Send `EventRequest.Set` for a breakpoint and return the VM-assigned

@@ -1,0 +1,262 @@
+{
+  "serial": "127.0.0.1:15555",
+  "boot_s": 31.496,
+  "calls": [
+    {
+      "name": "device_list",
+      "elapsed_ms": 136.3,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "adb": "C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+        "available": true,
+        "awaiting_approval": [],
+        "count": 1,
+        "devices": [
+          {
+            "android_version": "17",
+            "api_level": 37,
+            "avd": null,
+            "kind": "physical",
+            "model": "Cuttlefish x86 64 phone 64 bit only",
+            "serial": "127.0.0.1:15555",
+            "state": "online"
+          }
+        ]
+      },
+      "text": ""
+    },
+    {
+      "name": "device_get_info",
+      "elapsed_ms": 135.9,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "abi": "x86_64",
+        "android_version": "17",
+        "api_level": 37,
+        "available": true,
+        "avd": null,
+        "boot_completed": true,
+        "brand": "generic",
+        "device": "vsoc_x86_64_only",
+        "kind": "physical",
+        "manufacturer": "Google",
+        "model": "Cuttlefish x86_64 phone 64-bit only",
+        "properties": {
+          "ro.build.version.release": "17",
+          "ro.build.version.sdk": "37",
+          "ro.product.cpu.abi": "x86_64",
+          "ro.product.manufacturer": "Google",
+          "ro.product.model": "Cuttlefish x86_64 phone 64-bit only",
+          "sys.boot_completed": "1"
+        },
+        "serial": "127.0.0.1:15555"
+      },
+      "text": ""
+    },
+    {
+      "name": "emulator_list",
+      "elapsed_ms": 122.2,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "available": true,
+        "avd_home": "C:/Users/ADMIN/.android/avd",
+        "avds": [
+          {
+            "abi": "x86_64",
+            "device": "pixel_10a",
+            "name": "Pixel_10a",
+            "path": "C:/Users/ADMIN/.android/avd/Pixel_10a.avd",
+            "ram_mb": 2048,
+            "running": false,
+            "running_serial": null,
+            "target": "android-37.0"
+          },
+          {
+            "abi": "x86_64",
+            "device": "pixel_10a",
+            "name": "Pixel_API",
+            "path": "C:/Users/ADMIN/.android/avd/Pixel_API.avd",
+            "ram_mb": 3300,
+            "running": false,
+            "running_serial": null,
+            "target": ""
+          }
+        ],
+        "count": 2,
+        "emulator": "C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe"
+      },
+      "text": ""
+    },
+    {
+      "name": "app_install",
+      "elapsed_ms": 9172.7,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "apk": "D:/PROJECTS/ANDROID STUDIO RUST PORT/fixtures/demo-app/app/build/outputs/apk/free/debug/app-free-debug.apk",
+        "application_id": "dev.rstudio.fixture.free",
+        "installed": true,
+        "package": "dev.rstudio.fixture.free",
+        "serial": "127.0.0.1:15555"
+      },
+      "text": ""
+    },
+    {
+      "name": "app_launch",
+      "elapsed_ms": 404.9,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "component": "dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity",
+        "launched": true,
+        "package": "dev.rstudio.fixture.free",
+        "serial": "127.0.0.1:15555"
+      },
+      "text": ""
+    },
+    {
+      "name": "logcat_start",
+      "elapsed_ms": 40.9,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "available": true,
+        "cursor": 0,
+        "logcat_id": "logcat1",
+        "note": "long-running stream; read incrementally with logcat_read and close with logcat_stop",
+        "query": {
+          "minimum": "info",
+          "packages": [],
+          "pids": [],
+          "processes": [],
+          "tags": [],
+          "text": null
+        },
+        "running": true,
+        "serial": "127.0.0.1:15555"
+      },
+      "text": ""
+    },
+    {
+      "name": "logcat_read",
+      "elapsed_ms": 2.5,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "available": true,
+        "count": 38,
+        "cursor": 0,
+        "dropped_lines": 0,
+        "lines": [
+          "12-30 14:07:40.833   369   369 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 369 (dlkm_loader), pid 369 (dlkm_loader)",
+          "12-30 14:07:40.948   391   391 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***",
+          "12-30 14:07:40.948   391   391 F DEBUG   : Build fingerprint: 'generic/aosp_cf_x86_64_only_phone/vsoc_x86_64_only:17/CP4A.261205.010/17174557:userdebug/test-keys'",
+          "12-30 14:07:40.948   391   391 F DEBUG   : Kernel Release: '6.12.123'",
+          "12-30 14:07:40.948   391   391 F DEBUG   : Revision: '0'",
+          "12-30 14:07:40.948   391   391 F DEBUG   : ABI: 'x86_64'",
+          "12-30 14:07:40.948   391   391 F DEBUG   : Timestamp: 2026-12-30 14:07:40.920478653+0000",
+          "12-30 14:07:40.948   391   391 F DEBUG   : Process uptime: 0s",
+          "12-30 14:07:40.966   391   391 F DEBUG   : Executable: /vendor/bin/dlkm_loader",
+          "12-30 14:07:40.966   391   391 F DEBUG   : Cmdline: /vendor/bin/dlkm_loader",
+          "12-30 14:07:40.966   391   391 F DEBUG   : pid: 369, ppid: 1, tid: 369, name: dlkm_loader  >>> /vendor/bin/dlkm_loader <<<",
+          "12-30 14:07:40.966   391   391 F DEBUG   : uid: 0",
+          "12-30 14:07:40.966   391   391 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------",
+          "12-30 14:07:40.966   391   391 F DEBUG   : Abort message: 'Check failed: m.LoadListedModules(false) modules from vendor dlkm weren't loaded correctly'",
+          "12-30 14:07:40.966   391   391 F DEBUG   : ",
+          "12-30 14:07:40.966   391   391 F DEBUG   :     rax 0000000000000000  rbx 0000000000000171  rcx 00007f3d2551c07d  rdx 0000000000000006",
+          "12-30 14:07:40.966   391   391 F DEBUG   :     r8  00007ffde314709c  r9  00007ffde314709c  r10 00007ffde3147070  r11 0000000000000217",
+          "12-30 14:07:40.966   391   391 F DEBUG   :     r12 0000000000000000  r13 0000000000000000  r14 0000000000000171  r15 00007ffde3147070",
+          "12-30 14:07:40.966   391   391 F DEBUG   :     rdi 0000000000000171  rsi 0000000000000171",
+          "12-30 14:07:40.966   391   391 F DEBUG   :     rbp 00007ffde3147120  rsp 00007ffde3147070  rip 00007f3d2551c07d  err 0000000000000000",
+          "12-30 14:07:40.966   391   391 F DEBUG   : ",
+          "12-30 14:07:40.966   391   391 F DEBUG   : 6 total frames",
+          "12-30 14:07:40.966   391   391 F DEBUG   : backtrace:",
+          "12-30 14:07:40.966   391   391 F DEBUG   :       #00 pc 000000000005b07d  /apex/com.android.runtime/lib64/bionic/libc.so (abort+189) (BuildId: ac3068034da736371bc05f5822a3b000)",
+          "12-30 14:07:40.966   391   391 F DEBUG   :       #01 pc 0000000000015bed  /vendor/bin/dlkm_loader (android::base::DefaultAborter(char const*)+13) (BuildId: d845acd23fb30289e5931a6ff1292e1e)",
+          "12-30 14:07:40.966   391   391 F DEBUG   :       #02 pc 00000000000175e1  /vendor/bin/dlkm_loader (android::base::SetAborter(std::__1::function<void (char const*)>&&)::$_0::__invoke(char const*)+65) (BuildId: d845acd23fb30289e5931a6ff1292e1e)",
+          "12-30 14:07:40.966   391   391 F DEBUG   :       #03 pc 00000000000170ef  /vendor/bin/dlkm_loader (android::base::LogMessage::~LogMessage()+543) (BuildId: d845acd23fb30289e5931a6ff1292e1e)",
+          "12-30 14:07:40.966   391   391 F DEBUG   :       #04 pc 00000000000090e9  /vendor/bin/dlkm_loader (main+1865) (BuildId: d845acd23fb30289e5931a6ff1292e1e)",
+          "12-30 14:07:40.966   391   391 F DEBUG   :       #05 pc 00000000000c314a  /apex/com.android.runtime/lib64/bionic/libc.so (__libc_init+106) (BuildId: ac3068034da736371bc05f5822a3b000)",
+          "12-30 14:07:40.966   391   391 F DEBUG   : ",
+          "12-30 14:07:40.966   391   391 F DEBUG   : Note: To display stack pointer information, use the pbtombstone tool:",
+          "12-30 14:07:40.966   391   391 F DEBUG   :         pbtombstone --display-sp tombstone_XX.pb",
+          "12-30 14:07:36.862     0     0 I         : Linux version 6.12.123 (root@Subxd) (gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #2 SMP PREEMPT Fri Dec 25 10:47:42 UTC 2026",
+          "12-30 14:07:36.862     0     0 I Command line: console=ttyS0 earlyprintk=serial,ttyS0,115200 8250.nr_uarts=1 printk.devkmsg=on loop.max_part=7 rdinit=/init androidboot.boot_devices=virtio-mmio-cmdline/virtio-mmio.0,virtio-mmio-cmdline/virtio-mmio.1,virtio-mmio-cmdline/virtio-mmio.2,virtio-mmio-cmdline/virtio-mmio.3 virtio_mmio.device=4K@0xd0000000:11 virtio_mmio.device=4K@0xd0001000:12 virtio_mmio.device=4K@0xd0002000:13 virtio_mmio.device=4K@0xd0003000:14 virtio_mmio.device=4K@0xd0004000:15 virtio_mmio.device=4K@0xd0005000:10 virtio_mmio.device=4K@0xd0006000:9 virtio_mmio.device=4K@0xd0007000:7 virtio_mmio.device=4K@0xd0008000:6 virtio_mmio.device=4K@0xd0009000:5 virtio_mmio.device=4K@0xd000a000:1 bootconfig",
+          "12-30 14:07:36.862     0     0 W         : unchecked MSR access error: RDMSR from 0xc0010015 at rIP: 0xffffffffbd4f52f2 (bsp_init_amd+0x32/0x720)",
+          "12-30 14:07:36.862     0     0 W Call Trace:  ",
+          "12-30 14:07:36.862     0     0 W         : <TASK>",
+          "12-30 14:07:36.862     0     0 W         : early_cpu_init+0x178/0xc10"
+        ],
+        "logcat_id": "logcat1",
+        "next_cursor": 40,
+        "running": true,
+        "scanned_lines": 40,
+        "serial": "127.0.0.1:15555"
+      },
+      "text": ""
+    },
+    {
+      "name": "logcat_stop",
+      "elapsed_ms": 15.2,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "available": true,
+        "logcat_id": "logcat1",
+        "running": false,
+        "serial": "127.0.0.1:15555",
+        "stopped": true,
+        "was_running": true
+      },
+      "text": ""
+    },
+    {
+      "name": "app_stop",
+      "elapsed_ms": 554.1,
+      "is_error": false,
+      "error": null,
+      "structured": {
+        "package": "dev.rstudio.fixture.free",
+        "serial": "127.0.0.1:15555",
+        "stopped": true
+      },
+      "text": ""
+    }
+  ],
+  "checks": {
+    "device_discovered_online": true,
+    "device_info_booted": true,
+    "emulator_list_ok": true,
+    "app_install_ok": true,
+    "app_launch_ok": true,
+    "logcat_lines_read": 38,
+    "logcat_stream_ok": true,
+    "app_stop_ok": true
+  },
+  "valid": true,
+  "mcp_server": {
+    "name": "rstudio",
+    "version": "0.2.0"
+  },
+  "mcp_memory_before": {
+    "cpu_seconds": 0.0,
+    "working_set_mib": 4.546875,
+    "peak_working_set_mib": 4.546875,
+    "private_mib": 0.78515625
+  },
+  "app_pid_after_mcp_launch": "2043",
+  "app_pid_after_mcp_stop": "",
+  "mcp_memory_after": {
+    "cpu_seconds": 0.03125,
+    "working_set_mib": 6.1875,
+    "peak_working_set_mib": 9.953125,
+    "private_mib": 1.66015625
+  },
+  "mcp_stderr_tail": "",
+  "remu_exit_code": 0,
+  "shutdown_synced": true,
+  "cleanup_released": true
+}

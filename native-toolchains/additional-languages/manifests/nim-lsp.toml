@@ -1,0 +1,26 @@
+id = "nim-lsp"
+name = "Nim"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+nim = "nim"
+nims = "nim"
+nimble = "nim"
+
+[contributes.lsp.nim]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.nim]
+keywords = ["import", "from", "export", "include", "proc", "func", "method", "iterator", "converter", "template", "macro", "type", "object", "ref", "enum", "tuple", "const", "let", "var", "discard", "result", "return", "if", "elif", "else", "case", "of", "for", "while", "block", "try", "except", "finally", "raise", "when", "static", "echo"]
+comment = "hash"
+
+[contributes.grammars.nims]
+keywords = ["import", "from", "export", "include", "proc", "func", "method", "iterator", "converter", "template", "macro", "type", "object", "ref", "enum", "tuple", "const", "let", "var", "discard", "result", "return", "if", "elif", "else", "case", "of", "for", "while", "block", "try", "except", "finally", "raise", "when", "static", "echo"]
+comment = "hash"
+
+[contributes.grammars.nimble]
+keywords = ["import", "from", "export", "include", "proc", "func", "method", "iterator", "converter", "template", "macro", "type", "object", "ref", "enum", "tuple", "const", "let", "var", "discard", "result", "return", "if", "elif", "else", "case", "of", "for", "while", "block", "try", "except", "finally", "raise", "when", "static", "echo"]
+comment = "hash"

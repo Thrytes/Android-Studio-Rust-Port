@@ -1,0 +1,15 @@
+id = "sqlc-gen"
+name = "sqlc SQL Compiler"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sqlc-gen]
+label = "sqlc"
+command = "rstudio-devtools sqlc {project}"
+requires = ["project"]
+
+[contributes.run.sqlc-gen]
+label = "sqlc"
+command = "rstudio-devtools sqlc {project}"
+requires = ["project"]

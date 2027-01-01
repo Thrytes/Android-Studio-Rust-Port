@@ -1,0 +1,21 @@
+id = "ada-lsp"
+name = "Ada"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+adb = "ada"
+ads = "ada"
+
+[contributes.lsp.ada]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.adb]
+keywords = ["procedure", "function", "package", "body", "spec", "type", "subtype", "record", "begin", "end", "with", "use", "is", "task", "protected", "entry", "if", "then", "elsif", "else", "for", "in", "loop", "while", "return", "declare", "exception", "pragma", "private", "limited", "new"]
+comment = "dash"
+
+[contributes.grammars.ads]
+keywords = ["procedure", "function", "package", "body", "spec", "type", "subtype", "record", "begin", "end", "with", "use", "is", "task", "protected", "entry", "if", "then", "elsif", "else", "for", "in", "loop", "while", "return", "declare", "exception", "pragma", "private", "limited", "new"]
+comment = "dash"

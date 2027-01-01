@@ -1,0 +1,15 @@
+id = "jwt-inspector"
+name = "JWT Literal Guard"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.jwt-inspector]
+label = "JWT Guard"
+command = "rstudio-devtools jwt-inspector {project}"
+requires = ["project"]
+
+[contributes.run.jwt-inspector]
+label = "JWT Guard"
+command = "rstudio-devtools jwt-inspector {project}"
+requires = ["project"]

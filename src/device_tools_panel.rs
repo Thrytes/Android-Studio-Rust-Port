@@ -9,11 +9,15 @@ use egui::RichText;
 
 use crate::gui::{
     avd_list_text, banner_line, battery_outcome_text, deep_link_result_text, deploy_only_text,
-    field_row, launch_plan_text, multi_outcome_text, recording_actions, remote_session_text,
-    rotation_line, snapshot_result_color, snapshot_target_ready, split_install_text,
-    wipe_outcome_text, ERROR, MUTED, RUN_GREEN, WARNING,
+    dialog_surface, field_row, is_light_theme, launch_plan_text, multi_outcome_text,
+    recording_actions, remote_session_text, rotation_line, snapshot_result_color,
+    snapshot_target_ready, split_install_text, wipe_outcome_text, ERROR, MUTED, RUN_GREEN, WARNING,
 };
 use crate::studio::{Banner, Studio};
+
+fn pill_btn(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> egui::Response {
+    crate::ui::pill_btn(ui, label, is_light_theme())
+}
 
 /// Device Tools: remote devices, snapshots, location routes, foldable
 /// postures and system-image filtering in one window.
@@ -47,21 +51,28 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
     let mut load_images = false;
     let mut rotate = false;
     let mut copy: Option<String> = None;
+    let light = is_light_theme();
     egui::Window::new("Device Tools")
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
-        .default_width(720.0)
+        .default_width(740.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(dialog_surface(ui))
         .show(ui.ctx(), |ui| {
+            if crate::ui::modal_header(
+                ui,
+                "Device Tools",
+                "Remote devices, snapshots, location replay, foldable posture, splits & power",
+                light,
+            ) {
+                close = true;
+            }
             egui::ScrollArea::vertical()
                 .id_salt("device-tools")
-                .max_height(520.0)
+                .max_height(500.0)
                 .show(ui, |ui| {
-                    egui::CollapsingHeader::new(
-                        RichText::new("Remote devices").strong().size(11.0),
-                    )
-                    .default_open(true)
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Remote devices", true, light, |ui| {
                         field_row(ui, "Provider", &mut studio.remote_provider, "firebase");
                         field_row(ui, "Model", &mut studio.remote_model, "Pixel 7");
                         field_row(ui, "Ticket", &mut studio.remote_ticket, "account ticket");
@@ -99,16 +110,13 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         .monospace()
                                         .size(10.5),
                                 );
-                                if ui.small_button("Release").clicked() {
+                                if pill_btn(ui, "Release").clicked() {
                                     release = Some(index);
                                 }
                             });
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Snapshots").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Snapshots", false, light, |ui| {
                         field_row(ui, "AVD", &mut studio.snapshot_avd, "Pixel_10a");
                         field_row(ui, "Snapshot", &mut studio.snapshot_name, "quickboot");
                         let target_ready = snapshot_target_ready(
@@ -165,13 +173,13 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                         .monospace()
                                         .size(10.5),
                                 );
-                                if ui.small_button("Save cmd").clicked() {
+                                if pill_btn(ui, "Save cmd").clicked() {
                                     copy = Some(crate::emulatorsnapshot::save_command(
                                         "emulator-5554",
                                         &snapshot.name,
                                     ));
                                 }
-                                if ui.small_button("Restore cmd").clicked() {
+                                if pill_btn(ui, "Restore cmd").clicked() {
                                     copy = Some(crate::emulatorsnapshot::restore_command(
                                         "emulator-5554",
                                         &snapshot.name,
@@ -180,10 +188,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             });
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Location route").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Location route", false, light, |ui| {
                         let caption = ui.label(
                             RichText::new("Paste a GPX or KML track:")
                                 .size(10.0)
@@ -247,7 +252,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 &studio.location_route_points,
                                 500,
                             );
-                            if ui.small_button("Copy commands").clicked() {
+                            if pill_btn(ui, "Copy commands").clicked() {
                                 copy = Some(commands.join("\n"));
                             }
                             for command in commands.iter().take(6) {
@@ -257,10 +262,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             }
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Foldable posture").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Foldable posture", false, light, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&studio.posture_name).size(11.0));
                             if ui.button("Next posture").clicked() {
@@ -282,7 +284,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 &posture,
                             );
                             ui.label(RichText::new(&command).monospace().size(10.0));
-                            if ui.small_button("Copy command").clicked() {
+                            if pill_btn(ui, "Copy command").clicked() {
                                 copy = Some(command);
                             }
                         }
@@ -299,10 +301,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .color(MUTED),
                         );
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Launch activity").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Launch activity", false, light, |ui| {
                         field_row(
                             ui,
                             "Activity",
@@ -328,7 +327,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 let command =
                                     crate::launchactivity::am_start(&serial, &component, &[]);
                                 ui.label(RichText::new(&command).monospace().size(10.0));
-                                if ui.small_button("Copy am start").clicked() {
+                                if pill_btn(ui, "Copy am start").clicked() {
                                     copy = Some(command);
                                 }
                             }
@@ -357,10 +356,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(RichText::new(text).size(10.0).color(RUN_GREEN));
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Deep link").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Deep link", false, light, |ui| {
                         field_row(ui, "URI", &mut studio.deep_link_uri, "myapp://host/path");
                         let uri = studio.deep_link_uri.clone();
                         match crate::deeplink::validate(&uri) {
@@ -371,7 +367,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .unwrap_or_else(|| "emulator-5554".to_string());
                                 let command = crate::deeplink::am_command(&serial, &uri, None);
                                 ui.label(RichText::new(&command).monospace().size(10.0));
-                                if ui.small_button("Copy am start").clicked() {
+                                if pill_btn(ui, "Copy am start").clicked() {
                                     copy = Some(command);
                                 }
                             }
@@ -400,10 +396,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             );
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Deploy only").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Deploy only", false, light, |ui| {
                         let package = studio
                             .active_variant()
                             .map(|variant| variant.application_id.clone())
@@ -435,7 +428,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .size(10.0)
                                     .color(MUTED),
                             );
-                            if ui.small_button("Copy plan").clicked() {
+                            if pill_btn(ui, "Copy plan").clicked() {
                                 copy = Some(plan.join("\n"));
                             }
                             if ui
@@ -457,10 +450,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             }
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Split install").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Split install", false, light, |ui| {
                         field_row(ui, "ABI", &mut studio.split_abi, "arm64-v8a");
                         field_row(ui, "Density", &mut studio.split_density, "xxhdpi");
                         field_row(ui, "Language", &mut studio.split_language, "en");
@@ -499,7 +489,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                     .size(10.0)
                                     .color(MUTED),
                             );
-                            if ui.small_button("Copy install-multiple").clicked() {
+                            if pill_btn(ui, "Copy install-multiple").clicked() {
                                 copy = Some(command);
                             }
                             if ui
@@ -519,10 +509,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             }
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Multiple devices").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Multiple devices", false, light, |ui| {
                         let serials: Vec<String> = studio
                             .devices
                             .iter()
@@ -574,10 +561,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             }
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Before-launch tasks").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Before-launch tasks", false, light, |ui| {
                         let tasks = crate::prelaunch::default_tasks();
                         ui.label(
                             RichText::new(crate::prelaunch::summary(&tasks)).size(10.5),
@@ -591,10 +575,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .color(MUTED),
                         );
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Screen rotation").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Screen rotation", false, light, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&studio.rotation_name).size(11.0));
                             if ui
@@ -626,14 +607,11 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             .unwrap_or_else(|| "emulator-5554".to_string());
                         let command = crate::devicerotate::command(&serial, rotation);
                         ui.label(RichText::new(&command).monospace().size(10.0));
-                        if ui.small_button("Copy rotate").clicked() {
+                        if pill_btn(ui, "Copy rotate").clicked() {
                             copy = Some(command);
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Battery").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Battery", false, light, |ui| {
                         ui.add(
                             egui::Slider::new(&mut studio.battery_level, 0..=100).text("level"),
                         );
@@ -657,7 +635,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         for command in &plan {
                             ui.label(RichText::new(command).monospace().size(10.0));
                         }
-                        if ui.small_button("Copy plan").clicked() {
+                        if pill_btn(ui, "Copy plan").clicked() {
                             copy = Some(plan.join("\n"));
                         }
                         if ui
@@ -681,10 +659,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             );
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("Session recording").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "Session recording", false, light, |ui| {
                         field_row(ui, "Bitrate", &mut studio.record_bitrate, "4M");
                         ui.add(
                             egui::Slider::new(&mut studio.record_time_limit, 0..=180)
@@ -709,12 +684,12 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             crate::sessionrecord::start_args(&serial, remote, bitrate, time_limit);
                         let start = format!("adb {}", args.join(" "));
                         ui.label(RichText::new(&start).monospace().size(10.0));
-                        if ui.small_button("Copy start").clicked() {
+                        if pill_btn(ui, "Copy start").clicked() {
                             copy = Some(start);
                         }
                         let stop = crate::sessionrecord::stop_command(&serial);
                         ui.label(RichText::new(&stop).monospace().size(10.0));
-                        if ui.small_button("Copy stop").clicked() {
+                        if pill_btn(ui, "Copy stop").clicked() {
                             copy = Some(stop);
                         }
                         let (can_start, can_retry, can_play) =
@@ -757,10 +732,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                             ui.label(RichText::new(error).size(10.0).color(ERROR));
                         }
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("AVD maintenance").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "AVD maintenance", false, light, |ui| {
                         field_row(ui, "AVD", &mut studio.avd_name, "Pixel_10a");
                         field_row(ui, "New name", &mut studio.avd_new_name, "Pixel_10a_copy");
                         let home = "%USERPROFILE%\\.android\\avd";
@@ -777,7 +749,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                             .size(10.0),
                                     );
                                 }
-                                if ui.small_button("Copy rename plan").clicked() {
+                                if pill_btn(ui, "Copy rename plan").clicked() {
                                     copy = Some(
                                         moves
                                             .iter()
@@ -795,7 +767,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 ui.label(RichText::new(message).size(10.0).color(ERROR));
                             }
                         }
-                        if ui.small_button("Wipe plan").clicked() {
+                        if pill_btn(ui, "Wipe plan").clicked() {
                             copy = Some(format!(
                                 "{}\n{}",
                                 crate::avdwipe::confirm_prompt(&studio.avd_name),
@@ -862,10 +834,7 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                                 .color(MUTED),
                         );
                     });
-                    egui::CollapsingHeader::new(
-                        RichText::new("System images").strong().size(11.0),
-                    )
-                    .show(ui, |ui| {
+                    crate::ui::collapsing_card(ui, "dt", "System images", false, light, |ui| {
                         ui.label(
                             RichText::new("Paste `sdkmanager --list` output:")
                                 .size(10.0)
@@ -904,9 +873,6 @@ pub(crate) fn device_tools_dialog(ui: &mut egui::Ui, studio: &mut Studio) {
                         }
                     });
                 });
-            if ui.button("Close").clicked() {
-                close = true;
-            }
         });
     if sign_in {
         match studio.sign_in_remote_device() {

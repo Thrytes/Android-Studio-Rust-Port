@@ -1,0 +1,15 @@
+id = "colors-xml-lint"
+name = "Android Colors XML Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.colors-xml-lint]
+label = "Colors XML"
+command = "rstudio-devtools colors-xml-lint {project}"
+requires = ["project"]
+
+[contributes.run.colors-xml-lint]
+label = "Colors XML"
+command = "rstudio-devtools colors-xml-lint {project}"
+requires = ["project"]

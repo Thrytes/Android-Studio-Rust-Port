@@ -25,6 +25,137 @@ pub fn is_image(extension: &str) -> bool {
         .any(|known| extension.eq_ignore_ascii_case(known))
 }
 
+/// Active icon pack visual style contributed by built-in or plugin icon packs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IconPackStyle {
+    #[default]
+    Default,
+    MaterialOutline,
+    CompactIde,
+}
+
+impl IconPackStyle {
+    /// Resolve a plugin icon-pack key or style string into a live badge style.
+    pub fn from_plugin(key: &str, style: &str) -> Self {
+        let k = key.to_ascii_lowercase();
+        let s = style.to_ascii_lowercase();
+        if k.contains("material") || k.contains("outline") || s == "outline" {
+            Self::MaterialOutline
+        } else if k.contains("compact") || k.contains("jetbrains") || s == "minimal" {
+            Self::CompactIde
+        } else {
+            Self::Default
+        }
+    }
+}
+
+/// Badge and label for a file extension using a specific [`IconPackStyle`].
+pub fn for_extension_with_style(extension: &str, style: IconPackStyle) -> Icon {
+    if matches!(style, IconPackStyle::Default) {
+        return for_extension(extension);
+    }
+    if is_image(extension) {
+        return Icon {
+            badge: match style {
+                IconPackStyle::MaterialOutline => "IMG",
+                IconPackStyle::CompactIde => "i",
+                IconPackStyle::Default => "I",
+            },
+            label: "Image",
+        };
+    }
+    let ext = extension.to_ascii_lowercase();
+    let (badge, label) = match style {
+        IconPackStyle::MaterialOutline => match ext.as_str() {
+            "kt" | "kts" => ("KT", "Kotlin"),
+            "java" => ("JV", "Java"),
+            "xml" => ("XML", "XML"),
+            "gradle" => ("GRD", "Gradle"),
+            "rs" => ("RS", "Rust"),
+            "py" | "pyi" => ("PY", "Python"),
+            "ts" | "tsx" => ("TS", "TypeScript"),
+            "js" | "jsx" | "mjs" | "cjs" => ("JS", "JavaScript"),
+            "go" => ("GO", "Go"),
+            "c" | "h" => ("C", "C"),
+            "cpp" | "cc" | "cxx" | "hpp" => ("C+", "C++"),
+            "cs" => ("CS", "C#"),
+            "rb" => ("RB", "Ruby"),
+            "php" => ("PHP", "PHP"),
+            "swift" => ("SW", "Swift"),
+            "dart" => ("DT", "Dart"),
+            "sql" => ("SQL", "SQL"),
+            "html" | "htm" => ("HTM", "HTML"),
+            "css" | "scss" => ("CSS", "CSS"),
+            "vue" => ("VUE", "Vue"),
+            "svelte" => ("SV", "Svelte"),
+            "json" => ("{}", "JSON"),
+            "md" => ("MD", "Markdown"),
+            "properties" => ("CFG", "Properties"),
+            "toml" => ("TML", "TOML"),
+            "yaml" | "yml" => ("YML", "YAML"),
+            "sh" | "bash" => ("SH", "Shell"),
+            "ps1" => ("PS", "PowerShell"),
+            "proto" => ("PB", "Protobuf"),
+            "apk" | "aab" => ("APK", "APK"),
+            "so" | "aar" | "jar" => ("BIN", "Binary"),
+            "txt" | "log" => ("TXT", "Text"),
+            _ => ("DOC", "File"),
+        },
+        IconPackStyle::CompactIde => match ext.as_str() {
+            "kt" | "kts" => ("k", "Kotlin"),
+            "java" => ("j", "Java"),
+            "xml" => ("x", "XML"),
+            "gradle" => ("gr", "Gradle"),
+            "rs" => ("r", "Rust"),
+            "py" | "pyi" => ("py", "Python"),
+            "ts" | "tsx" => ("ts", "TypeScript"),
+            "js" | "jsx" | "mjs" | "cjs" => ("js", "JavaScript"),
+            "go" => ("go", "Go"),
+            "c" | "h" => ("c", "C"),
+            "cpp" | "cc" | "cxx" | "hpp" => ("cp", "C++"),
+            "cs" => ("cs", "C#"),
+            "rb" => ("rb", "Ruby"),
+            "php" => ("ph", "PHP"),
+            "swift" => ("sw", "Swift"),
+            "dart" => ("dt", "Dart"),
+            "sql" => ("sq", "SQL"),
+            "html" | "htm" => ("h", "HTML"),
+            "css" | "scss" => ("cs", "CSS"),
+            "vue" => ("v", "Vue"),
+            "svelte" => ("sv", "Svelte"),
+            "json" => ("{}", "JSON"),
+            "md" => ("m", "Markdown"),
+            "properties" => ("p", "Properties"),
+            "toml" => ("tm", "TOML"),
+            "yaml" | "yml" => ("y", "YAML"),
+            "sh" | "bash" => ("sh", "Shell"),
+            "ps1" => ("ps", "PowerShell"),
+            "proto" => ("pb", "Protobuf"),
+            "apk" | "aab" => ("a", "APK"),
+            "so" | "aar" | "jar" => ("b", "Binary"),
+            "txt" | "log" => ("t", "Text"),
+            _ => ("f", "File"),
+        },
+        IconPackStyle::Default => unreachable!(),
+    };
+    Icon { badge, label }
+}
+
+/// Badge and label for a path using a specific [`IconPackStyle`].
+pub fn for_path_with_style(path: &str, style: IconPackStyle) -> Icon {
+    match last_extension(path) {
+        Some(extension) => for_extension_with_style(extension, style),
+        None => Icon {
+            badge: match style {
+                IconPackStyle::MaterialOutline => "DOC",
+                IconPackStyle::CompactIde => "f",
+                IconPackStyle::Default => "F",
+            },
+            label: "File",
+        },
+    }
+}
+
 /// Badge and label for a file extension (without the leading dot).
 ///
 /// Unknown extensions fall back to the generic file icon. Images are checked
@@ -175,5 +306,33 @@ mod tests {
         for extension in ["kt", "json", "", "gif"] {
             assert!(!is_image(extension), "extension {extension}");
         }
+    }
+
+    #[test]
+    fn icon_pack_styles_produce_distinct_live_badges() {
+        assert_eq!(
+            for_path_with_style("src/Main.kt", IconPackStyle::Default).badge,
+            "K"
+        );
+        assert_eq!(
+            for_path_with_style("src/Main.kt", IconPackStyle::MaterialOutline).badge,
+            "KT"
+        );
+        assert_eq!(
+            for_path_with_style("src/Main.kt", IconPackStyle::CompactIde).badge,
+            "k"
+        );
+        assert_eq!(
+            for_path_with_style("src/lib.rs", IconPackStyle::MaterialOutline).badge,
+            "RS"
+        );
+        assert_eq!(
+            IconPackStyle::from_plugin("midnight_outline", "outline"),
+            IconPackStyle::MaterialOutline
+        );
+        assert_eq!(
+            IconPackStyle::from_plugin("jetbrains_compact", "minimal"),
+            IconPackStyle::CompactIde
+        );
     }
 }

@@ -1,0 +1,16 @@
+id = "dotenv-lsp"
+name = "Dotenv"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+env = "dotenv"
+
+[contributes.lsp.dotenv]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.env]
+keywords = ["true", "false"]
+comment = "hash"

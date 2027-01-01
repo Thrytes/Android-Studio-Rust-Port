@@ -1,0 +1,16 @@
+id = "kdl-lsp"
+name = "KDL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+kdl = "kdl"
+
+[contributes.lsp.kdl]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.kdl]
+keywords = ["true", "false", "null"]
+comment = "slash"

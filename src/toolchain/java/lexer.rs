@@ -1,10 +1,10 @@
-//! Java lexer: a small, lossless token stream with byte-offset spans.
+﻿//! Java lexer: a small, lossless token stream with byte-offset spans.
 //!
 //! Produces a `Vec<Token>` per document. The lexer is total: any byte sequence
 //! yields a token stream (unknown bytes become `Punctuation`, which the parser
 //! reports on), so no parse ever panics on malformed source.
 
-use crate::native_toolchain::source::Span;
+use super::super::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenKind {

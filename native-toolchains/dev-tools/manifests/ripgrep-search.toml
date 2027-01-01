@@ -1,0 +1,15 @@
+id = "ripgrep-search"
+name = "ripgrep"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.ripgrep-search]
+label = "ripgrep"
+command = "rstudio-devtools ripgrep {project}"
+requires = ["project"]
+
+[contributes.run.ripgrep-search]
+label = "ripgrep"
+command = "rstudio-devtools ripgrep {project}"
+requires = ["project"]

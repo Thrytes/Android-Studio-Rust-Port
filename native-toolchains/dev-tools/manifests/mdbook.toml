@@ -1,0 +1,15 @@
+id = "mdbook"
+name = "mdBook (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.mdbook]
+label = "mdBook Check"
+command = "rstudio-devtools mdbook {project}"
+requires = ["project"]
+
+[contributes.run.mdbook]
+label = "mdBook Check"
+command = "rstudio-devtools mdbook {project}"
+requires = ["project"]

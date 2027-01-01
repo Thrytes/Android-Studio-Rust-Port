@@ -1,0 +1,15 @@
+id = "vulture"
+name = "Vulture"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.vulture]
+label = "Vulture"
+command = "rstudio-devtools vulture {project}"
+requires = ["project"]
+
+[contributes.run.vulture]
+label = "Vulture"
+command = "rstudio-devtools vulture {project}"
+requires = ["project"]

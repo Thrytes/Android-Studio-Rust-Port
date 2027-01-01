@@ -1,0 +1,15 @@
+id = "issue-template-lint"
+name = "Issue Template Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.issue-template-lint]
+label = "Issue Template"
+command = "rstudio-devtools issue-template-lint {project}"
+requires = ["project"]
+
+[contributes.run.issue-template-lint]
+label = "Issue Template"
+command = "rstudio-devtools issue-template-lint {project}"
+requires = ["project"]

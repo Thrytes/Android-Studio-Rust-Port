@@ -1,0 +1,21 @@
+id = "terraform-lsp"
+name = "Terraform"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+tf = "terraform"
+tfvars = "terraform"
+
+[contributes.lsp.terraform]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.tf]
+keywords = ["resource", "data", "variable", "output", "module", "provider", "locals", "terraform", "backend", "required_providers", "for_each", "count", "depends_on", "lifecycle", "dynamic", "true", "false", "null", "for", "in", "if"]
+comment = "hash"
+
+[contributes.grammars.tfvars]
+keywords = ["resource", "data", "variable", "output", "module", "provider", "locals", "terraform", "backend", "required_providers", "for_each", "count", "depends_on", "lifecycle", "dynamic", "true", "false", "null", "for", "in", "if"]
+comment = "hash"

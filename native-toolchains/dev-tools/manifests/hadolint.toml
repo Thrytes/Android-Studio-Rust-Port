@@ -1,0 +1,15 @@
+id = "hadolint"
+name = "hadolint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.hadolint]
+label = "hadolint"
+command = "rstudio-devtools hadolint {project}"
+requires = ["project"]
+
+[contributes.run.hadolint]
+label = "hadolint"
+command = "rstudio-devtools hadolint {project}"
+requires = ["project"]

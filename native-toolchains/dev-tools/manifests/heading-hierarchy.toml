@@ -1,0 +1,15 @@
+id = "heading-hierarchy"
+name = "Heading Hierarchy Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.heading-hierarchy]
+label = "Heading Lint"
+command = "rstudio-devtools heading-hierarchy {project}"
+requires = ["project"]
+
+[contributes.run.heading-hierarchy]
+label = "Heading Lint"
+command = "rstudio-devtools heading-hierarchy {project}"
+requires = ["project"]

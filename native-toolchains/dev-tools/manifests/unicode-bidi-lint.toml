@@ -1,0 +1,15 @@
+id = "unicode-bidi-lint"
+name = "Unicode Bidi Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.unicode-bidi-lint]
+label = "Bidi Check"
+command = "rstudio-devtools unicode-bidi-lint {project}"
+requires = ["project"]
+
+[contributes.run.unicode-bidi-lint]
+label = "Bidi Check"
+command = "rstudio-devtools unicode-bidi-lint {project}"
+requires = ["project"]

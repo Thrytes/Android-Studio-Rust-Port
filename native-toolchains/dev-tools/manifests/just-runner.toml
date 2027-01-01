@@ -1,0 +1,15 @@
+id = "just-runner"
+name = "just Command Runner"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.just-runner]
+label = "just --list"
+command = "rstudio-devtools just {project}"
+requires = ["project"]
+
+[contributes.run.just-runner]
+label = "just --list"
+command = "rstudio-devtools just {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "nix-flake-lint"
+name = "Nix Flake Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.nix-flake-lint]
+label = "Nix Flake Lint"
+command = "rstudio-devtools nix-flake-lint {project}"
+requires = ["project"]
+
+[contributes.run.nix-flake-lint]
+label = "Nix Flake Lint"
+command = "rstudio-devtools nix-flake-lint {project}"
+requires = ["project"]

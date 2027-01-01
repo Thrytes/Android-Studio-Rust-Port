@@ -1,0 +1,15 @@
+id = "toml-lint"
+name = "Native TOML Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.toml-lint]
+label = "TOML Lint"
+command = "rstudio-devtools toml-lint {project}"
+requires = ["project"]
+
+[contributes.run.toml-lint]
+label = "TOML Lint"
+command = "rstudio-devtools toml-lint {project}"
+requires = ["project"]

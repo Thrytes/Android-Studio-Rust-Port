@@ -1,0 +1,15 @@
+id = "xenon"
+name = "Xenon"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.xenon]
+label = "Xenon complexity"
+command = "rstudio-devtools xenon {project}"
+requires = ["project"]
+
+[contributes.run.xenon]
+label = "Xenon complexity"
+command = "rstudio-devtools xenon {project}"
+requires = ["project"]

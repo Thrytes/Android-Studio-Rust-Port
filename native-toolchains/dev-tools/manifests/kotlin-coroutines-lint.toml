@@ -1,0 +1,15 @@
+id = "kotlin-coroutines-lint"
+name = "Kotlin Coroutines Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.kotlin-coroutines-lint]
+label = "Coroutines Lint"
+command = "rstudio-devtools kotlin-coroutines-lint {project}"
+requires = ["project"]
+
+[contributes.run.kotlin-coroutines-lint]
+label = "Coroutines Lint"
+command = "rstudio-devtools kotlin-coroutines-lint {project}"
+requires = ["project"]

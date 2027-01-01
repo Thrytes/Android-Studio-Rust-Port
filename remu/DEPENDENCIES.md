@@ -349,3 +349,13 @@ No new registry package, DLL or redistribution is required. The compile-only
 ClangCL check also reads the pinned host ring_buffer.h. The release
 diagnostic needs working WHPX and the existing vendor Vulkan installation.
 The default executable requires no gfxstream library.
+
+## 10E.2E.2 test tooling
+
+No new Rust registry, runtime or renderer dependency. remu-machine
+unit tests explicitly enable the existing remu-gpu gpu-lab feature for
+aperture layout checks. The optional scripts/gles-probe fixture uses
+the installed JDK 17, Android platform 36 and build-tools 36.0.0.
+The Python pixel checker requires Pillow. Local process sampling used
+psutil, Windows GPU counters and nvidia-smi. None ship with REMU.
+The local test certificate is for the probe only.

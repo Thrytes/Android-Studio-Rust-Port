@@ -1,0 +1,16 @@
+id = "puppet-lsp"
+name = "Puppet"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+pp = "puppet"
+
+[contributes.lsp.puppet]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.pp]
+keywords = ["class", "define", "node", "include", "require", "contain", "import", "if", "elsif", "else", "unless", "case", "default", "and", "or", "in", "true", "false", "undef", "function", "plan", "site"]
+comment = "hash"

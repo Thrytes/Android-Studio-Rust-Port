@@ -92,8 +92,7 @@ struct Bridge {
 }
 
 impl Bridge {
-    fn bind(port: u16, pending: Arc<AtomicBool>) -> io::Result<Self> {
-        let mut listener = TcpListener::bind(([127, 0, 0, 1], port).into())?;
+    fn listen(mut listener: TcpListener, pending: Arc<AtomicBool>) -> io::Result<Self> {
         let mut poll = Poll::new()?;
         poll.registry()
             .register(&mut listener, Token(1), Interest::READABLE)?;
@@ -349,8 +348,26 @@ pub struct VirtioVsock {
 impl VirtioVsock {
     /// Bind an opt-in IPv4 loopback listener on the calling VM thread.
     pub fn bind(port: u16, pending: Arc<AtomicBool>) -> io::Result<Self> {
+        let socket = std::net::TcpListener::bind(("127.0.0.1", port))?;
+        let port = socket.local_addr()?.port();
+        Self::from_listener(socket, port, pending)
+    }
+
+    /// Consume a previously reserved IPv4 loopback endpoint without rebinding.
+    pub fn from_listener(
+        socket: std::net::TcpListener,
+        port: u16,
+        pending: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        if socket.local_addr()? != std::net::SocketAddr::from(([127, 0, 0, 1], port)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unexpected ADB endpoint",
+            ));
+        }
+        socket.set_nonblocking(true)?;
         Ok(Self {
-            bridge: Bridge::bind(port, pending)?,
+            bridge: Bridge::listen(TcpListener::from_std(socket), pending)?,
             queues: std::array::from_fn(|i| VirtQueue::new(i as u16, 128)),
             session: Session::default(),
             buf: Vec::new(),

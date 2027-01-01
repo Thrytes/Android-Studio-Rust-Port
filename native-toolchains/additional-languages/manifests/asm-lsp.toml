@@ -1,0 +1,21 @@
+id = "asm-lsp"
+name = "Assembly"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+asm = "asm"
+s = "asm"
+
+[contributes.lsp.asm]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.asm]
+keywords = ["section", "global", "extern", "public", "proc", "endp", "db", "dw", "dd", "dq", "equ", "macro", "endm", "if", "else", "endif", "mov", "add", "sub", "call", "ret", "jmp", "cmp", "push", "pop", "lea", "xor", "and", "or", "test", "nop", "int"]
+comment = "hash"
+
+[contributes.grammars.s]
+keywords = ["section", "global", "extern", "public", "proc", "endp", "db", "dw", "dd", "dq", "equ", "macro", "endm", "if", "else", "endif", "mov", "add", "sub", "call", "ret", "jmp", "cmp", "push", "pop", "lea", "xor", "and", "or", "test", "nop", "int"]
+comment = "hash"

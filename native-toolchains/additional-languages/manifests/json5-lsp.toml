@@ -1,0 +1,16 @@
+id = "json5-lsp"
+name = "JSON5"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+json5 = "json5"
+
+[contributes.lsp.json5]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.json5]
+keywords = ["true", "false", "null"]
+comment = "slash"

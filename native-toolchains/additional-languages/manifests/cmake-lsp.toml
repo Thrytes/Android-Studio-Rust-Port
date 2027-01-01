@@ -1,0 +1,16 @@
+id = "cmake-lsp"
+name = "CMake"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+cmake = "cmake"
+
+[contributes.lsp.cmake]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.cmake]
+keywords = ["function", "endfunction", "macro", "endmacro", "if", "elseif", "else", "endif", "foreach", "endforeach", "while", "endwhile", "set", "unset", "option", "project", "add_executable", "add_library", "target_link_libraries", "target_include_directories", "include", "find_package", "install"]
+comment = "hash"

@@ -1,0 +1,15 @@
+id = "zig-fmt"
+name = "zig fmt"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.zig-fmt]
+label = "zig fmt --check"
+command = "rstudio-devtools zig-fmt --check {project}"
+requires = ["project"]
+
+[contributes.run.zig-fmt]
+label = "zig fmt --check"
+command = "rstudio-devtools zig-fmt --check {project}"
+requires = ["project"]

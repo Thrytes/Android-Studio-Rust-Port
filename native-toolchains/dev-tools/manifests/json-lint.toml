@@ -1,0 +1,15 @@
+id = "json-lint"
+name = "Native JSON Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.json-lint]
+label = "JSON Lint"
+command = "rstudio-devtools json-lint {project}"
+requires = ["project"]
+
+[contributes.run.json-lint]
+label = "JSON Lint"
+command = "rstudio-devtools json-lint {project}"
+requires = ["project"]

@@ -32,6 +32,7 @@ USAGE:
     rstudio inspect --project <DIR> [--problems] [--json]
     rstudio dependencies --project <DIR> [--graph] [--module <PATH>]
     rstudio profile --project <DIR> --memory [--file <HPROF>]
+    rstudio plugin <subcommand> [args...]
     rstudio mcp
 
 OPTIONS:
@@ -216,6 +217,10 @@ fn main() {
         std::process::exit(if raw.is_empty() { 2 } else { 0 });
     }
 
+    if raw.first().map(String::as_str) == Some("plugin") {
+        std::process::exit(plugin_sdk_cli(&raw[1..]));
+    }
+
     let command = match parse_args(raw) {
         Ok(command) => command,
         Err(message) => {
@@ -249,6 +254,361 @@ fn main() {
 }
 
 /// Validate and absolutise `--project`.
+fn plugin_sdk_cli(args: &[String]) -> i32 {
+    use rstudio::pluginlifecycle::HOST_PLUGIN_API;
+    let default_plugins_dir = || -> PathBuf {
+        let home = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        rstudio::plugininstall::plugins_dir(&home)
+    };
+    let default_repos_path = || -> PathBuf {
+        let home = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        rstudio::pluginrepo::repos_config_path(&home)
+    };
+    let flag_val = |flag: &str| -> Option<String> {
+        args.windows(2)
+            .find(|w| w[0] == flag)
+            .map(|w| w[1].clone())
+    };
+    let print_plugin_usage = || {
+        "rstudio plugin commands:\n  \
+         new <id> --out <dir> [--name <name>] [--template basic-tool|lsp|theme-pack|rust-cli] [--force]\n  \
+         validate <dir-or-package> | check <dir-or-package> | test <dir>\n  \
+         pack <dir> <out.rstudio-plugin> | inspect <file.rstudio-plugin>\n  \
+         install <dir-or-package> | update <file.rstudio-plugin> | uninstall <id>\n  \
+         enable <id> | disable <id> | list\n  \
+         repo add|remove|list|browse|install"
+    };
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!("missing plugin subcommand\n\n{}", print_plugin_usage());
+        return 2;
+    };
+    match sub {
+        "help" | "--help" | "-h" => {
+            println!("{}", print_plugin_usage());
+            0
+        }
+        "new" => {
+            let Some(id) = args.get(1) else {
+                eprintln!("usage: rstudio plugin new <id> --out <dir> [--name <name>] [--template basic-tool|lsp|theme-pack|rust-cli] [--force]");
+                return 2;
+            };
+            let out = PathBuf::from(flag_val("--out").unwrap_or_else(|| id.clone()));
+            let name = flag_val("--name").unwrap_or_else(|| id.clone());
+            let tpl_name = flag_val("--template").unwrap_or_else(|| "basic-tool".to_string());
+            let overwrite = args.iter().any(|a| a == "--force" || a == "-f");
+            let Some(tpl) = rstudio::pluginsdk::PluginTemplate::parse(&tpl_name) else {
+                eprintln!("unknown template `{tpl_name}` (expected basic-tool, lsp, theme-pack, rust-cli)");
+                return 2;
+            };
+            match rstudio::pluginsdk::scaffold_plugin_with_overwrite(&out, id, &name, tpl, overwrite) {
+                Ok(files) => {
+                    println!("created plugin `{id}` ({}) with {} file(s):", tpl.name(), files.len());
+                    for f in files {
+                        println!("  {}", f.display());
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin new: {e}");
+                    1
+                }
+            }
+        }
+        "validate" | "check" => {
+            let Some(path_str) = args.get(1) else {
+                eprintln!("usage: rstudio plugin {sub} <dir-or-package>");
+                return 2;
+            };
+            let path = Path::new(path_str);
+            let report = if path.is_dir() {
+                rstudio::pluginsdk::validate_dir(path, HOST_PLUGIN_API)
+            } else {
+                rstudio::pluginsdk::validate_package(path, HOST_PLUGIN_API)
+            };
+            println!(
+                "{}: {} v{} (api {}, compatible={})",
+                if report.valid { "OK" } else { "INVALID" },
+                report.id,
+                report.version,
+                report.api,
+                report.compatible
+            );
+            println!("  summary: {}", report.summary);
+            for w in &report.warnings {
+                println!("  warning: {w}");
+            }
+            for e in &report.errors {
+                eprintln!("  error: {e}");
+            }
+            if report.valid { 0 } else { 1 }
+        }
+        "test" => {
+            let Some(path_str) = args.get(1) else {
+                eprintln!("usage: rstudio plugin test <dir>");
+                return 2;
+            };
+            match rstudio::pluginsdk::test_plugin_dir(Path::new(path_str), HOST_PLUGIN_API) {
+                Ok(msg) => {
+                    println!("{msg}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("FAIL: {e}");
+                    1
+                }
+            }
+        }
+        "pack" => {
+            let (Some(src), Some(out)) = (args.get(1), args.get(2)) else {
+                eprintln!("usage: rstudio plugin pack <dir> <out.rstudio-plugin>");
+                return 2;
+            };
+            match rstudio::pluginpackage::pack(Path::new(src), Path::new(out)) {
+                Ok(header) => {
+                    println!(
+                        "packed {} v{} ({} file(s), sha256={}) -> {}",
+                        header.id,
+                        header.version,
+                        header.files.len(),
+                        header.payload_sha256,
+                        out
+                    );
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin pack: {e}");
+                    1
+                }
+            }
+        }
+        "inspect" => {
+            let Some(pkg) = args.get(1) else {
+                eprintln!("usage: rstudio plugin inspect <file.rstudio-plugin>");
+                return 2;
+            };
+            match rstudio::pluginpackage::inspect(Path::new(pkg)) {
+                Ok(inspected) => {
+                    println!(
+                        "{} v{} (api {}, {} file(s), sha256={})",
+                        inspected.header.id,
+                        inspected.header.version,
+                        inspected.header.api,
+                        inspected.header.files.len(),
+                        inspected.header.payload_sha256
+                    );
+                    println!("  {}", rstudio::pluginmanifest::summary(&inspected.manifest));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin inspect: {e}");
+                    1
+                }
+            }
+        }
+        "install" => {
+            let Some(src_str) = args.get(1) else {
+                eprintln!("usage: rstudio plugin install <dir-or-package> [--plugins-dir <dir>]");
+                return 2;
+            };
+            let dir = flag_val("--plugins-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_plugins_dir);
+            let src = Path::new(src_str);
+            let res = if src.is_dir() {
+                rstudio::plugininstall::install_from(&dir, src)
+                    .map(|id| format!("installed plugin '{id}' from {}", src.display()))
+            } else {
+                rstudio::pluginpackage::install_package(&dir, src)
+            };
+            match res {
+                Ok(msg) => {
+                    println!("{msg}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin install: {e}");
+                    1
+                }
+            }
+        }
+        "update" => {
+            let Some(pkg_str) = args.get(1) else {
+                eprintln!("usage: rstudio plugin update <file.rstudio-plugin> [--plugins-dir <dir>]");
+                return 2;
+            };
+            let dir = flag_val("--plugins-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_plugins_dir);
+            match rstudio::pluginpackage::update_from_package(&dir, Path::new(pkg_str), HOST_PLUGIN_API) {
+                Ok(msg) => {
+                    println!("{msg}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin update: {e}");
+                    1
+                }
+            }
+        }
+        "uninstall" => {
+            let Some(id) = args.get(1) else {
+                eprintln!("usage: rstudio plugin uninstall <id> [--plugins-dir <dir>]");
+                return 2;
+            };
+            let dir = flag_val("--plugins-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_plugins_dir);
+            match rstudio::plugininstall::uninstall(&dir, id) {
+                Ok(msg) => {
+                    println!("{msg}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin uninstall: {e}");
+                    1
+                }
+            }
+        }
+        "enable" | "disable" => {
+            let Some(id) = args.get(1) else {
+                eprintln!("usage: rstudio plugin {sub} <id> [--plugins-dir <dir>]");
+                return 2;
+            };
+            let dir = flag_val("--plugins-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_plugins_dir);
+            match rstudio::plugininstall::set_enabled(&dir, id, sub == "enable") {
+                Ok(()) => {
+                    println!("{sub}d plugin '{id}'");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("rstudio plugin {sub}: {e}");
+                    1
+                }
+            }
+        }
+        "list" => {
+            let dir = flag_val("--plugins-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_plugins_dir);
+            let items = rstudio::plugininstall::list(&dir);
+            println!("{}", rstudio::plugininstall::summary(&items));
+            for item in items {
+                println!(
+                    "  {} {} {}",
+                    item.id,
+                    item.version,
+                    if item.enabled { "enabled" } else { "disabled" }
+                );
+            }
+            0
+        }
+        "repo" => {
+            let Some(action) = args.get(1).map(String::as_str) else {
+                eprintln!("missing repo action\nusage: rstudio plugin repo add|remove|list|browse|install ...");
+                return 2;
+            };
+            let cfg = flag_val("--config")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_repos_path);
+            let dir = flag_val("--plugins-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_plugins_dir);
+            match action {
+                "add" => {
+                    let (Some(name), Some(url)) = (args.get(2), args.get(3)) else {
+                        eprintln!("usage: rstudio plugin repo add <name> <path-or-url> [--config <file>]");
+                        return 2;
+                    };
+                    match rstudio::pluginrepo::add_repo(&cfg, name, url) {
+                        Ok(list) => {
+                            println!("saved {} repository(s) to {}", list.len(), cfg.display());
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("rstudio plugin repo add: {e}");
+                            1
+                        }
+                    }
+                }
+                "remove" => {
+                    let Some(name) = args.get(2) else {
+                        eprintln!("usage: rstudio plugin repo remove <name> [--config <file>]");
+                        return 2;
+                    };
+                    match rstudio::pluginrepo::remove_repo(&cfg, name) {
+                        Ok(list) => {
+                            println!("removed '{name}'; {} remaining", list.len());
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("rstudio plugin repo remove: {e}");
+                            1
+                        }
+                    }
+                }
+                "browse" | "list" => {
+                    let repos = match rstudio::pluginrepo::load_repos(&cfg) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            eprintln!("rstudio plugin repo {action}: {e}");
+                            return 1;
+                        }
+                    };
+                    if action == "list" {
+                        for r in &repos {
+                            println!("  {} -> {} ({})", r.name, r.url, if r.enabled { "enabled" } else { "disabled" });
+                        }
+                        return 0;
+                    }
+                    let (entries, errors) = rstudio::pluginrepo::browse(&repos, &dir, HOST_PLUGIN_API);
+                    for e in entries {
+                        println!(
+                            "  [{}] {} v{} (compatible={}, update={})",
+                            e.repo_name, e.plugin.id, e.plugin.version, e.compatible, e.update_available
+                        );
+                    }
+                    for err in errors {
+                        eprintln!("  warning: {err}");
+                    }
+                    0
+                }
+                "install" => {
+                    let (Some(repo), Some(id)) = (args.get(2), args.get(3)) else {
+                        eprintln!("usage: rstudio plugin repo install <repo-path> <plugin-id> [--plugins-dir <dir>]");
+                        return 2;
+                    };
+                    match rstudio::pluginrepo::install_from_repo(repo, id, &dir, HOST_PLUGIN_API) {
+                        Ok(msg) => {
+                            println!("{msg}");
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("rstudio plugin repo install: {e}");
+                            1
+                        }
+                    }
+                }
+                _ => {
+                    eprintln!("usage: rstudio plugin repo add|remove|list|browse|install ...");
+                    2
+                }
+            }
+        }
+        other => {
+            eprintln!("unknown plugin subcommand `{other}`\n\n{}", print_plugin_usage());
+            2
+        }
+    }
+}
+
 fn resolve_project(dir: &Path) -> Result<PathBuf, String> {
     if !dir.is_dir() {
         return Err(format!(
@@ -768,1217 +1128,17 @@ fn profile_command(dir: &Path, file: Option<PathBuf>) -> i32 {
     }
 }
 
-/// MCP stdio server exposing inspection, editing, command and plugin tools.
+/// MCP stdio server; the implementation lives in the library `mcp` module.
 fn mcp_server(session: Option<&Path>, token: Option<&str>) -> i32 {
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else {
-            break;
-        };
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else {
-            continue;
-        };
-        let method = request
-            .get("method")
-            .and_then(|m| m.as_str())
-            .unwrap_or_default();
-        // Notifications carry no id and get no response.
-        let Some(id) = request.get("id").cloned() else {
-            continue;
-        };
-        let result = match method {
-            "initialize" => Ok(serde_json::json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
-                "serverInfo": { "name": "rstudio", "version": "0.2.0" },
-                "instructions": "Rust Studio headless control. Inspect with workspace_sync/find_symbol/read_source/type_hierarchy/change_impact/inspect_problems, edit with write_source, run commands with run_command, and manage or run plugins with list_plugins/plugin_catalog/install_plugin/set_plugin_enabled/run_plugin. No GUI or mouse input is needed."
-            })),
-            "tools/list" => Ok(serde_json::json!({ "tools": mcp_tools() })),
-            "tools/call" => {
-                let params = request.get("params").cloned().unwrap_or_default();
-                mcp_call_session(&params, session, token)
-            }
-            other => Err((-32601, format!("method not found: {other}"))),
-        };
-        let response = match result {
-            Ok(result) => serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": result
-            }),
-            Err((code, message)) => serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": code, "message": message }
-            }),
-        };
-        let _ = writeln!(stdout, "{response}");
-        let _ = stdout.flush();
-    }
-    0
+    rstudio::mcp::run_stdio(rstudio::mcp::McpConfig {
+        session: session.map(Path::to_path_buf),
+        token: token.map(str::to_string),
+    })
 }
 
 #[cfg(test)]
 fn mcp_call(params: &serde_json::Value) -> Result<serde_json::Value, (i32, String)> {
-    mcp_call_session(params, None, None)
-}
-
-/// Tool catalogue advertised by `tools/list`.
-fn mcp_tools() -> serde_json::Value {
-    serde_json::json!([
-        {
-            "name": "workspace_sync",
-            "description": "Sync an Android project and return its modules and variants.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "project": { "type": "string" } },
-                "required": ["project"]
-            }
-        },
-        {
-            "name": "inspect_problems",
-            "description": "Run Rust Studio source inspections over a project.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "project": { "type": "string" } },
-                "required": ["project"]
-            }
-        },
-        {
-            "name": "find_symbol",
-            "description": "Find declarations by name in an Android project.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "query": { "type": "string" }
-                },
-                "required": ["project", "query"]
-            }
-        },
-        {
-            "name": "read_source",
-            "description": "Read numbered source lines around a 1-based line, inside the project root.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "path": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 },
-                    "context": { "type": "integer", "minimum": 0 }
-                },
-                "required": ["project", "path", "line"]
-            }
-        },
-        {
-            "name": "type_hierarchy",
-            "description": "Summarise the supertype/subtype tree of a declared type.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "type": { "type": "string" }
-                },
-                "required": ["project", "type"]
-            }
-        },
-        {
-            "name": "change_impact",
-            "description": "List the files and lines a symbol change can reach.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "symbol": { "type": "string" }
-                },
-                "required": ["project", "symbol"]
-            }
-        },
-        {
-            "name": "write_source",
-            "description": "Create or overwrite a file inside the project root (creates parent folders). Lets an agent edit code without the GUI.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "path": { "type": "string", "description": "File path inside the project root." },
-                    "content": { "type": "string" }
-                },
-                "required": ["project", "path", "content"]
-            }
-        },
-        {
-            "name": "run_command",
-            "description": "Run a command in the project root without the GUI and return its exit code, stdout and stderr. Pass argv (preferred, no shell) or a shell command line. The command runs hidden and is killed after timeout_secs.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "argv": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-                    "command": { "type": "string" },
-                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600 }
-                },
-                "required": ["project"]
-            }
-        },
-        {
-            "name": "list_plugins",
-            "description": "List installed plugins, their enabled state, contributions and registry errors. Defaults to the per-user plugin folder; pass plugins_dir to inspect another folder.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "plugins_dir": { "type": "string" } }
-            }
-        },
-        {
-            "name": "plugin_catalog",
-            "description": "List the built-in plugin catalog with installed state and whether each language server is on PATH.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "plugins_dir": { "type": "string" } }
-            }
-        },
-        {
-            "name": "search_plugins",
-            "description": "Search the marketplace (built-in catalog plus the external RUSTUDIO_MARKETPLACE listing) by name, id, publisher or tag, with installed state.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "description": "Search text; empty lists everything." },
-                    "plugins_dir": { "type": "string" }
-                }
-            }
-        },
-        {
-            "name": "install_plugin",
-            "description": "Install one built-in catalog plugin manifest into the plugin folder.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "plugins_dir": { "type": "string" }
-                },
-                "required": ["id"]
-            }
-        },
-        {
-            "name": "set_plugin_enabled",
-            "description": "Enable or disable an installed plugin by creating or removing its disabled marker.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "enabled": { "type": "boolean" },
-                    "plugins_dir": { "type": "string" }
-                },
-                "required": ["id", "enabled"]
-            }
-        },
-        {
-            "name": "run_plugin",
-            "description": "Run a plugin-contributed run configuration (for example flutter, python, typescript, go, cargo, cmake) headlessly in the project root. Pass placeholder values such as device or vm_service in values.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string" },
-                    "key": { "type": "string", "description": "Run configuration key from list_plugins." },
-                    "plugin": { "type": "string", "description": "Optional plugin id when two plugins use the same key." },
-                    "values": { "type": "object", "additionalProperties": { "type": "string" } },
-                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600 },
-                    "plugins_dir": { "type": "string" }
-                },
-                "required": ["project", "key"]
-            }
-        }
-    ])
-}
-
-fn mcp_call_session(
-    params: &serde_json::Value,
-    session: Option<&Path>,
-    token: Option<&str>,
-) -> Result<serde_json::Value, (i32, String)> {
-    let name = params
-        .get("name")
-        .and_then(|n| n.as_str())
-        .ok_or((-32602, "missing tool name".to_string()))?;
-    let arguments = params.get("arguments").cloned().unwrap_or_default();
-    let (text, is_error) = match name {
-        "workspace_sync" => {
-            let project = mcp_project(&arguments)?;
-            let text = match mcp_session_snapshot(&project, session, token)? {
-                Some(snapshot) => format!(
-                    "session {} ({} open document(s)):\n{}",
-                    snapshot.info.pid,
-                    snapshot.documents.len(),
-                    snapshot
-                        .documents
-                        .iter()
-                        .map(|(path, _)| path.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                ),
-                None => {
-                    let model = rstudio::sync::sync_project(&project)
-                        .map_err(|m| (-32603, format!("sync failed: {m}")))?;
-                    model_summary(&project, &model)
-                }
-            };
-            (text, false)
-        }
-        "inspect_problems" => {
-            let project = mcp_project(&arguments)?;
-            let findings = inspect_project(&project);
-            let mut text = String::new();
-            for (path, f) in &findings {
-                text.push_str(&format!(
-                    "{}:{}: {} [{}] {}\n",
-                    path.display(),
-                    f.line,
-                    severity_name(f.severity),
-                    f.rule,
-                    f.message
-                ));
-            }
-            text.push_str(&format!("{} finding(s)\n", findings.len()));
-            (text, false)
-        }
-        "find_symbol" => (mcp_find_symbol(&arguments, session, token)?, false),
-        "read_source" => (mcp_read_source(&arguments, session, token)?, false),
-        "type_hierarchy" => (mcp_type_hierarchy(&arguments)?, false),
-        "change_impact" => (mcp_change_impact(&arguments)?, false),
-        "write_source" => (mcp_write_source(&arguments)?, false),
-        "run_command" => mcp_run_command(&arguments)?,
-        "list_plugins" => (mcp_list_plugins(&arguments)?, false),
-        "plugin_catalog" => (mcp_plugin_catalog(&arguments)?, false),
-        "search_plugins" => (mcp_search_plugins(&arguments)?, false),
-        "install_plugin" => (mcp_install_plugin(&arguments)?, false),
-        "set_plugin_enabled" => (mcp_set_plugin_enabled(&arguments)?, false),
-        "run_plugin" => mcp_run_plugin(&arguments)?,
-        other => return Err((-32602, format!("unknown tool: {other}"))),
-    };
-    Ok(serde_json::json!({
-        "content": [ { "type": "text", "text": text } ],
-        "isError": is_error
-    }))
-}
-
-/// `write_source`: create or overwrite one file inside the project root.
-fn mcp_write_source(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let root = std::fs::canonicalize(&project)
-        .map_err(|error| (-32603, format!("could not resolve project root: {error}")))?;
-    let requested = mcp_string(arguments, "path")?;
-    if requested.trim().is_empty() {
-        return Err((-32602, "path must not be empty".to_string()));
-    }
-    let content = mcp_string(arguments, "content")?;
-    let candidate = if Path::new(&requested).is_absolute() {
-        PathBuf::from(&requested)
-    } else {
-        root.join(&requested)
-    };
-
-    // Find the nearest existing path and verify it is inside the root before
-    // creating anything. This catches `..` escapes and symlinks that leave the
-    // project.
-    let mut probe = candidate.clone();
-    loop {
-        if probe.exists() {
-            break;
-        }
-        let Some(parent) = probe.parent() else {
-            break;
-        };
-        if parent == probe {
-            break;
-        }
-        probe = parent.to_path_buf();
-    }
-    let anchor = std::fs::canonicalize(&probe).map_err(|error| {
-        (
-            -32603,
-            format!("could not resolve {}: {error}", probe.display()),
-        )
-    })?;
-    if !anchor.starts_with(&root) {
-        return Err((
-            -32602,
-            format!("path escapes the project root: {requested}"),
-        ));
-    }
-    if candidate.is_dir() {
-        return Err((-32602, format!("path is a directory: {requested}")));
-    }
-    let parent = candidate
-        .parent()
-        .ok_or((-32602, format!("path has no parent: {requested}")))?;
-    if !parent.as_os_str().is_empty() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            (
-                -32603,
-                format!("could not create {}: {error}", parent.display()),
-            )
-        })?;
-    }
-    let canonical_parent = std::fs::canonicalize(parent).map_err(|error| {
-        (
-            -32603,
-            format!("could not resolve {}: {error}", parent.display()),
-        )
-    })?;
-    if !canonical_parent.starts_with(&root) {
-        return Err((
-            -32602,
-            format!("path escapes the project root: {requested}"),
-        ));
-    }
-    let file_name = candidate
-        .file_name()
-        .ok_or((-32602, format!("path has no file name: {requested}")))?;
-    let target = canonical_parent.join(file_name);
-    if target.is_dir() {
-        return Err((-32602, format!("path is a directory: {requested}")));
-    }
-    std::fs::write(&target, content.as_bytes()).map_err(|error| {
-        (
-            -32603,
-            format!("could not write {}: {error}", target.display()),
-        )
-    })?;
-    let shown = target
-        .strip_prefix(&root)
-        .unwrap_or(&target)
-        .display()
-        .to_string()
-        .replace('\\', "/");
-    Ok(format!("wrote {} byte(s) to {shown}\n", content.len()))
-}
-
-/// `run_command`: run a direct or shell command in the project root.
-fn mcp_run_command(arguments: &serde_json::Value) -> Result<(String, bool), (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let timeout = mcp_timeout(arguments, 60)?;
-    let has_argv = arguments.get("argv").is_some_and(|value| !value.is_null());
-    let command_line = arguments.get("command").and_then(|value| value.as_str());
-    if has_argv && command_line.is_some() {
-        return Err((-32602, "pass either argv or command, not both".to_string()));
-    }
-    let (mut command, shown) = if has_argv {
-        let items = arguments
-            .get("argv")
-            .and_then(|value| value.as_array())
-            .ok_or((-32602, "argv must be an array of strings".to_string()))?;
-        if items.is_empty() {
-            return Err((-32602, "argv must not be empty".to_string()));
-        }
-        let mut parts = Vec::with_capacity(items.len());
-        for item in items {
-            parts.push(
-                item.as_str()
-                    .ok_or((-32602, "argv entries must be strings".to_string()))?
-                    .to_string(),
-            );
-        }
-        let command = rstudio::pluginlsp::command_for(&parts[0], &parts[1..]);
-        (command, parts.join(" "))
-    } else if let Some(line) = command_line {
-        if line.trim().is_empty() {
-            return Err((-32602, "command must not be empty".to_string()));
-        }
-        let command = if cfg!(windows) {
-            let mut command = std::process::Command::new("cmd.exe");
-            command.arg("/C").arg(line);
-            command
-        } else {
-            let mut command = std::process::Command::new("sh");
-            command.arg("-c").arg(line);
-            command
-        };
-        (command, line.to_string())
-    } else {
-        return Err((-32602, "missing argv or command argument".to_string()));
-    };
-    let captured =
-        run_captured(&mut command, &project, timeout).map_err(|message| (-32603, message))?;
-    let failed = captured.timed_out || captured.code != Some(0);
-    let text = format!("command: {shown}\n{}\n", captured.describe(timeout));
-    Ok((text, failed))
-}
-
-/// Default plugin folder: `%APPDATA%\RustStudio\plugins`, or an explicit
-/// `plugins_dir` argument for tests and other roots.
-fn mcp_plugins_dir(arguments: &serde_json::Value) -> Result<PathBuf, (i32, String)> {
-    if let Some(dir) = arguments
-        .get("plugins_dir")
-        .and_then(|value| value.as_str())
-    {
-        if dir.trim().is_empty() {
-            return Err((-32602, "plugins_dir must not be empty".to_string()));
-        }
-        return std::path::absolute(PathBuf::from(dir))
-            .map_err(|error| (-32602, format!("could not resolve plugins_dir: {error}")));
-    }
-    let base = std::env::var("APPDATA").map_err(|_| {
-        (
-            -32603,
-            "APPDATA is not set, so there is no plugin folder; pass plugins_dir".to_string(),
-        )
-    })?;
-    Ok(PathBuf::from(base).join("RustStudio").join("plugins"))
-}
-
-fn mcp_quote(part: &str) -> String {
-    if part.is_empty() || part.chars().any(char::is_whitespace) {
-        format!("\"{}\"", part.replace('"', "\\\""))
-    } else {
-        part.to_string()
-    }
-}
-
-fn mcp_command_line(command: &str, args: &[String]) -> String {
-    std::iter::once(command)
-        .chain(args.iter().map(String::as_str))
-        .map(mcp_quote)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// `list_plugins`: installed plugins, contributions and registry errors.
-fn mcp_list_plugins(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let dir = mcp_plugins_dir(arguments)?;
-    let installed = rstudio::plugininstall::list(&dir);
-    let mut out = String::new();
-    out.push_str(&format!("plugin directory: {}\n", dir.display()));
-    out.push_str(&format!(
-        "installed: {}\n",
-        rstudio::plugininstall::summary(&installed)
-    ));
-    for item in &installed {
-        out.push_str(&format!(
-            "{} {} {}\n",
-            item.id,
-            item.version,
-            if item.enabled { "enabled" } else { "disabled" }
-        ));
-    }
-    if !dir.is_dir() {
-        out.push_str("registry: not loaded (plugin directory does not exist)\n");
-        return Ok(out);
-    }
-    let mut registry = rstudio::pluginregistry::Registry::new();
-    registry.load_dir(&dir);
-    out.push_str(&format!("registry: {}\n", registry.summary()));
-    for error in registry.errors() {
-        out.push_str(&format!("error: {error}\n"));
-    }
-    for item in &installed {
-        let Ok(text) = std::fs::read_to_string(item.dir.join("plugin.toml")) else {
-            continue;
-        };
-        let Ok(manifest) = rstudio::pluginmanifest::parse(&text) else {
-            continue;
-        };
-        out.push_str(&format!(
-            "plugin {} - {} {} ({}):\n",
-            manifest.id,
-            manifest.name,
-            manifest.version,
-            if item.enabled { "enabled" } else { "disabled" }
-        ));
-        for lsp in &manifest.lsp {
-            out.push_str(&format!(
-                "  lsp {}: {}\n",
-                lsp.language,
-                mcp_command_line(&lsp.command, &lsp.args)
-            ));
-        }
-        for dap in &manifest.dap {
-            out.push_str(&format!(
-                "  dap {}: {}\n",
-                dap.language,
-                mcp_command_line(&dap.command, &dap.args)
-            ));
-        }
-        for run in &manifest.runs {
-            let requires = if run.requires.is_empty() {
-                String::new()
-            } else {
-                format!(" requires [{}]", run.requires.join(", "))
-            };
-            out.push_str(&format!(
-                "  run {} (\"{}\"){}: {}\n",
-                run.key, run.label, requires, run.command
-            ));
-        }
-        for template in &manifest.templates {
-            out.push_str(&format!(
-                "  template {} (\"{}\"): {}\n",
-                template.key, template.label, template.command
-            ));
-        }
-        for window in &manifest.toolwindows {
-            let requires = if window.requires.is_empty() {
-                String::new()
-            } else {
-                format!(" requires [{}]", window.requires.join(", "))
-            };
-            out.push_str(&format!(
-                "  toolwindow {} (\"{}\"){}: {}\n",
-                window.key, window.label, requires, window.command
-            ));
-        }
-        for command in &manifest.commands {
-            out.push_str(&format!(
-                "  command {} (\"{}\"): {}\n",
-                command.key, command.label, command.command
-            ));
-        }
-        for (extension, language) in &manifest.filetypes {
-            out.push_str(&format!("  filetype .{extension} -> {language}\n"));
-        }
-        for setting in &manifest.settings {
-            out.push_str(&format!(
-                "  setting {} ({}): default \"{}\"\n",
-                setting.key,
-                setting.kind.name(),
-                setting.default
-            ));
-        }
-        for grammar in &manifest.grammars {
-            out.push_str(&format!(
-                "  grammar {} (comment {}): {} keyword(s)\n",
-                grammar.language,
-                grammar.comment.name(),
-                grammar.keywords.len()
-            ));
-        }
-    }
-    Ok(out)
-}
-
-/// `search_plugins`: marketplace search with installed state.
-fn mcp_search_plugins(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let dir = mcp_plugins_dir(arguments)?;
-    let installed: Vec<String> = rstudio::plugininstall::list(&dir)
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
-    let query = arguments
-        .get("query")
-        .and_then(|value| value.as_str())
-        .unwrap_or_default();
-    let entries = rstudio::marketplace::load_default();
-    let hits = rstudio::marketplace::search(&entries, query);
-    let mut out = String::new();
-    out.push_str(&format!("{} match(es) for \"{query}\"\n", hits.len()));
-    for entry in hits {
-        let state = if installed.iter().any(|id| id == &entry.id) {
-            "installed"
-        } else {
-            "not installed"
-        };
-        out.push_str(&format!(
-            "{} - {} ({} {}) [{}]: {}\n",
-            entry.id, entry.name, entry.publisher, entry.version, state, entry.description
-        ));
-        if !entry.tags.is_empty() {
-            out.push_str(&format!("  tags: {}\n", entry.tags.join(", ")));
-        }
-    }
-    Ok(out)
-}
-
-/// `plugin_catalog`: built-in catalog entries with install and server state.
-fn mcp_plugin_catalog(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let dir = mcp_plugins_dir(arguments)?;
-    let installed: Vec<String> = rstudio::plugininstall::list(&dir)
-        .into_iter()
-        .map(|item| item.id)
-        .collect();
-    let mut out = String::new();
-    for entry in rstudio::plugincatalog::entries() {
-        let state = if installed.iter().any(|id| id == entry.id) {
-            "installed"
-        } else {
-            "not installed"
-        };
-        let server = if rstudio::plugincatalog::server_available(entry) {
-            format!("{} on PATH", entry.server)
-        } else {
-            format!("{} missing - {}", entry.server, entry.hint)
-        };
-        out.push_str(&format!(
-            "{} - {} ({}) [{}]: {}\n",
-            entry.id, entry.name, entry.language, state, server
-        ));
-    }
-    Ok(out)
-}
-
-/// `install_plugin`: install one built-in catalog manifest.
-fn mcp_install_plugin(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let id = mcp_string(arguments, "id")?;
-    let dir = mcp_plugins_dir(arguments)?;
-    let entry = rstudio::plugincatalog::entry(&id)
-        .ok_or((-32602, format!("unknown catalog plugin: {id}")))?;
-    let target = dir.join(entry.id);
-    let manifest_path = target.join("plugin.toml");
-    if manifest_path.exists() {
-        return Err((-32603, format!("{} is already installed.", entry.name)));
-    }
-    std::fs::create_dir_all(&target).map_err(|error| {
-        (
-            -32603,
-            format!("could not create {}: {error}", target.display()),
-        )
-    })?;
-    std::fs::write(&manifest_path, entry.manifest).map_err(|error| {
-        (
-            -32603,
-            format!("could not write {}: {error}", manifest_path.display()),
-        )
-    })?;
-    Ok(format!("Installed {} ({}).\n", entry.name, entry.id))
-}
-
-/// `set_plugin_enabled`: toggle the `disabled` marker of an installed plugin.
-fn mcp_set_plugin_enabled(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let id = mcp_string(arguments, "id")?;
-    let enabled = arguments
-        .get("enabled")
-        .and_then(|value| value.as_bool())
-        .ok_or((
-            -32602,
-            "missing enabled argument (true or false)".to_string(),
-        ))?;
-    let dir = mcp_plugins_dir(arguments)?;
-    rstudio::plugininstall::set_enabled(&dir, &id, enabled).map_err(|message| (-32603, message))?;
-    Ok(format!(
-        "{} plugin '{}'.\n",
-        if enabled { "Enabled" } else { "Disabled" },
-        id
-    ))
-}
-
-/// `run_plugin`: run a plugin-contributed run configuration headlessly.
-fn mcp_run_plugin(arguments: &serde_json::Value) -> Result<(String, bool), (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let key = mcp_string(arguments, "key")?;
-    let plugin = arguments
-        .get("plugin")
-        .and_then(|value| value.as_str())
-        .map(str::to_string);
-    let dir = mcp_plugins_dir(arguments)?;
-    if !dir.is_dir() {
-        return Err((
-            -32603,
-            format!("plugin directory does not exist: {}", dir.display()),
-        ));
-    }
-    let mut registry = rstudio::pluginregistry::Registry::new();
-    registry.load_dir(&dir);
-    let matches: Vec<_> = registry
-        .runs
-        .iter()
-        .filter(|run| run.key == key && plugin.as_deref().is_none_or(|wanted| run.plugin == wanted))
-        .cloned()
-        .collect();
-    let run = match matches.len() {
-        0 => {
-            let available = registry
-                .runs
-                .iter()
-                .map(|run| format!("{}:{}", run.plugin, run.key))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err((
-                -32602,
-                format!("no run configuration '{key}'; available: {available}"),
-            ));
-        }
-        1 => matches[0].clone(),
-        _ => {
-            let available = matches
-                .iter()
-                .map(|run| format!("{}:{}", run.plugin, run.key))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err((
-                -32602,
-                format!("run configuration '{key}' is ambiguous; pass plugin ({available})"),
-            ));
-        }
-    };
-    let mut values: Vec<(String, String)> =
-        vec![("project".to_string(), project.display().to_string())];
-    if let Some(object) = arguments.get("values") {
-        let map = object
-            .as_object()
-            .ok_or((-32602, "values must be an object of strings".to_string()))?;
-        for (name, value) in map {
-            let value = value
-                .as_str()
-                .ok_or((-32602, format!("values.{name} must be a string")))?;
-            if let Some(slot) = values.iter_mut().find(|(known, _)| known == name) {
-                slot.1 = value.to_string();
-            } else {
-                values.push((name.clone(), value.to_string()));
-            }
-        }
-    }
-    for requirement in &run.requires {
-        let available = values
-            .iter()
-            .find(|(name, _)| name == requirement)
-            .is_some_and(|(_, value)| !value.is_empty());
-        if !available {
-            let help = match requirement.as_str() {
-                "device" => "pass values.device (or select a device in the GUI)",
-                "vm_service" => "pass values.vm_service (the Dart VM service URI)",
-                _ => "pass it in values",
-            };
-            return Err((
-                -32602,
-                format!("{} needs '{}': {help}", run.label, requirement),
-            ));
-        }
-    }
-    let borrowed: Vec<(&str, &str)> = values
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let expanded = rstudio::pluginrun::expand(&run.command, &borrowed).map_err(|message| {
-        (
-            -32602,
-            format!("{}: {message} (pass placeholders in values)", run.label),
-        )
-    })?;
-    let (program, args) =
-        rstudio::pluginrun::parts(&run.command, &borrowed).map_err(|message| (-32602, message))?;
-    let timeout = mcp_timeout(arguments, 60)?;
-    let mut command = rstudio::pluginlsp::command_for(&program, &args);
-    let captured =
-        run_captured(&mut command, &project, timeout).map_err(|message| (-32603, message))?;
-    let failed = captured.timed_out || captured.code != Some(0);
-    let text = format!(
-        "plugin: {}\nrun: {} ({})\ncommand: {expanded}\n{}\n",
-        run.plugin,
-        run.key,
-        run.label,
-        captured.describe(timeout)
-    );
-    Ok((text, failed))
-}
-
-/// Parse `timeout_secs` (1..=600) with a default.
-fn mcp_timeout(
-    arguments: &serde_json::Value,
-    default_secs: u64,
-) -> Result<Duration, (i32, String)> {
-    let secs = match arguments.get("timeout_secs") {
-        None | Some(serde_json::Value::Null) => default_secs,
-        Some(value) => value.as_u64().ok_or((
-            -32602,
-            "timeout_secs must be a positive integer".to_string(),
-        ))?,
-    };
-    if secs == 0 || secs > 600 {
-        return Err((-32602, "timeout_secs must be between 1 and 600".to_string()));
-    }
-    Ok(Duration::from_secs(secs))
-}
-
-const MCP_OUTPUT_LIMIT: usize = 64 * 1024;
-
-/// Output bytes rendered with CRLF folded to LF and bounded so one command
-/// cannot flood a client's context.
-fn mcp_output_text(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
-    if text.len() <= MCP_OUTPUT_LIMIT {
-        return text.trim_end_matches('\n').to_string();
-    }
-    let mut end = MCP_OUTPUT_LIMIT;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!(
-        "{}\n... truncated ({} bytes total)",
-        &text[..end],
-        bytes.len()
-    )
-}
-
-struct McpCaptured {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
-}
-
-impl McpCaptured {
-    fn describe(&self, timeout: Duration) -> String {
-        let status = if self.timed_out {
-            format!("timed out after {}s", timeout.as_secs())
-        } else {
-            match self.code {
-                Some(code) => format!("exit code: {code}"),
-                None => "terminated without an exit code".to_string(),
-            }
-        };
-        let stream = |label: &str, text: &str| {
-            if text.trim().is_empty() {
-                format!("--- {label} ---\n(empty)")
-            } else {
-                format!("--- {label} ---\n{text}")
-            }
-        };
-        format!(
-            "{status}\n{}\n{}",
-            stream("stdout", &self.stdout),
-            stream("stderr", &self.stderr)
-        )
-    }
-}
-
-/// Run one hidden child in `cwd`, capture bounded stdout/stderr and kill the
-/// process tree when the timeout expires.
-fn run_captured(
-    command: &mut std::process::Command,
-    cwd: &Path,
-    timeout: Duration,
-) -> Result<McpCaptured, String> {
-    use std::io::Read;
-    use std::process::Stdio;
-
-    command
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    rstudio::processext::hide_window(command);
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("could not start command: {error}"))?;
-    let out_pipe = child.stdout.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            bytes
-        })
-    });
-    let err_pipe = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            bytes
-        })
-    });
-    let deadline = Instant::now() + timeout;
-    let mut status = None;
-    let mut timed_out = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(finished)) => {
-                status = Some(finished);
-                break;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("could not wait for command: {error}"));
-            }
-        }
-        if Instant::now() >= deadline {
-            timed_out = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    if timed_out {
-        kill_process_tree(&mut child);
-        let _ = child.wait();
-    }
-    let stdout = out_pipe
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let stderr = err_pipe
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    Ok(McpCaptured {
-        code: status.and_then(|finished| finished.code()),
-        stdout: mcp_output_text(&stdout),
-        stderr: mcp_output_text(&stderr),
-        timed_out,
-    })
-}
-
-fn kill_process_tree(child: &mut std::process::Child) {
-    #[cfg(windows)]
-    {
-        let pid = child.id().to_string();
-        let mut kill = std::process::Command::new("taskkill");
-        kill.args(["/PID", &pid, "/T", "/F"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        rstudio::processext::hide_window(&mut kill);
-        let _ = kill.status();
-    }
-    let _ = child.kill();
-}
-
-/// The validated project root argument shared by every MCP tool.
-fn mcp_project(arguments: &serde_json::Value) -> Result<PathBuf, (i32, String)> {
-    let project = arguments
-        .get("project")
-        .and_then(|p| p.as_str())
-        .map(PathBuf::from)
-        .ok_or((-32602, "missing project argument".to_string()))?;
-    resolve_project(&project).map_err(|message| (-32602, message))
-}
-
-/// The live session snapshot for `project`, when a session was requested.
-///
-/// `Missing` means no session is publishing there, so the caller falls back
-/// to disk. A wrong token, a stale heartbeat or an outside root is an error:
-/// silently using the disk would hide that the live state was not trusted.
-fn mcp_session_snapshot(
-    project: &Path,
-    session: Option<&Path>,
-    token: Option<&str>,
-) -> Result<Option<rstudio::sessionbridge::Snapshot>, (i32, String)> {
-    let Some(dir) = session else {
-        return Ok(None);
-    };
-    let token = token.ok_or((-32602, "missing --token for --session".to_string()))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0);
-    match rstudio::sessionbridge::read_snapshot(
-        dir,
-        token,
-        &project.display().to_string(),
-        now,
-        30_000,
-    ) {
-        Ok(snapshot) => Ok(Some(snapshot)),
-        Err(rstudio::sessionbridge::Denial::Missing) => Ok(None),
-        Err(denial) => Err((-32603, format!("session: {denial}"))),
-    }
-}
-
-/// Project sources with the live session's unsaved buffers winning.
-fn mcp_sources(
-    project: &Path,
-    session: Option<&Path>,
-    token: Option<&str>,
-) -> Result<Vec<(String, String)>, (i32, String)> {
-    let mut files = project_sources(project);
-    let Some(snapshot) = mcp_session_snapshot(project, session, token)? else {
-        return Ok(files);
-    };
-    for (path, text) in snapshot.documents {
-        let normalized = path.replace('\\', "/");
-        match files
-            .iter_mut()
-            .find(|(known, _)| known.replace('\\', "/").eq_ignore_ascii_case(&normalized))
-        {
-            Some((_, slot)) => *slot = text,
-            None => files.push((path, text)),
-        }
-    }
-    Ok(files)
-}
-
-/// A required string argument.
-fn mcp_string(arguments: &serde_json::Value, key: &str) -> Result<String, (i32, String)> {
-    arguments
-        .get(key)
-        .and_then(|value| value.as_str())
-        .map(str::to_string)
-        .ok_or((-32602, format!("missing {key} argument")))
-}
-
-/// Every source file under `project` as `(path, text)`, read-only.
-fn project_sources(project: &Path) -> Vec<(String, String)> {
-    let mut paths = Vec::new();
-    collect_sources(project, &mut paths);
-    paths
-        .into_iter()
-        .filter_map(|path| {
-            let bytes = std::fs::read(&path).ok()?;
-            Some((
-                path.display().to_string(),
-                String::from_utf8_lossy(&bytes).into_owned(),
-            ))
-        })
-        .collect()
-}
-
-/// `find_symbol`: best project-index matches as `name [kind] path:line`.
-fn mcp_find_symbol(
-    arguments: &serde_json::Value,
-    session: Option<&Path>,
-    token: Option<&str>,
-) -> Result<String, (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let query = mcp_string(arguments, "query")?;
-    let files = mcp_sources(&project, session, token)?;
-    let borrowed: Vec<(String, &str)> = files
-        .iter()
-        .map(|(path, text)| (path.clone(), text.as_str()))
-        .collect();
-    let index = rstudio::project_index::ProjectIndex::build(&borrowed);
-    let matches = index.query(&query);
-
-    let mut out = String::new();
-    for entry in matches.iter().take(50) {
-        out.push_str(&format!(
-            "{} [{}] {}:{}\n",
-            entry.name, entry.suffix, entry.path, entry.line
-        ));
-    }
-    if matches.is_empty() {
-        out.push_str(&format!("no symbol matching {query}\n"));
-    } else if matches.len() > 50 {
-        out.push_str(&format!("... {} more\n", matches.len() - 50));
-    }
-    Ok(out)
-}
-
-/// `read_source`: numbered lines around a 1-based line, inside the project root.
-fn mcp_read_source(
-    arguments: &serde_json::Value,
-    session: Option<&Path>,
-    token: Option<&str>,
-) -> Result<String, (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let requested = mcp_string(arguments, "path")?;
-    let line = arguments
-        .get("line")
-        .and_then(|value| value.as_u64())
-        .ok_or((-32602, "missing line argument".to_string()))?;
-    let line = usize::try_from(line).map_err(|_| (-32602, "line is too large".to_string()))?;
-    if line == 0 {
-        return Err((-32602, "line must be 1 or greater".to_string()));
-    }
-    let context = arguments
-        .get("context")
-        .and_then(|value| value.as_u64())
-        .unwrap_or(3)
-        .min(1000) as usize;
-
-    let files = mcp_sources(&project, session, token)?;
-    let root = std::fs::canonicalize(&project)
-        .map_err(|e| (-32603, format!("could not resolve project root: {e}")))?;
-    let candidate = if Path::new(&requested).is_absolute() {
-        PathBuf::from(&requested)
-    } else {
-        project.join(&requested)
-    };
-    let normalized = candidate.display().to_string().replace('\\', "/");
-    let resolved = std::fs::canonicalize(&candidate);
-    if let Ok(resolved) = &resolved {
-        if !resolved.starts_with(&root) {
-            return Err((
-                -32602,
-                format!("path escapes the project root: {requested}"),
-            ));
-        }
-    }
-    // A live session's unsaved text wins over the (possibly older) disk file.
-    let text = files
-        .iter()
-        .find(|(path, _)| path.replace('\\', "/").eq_ignore_ascii_case(&normalized))
-        .map(|(_, text)| text.clone())
-        .or_else(|| {
-            resolved
-                .ok()
-                .and_then(|path| std::fs::read_to_string(path).ok())
-        })
-        .ok_or_else(|| (-32603, format!("could not read {requested}")))?;
-
-    let lines: Vec<&str> = text.lines().collect();
-    if line > lines.len() {
-        return Err((
-            -32602,
-            format!(
-                "line {line} is past the end of {requested} ({} lines)",
-                lines.len()
-            ),
-        ));
-    }
-    let start = line.saturating_sub(context).max(1);
-    let end = line.saturating_add(context).min(lines.len());
-    let shown = candidate
-        .strip_prefix(&root)
-        .unwrap_or(&candidate)
-        .display()
-        .to_string()
-        .replace('\\', "/");
-
-    let mut out = format!("{shown}:{line} (lines {start}-{end} of {})\n", lines.len());
-    for (index, content) in lines
-        .iter()
-        .enumerate()
-        .skip(start - 1)
-        .take(end - start + 1)
-    {
-        out.push_str(&format!("{}: {content}\n", index + 1));
-    }
-    Ok(out)
-}
-
-/// `type_hierarchy`: parsed type declarations as a summary plus tree nodes.
-fn mcp_type_hierarchy(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let wanted = mcp_string(arguments, "type")?;
-    let files = project_sources(&project);
-    let mut declarations = Vec::new();
-    for (path, text) in &files {
-        declarations.extend(rstudio::typehierarchy::parse_declarations(path, text));
-    }
-
-    let mut out = rstudio::typehierarchy::summary(&declarations, &wanted);
-    for node in rstudio::typehierarchy::tree(&declarations, &wanted) {
-        out.push('\n');
-        out.push_str(&"  ".repeat(node.depth));
-        out.push_str(&node.name);
-        if let Some(parent) = &node.parent {
-            out.push_str(&format!(" <- {parent}"));
-        }
-    }
-    Ok(out)
-}
-
-/// `change_impact`: impact summary plus every dependent reference.
-fn mcp_change_impact(arguments: &serde_json::Value) -> Result<String, (i32, String)> {
-    let project = mcp_project(arguments)?;
-    let symbol = mcp_string(arguments, "symbol")?;
-    let owned = project_sources(&project);
-    let files: Vec<(String, &str)> = owned
-        .iter()
-        .map(|(path, text)| (path.clone(), text.as_str()))
-        .collect();
-    let impact = rstudio::impact::analyze(&files, &symbol, None);
-
-    let mut out = impact.summary();
-    for reference in &impact.references {
-        out.push_str(&format!(
-            "\n{}:{} [{}] {}",
-            reference.path, reference.line, reference.kind, reference.text
-        ));
-    }
-    if !impact.tests.is_empty() {
-        out.push_str(&format!("\ntests: {}", impact.tests.join(", ")));
-    }
-    Ok(out)
+    rstudio::mcp::call_for_tests(params)
 }
 
 #[cfg(test)]

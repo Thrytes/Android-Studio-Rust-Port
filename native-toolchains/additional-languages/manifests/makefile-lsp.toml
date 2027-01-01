@@ -1,0 +1,16 @@
+id = "makefile-lsp"
+name = "Makefile"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+mk = "makefile"
+
+[contributes.lsp.makefile]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.mk]
+keywords = ["PHONY", "DEFAULT_GOAL", "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "include", "export"]
+comment = "hash"

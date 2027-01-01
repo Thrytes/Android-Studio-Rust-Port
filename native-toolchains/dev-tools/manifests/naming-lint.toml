@@ -1,0 +1,15 @@
+id = "naming-lint"
+name = "Filename Convention Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.naming-lint]
+label = "Naming Lint"
+command = "rstudio-devtools naming-lint {project}"
+requires = ["project"]
+
+[contributes.run.naming-lint]
+label = "Naming Lint"
+command = "rstudio-devtools naming-lint {project}"
+requires = ["project"]

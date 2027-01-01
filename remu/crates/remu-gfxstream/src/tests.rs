@@ -92,8 +92,13 @@ fn worker_cannot_reload_after_failure() {
     assert!(verify_in_worker(path).unwrap_err().contains("restart REMU"));
 }
 
+// Both tests emulate an entire worker session, including mailbox reset.
+// Serialize only those sessions. The callback takes MAILBOX independently.
+static TEST_SESSION: Mutex<()> = Mutex::new(());
+
 #[test]
 fn mailbox_requires_current_generation_context_and_ring() {
+    let _session = TEST_SESSION.lock().unwrap();
     let key = FenceKey {
         token: (2 << 32) | 7,
         timeline: Some((16, 1)),
@@ -125,6 +130,7 @@ fn mailbox_requires_current_generation_context_and_ring() {
 
 #[test]
 fn mailbox_tracks_concurrent_independent_timelines() {
+    let _session = TEST_SESSION.lock().unwrap();
     let g = FenceKey {
         token: (3 << 32) | 1,
         timeline: None,

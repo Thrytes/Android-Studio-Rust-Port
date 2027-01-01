@@ -8,6 +8,11 @@ pub trait GuestMemoryIo {
     fn read_guest(&self, gpa: GuestAddress, buffer: &mut [u8]) -> Result<()>;
     /// Copies `buffer` into guest memory.
     fn write_guest(&self, gpa: GuestAddress, buffer: &[u8]) -> Result<()>;
+    /// Acquires an optional durable DMA pin covering `[gpa, gpa + len)`.
+    /// Returns `Ok(None)` when the backing does not support reclamation.
+    fn pin_guest(&self, _gpa: GuestAddress, _len: usize) -> Result<Option<crate::dma::DmaPin>> {
+        Ok(None)
+    }
 }
 
 impl<T: VirtualMachine + ?Sized> GuestMemoryIo for T {

@@ -1,0 +1,15 @@
+id = "gofmt"
+name = "gofmt"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.gofmt]
+label = "gofmt -l"
+command = "rstudio-devtools gofmt --check {project}"
+requires = ["project"]
+
+[contributes.run.gofmt]
+label = "gofmt -l"
+command = "rstudio-devtools gofmt --check {project}"
+requires = ["project"]

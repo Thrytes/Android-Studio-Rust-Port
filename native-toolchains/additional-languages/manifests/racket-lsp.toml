@@ -1,0 +1,21 @@
+id = "racket-lsp"
+name = "Racket"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+rkt = "racket"
+scrbl = "racket"
+
+[contributes.lsp.racket]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.rkt]
+keywords = ["define", "define-syntax", "struct", "lambda", "λ", "module", "require", "provide", "let", "let*", "if", "cond", "case", "when", "unless", "for", "for/list", "match", "begin", "set!", "true", "false"]
+comment = "hash"
+
+[contributes.grammars.scrbl]
+keywords = ["define", "define-syntax", "struct", "lambda", "λ", "module", "require", "provide", "let", "let*", "if", "cond", "case", "when", "unless", "for", "for/list", "match", "begin", "set!", "true", "false"]
+comment = "hash"

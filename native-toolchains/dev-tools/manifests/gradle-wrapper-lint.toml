@@ -1,0 +1,15 @@
+id = "gradle-wrapper-lint"
+name = "Gradle Wrapper Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.gradle-wrapper-lint]
+label = "Wrapper Lint"
+command = "rstudio-devtools gradle-wrapper-lint {project}"
+requires = ["project"]
+
+[contributes.run.gradle-wrapper-lint]
+label = "Wrapper Lint"
+command = "rstudio-devtools gradle-wrapper-lint {project}"
+requires = ["project"]

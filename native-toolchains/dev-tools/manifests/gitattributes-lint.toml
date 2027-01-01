@@ -1,0 +1,15 @@
+id = "gitattributes-lint"
+name = ".gitattributes Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.gitattributes-lint]
+label = ".gitattributes"
+command = "rstudio-devtools gitattributes-lint {project}"
+requires = ["project"]
+
+[contributes.run.gitattributes-lint]
+label = ".gitattributes"
+command = "rstudio-devtools gitattributes-lint {project}"
+requires = ["project"]

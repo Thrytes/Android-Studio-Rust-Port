@@ -9,8 +9,9 @@
 use crate::pluginmanifest;
 
 pub use crate::plugincatalog_data::{
-    managed_tools_root, metadata, plugin_for_vscode_extension, setup_state, Category,
-    EntryMetadata, InstallCommand, InstallMethod, SetupState, Verification,
+    extra_native_binaries, managed_tools_root, metadata, native_binary,
+    plugin_for_vscode_extension, setup_state, Category, EntryMetadata, InstallCommand,
+    InstallMethod, NativeBinary, SetupState, Verification,
 };
 
 /// One ready-made plugin manifest in the catalog.
@@ -557,8 +558,40 @@ pub fn entries() -> &'static [CatalogEntry] {
     ALL.get_or_init(|| {
         let mut all = base_entries().to_vec();
         all.extend_from_slice(crate::plugincatalog_data::extra_entries());
+        // For every id that has a generated native manifest, marketplace
+        // installation writes the native manifest and the shared executable.
+        // The original external manifest stays available through
+        // [`external_manifest`] and is preserved as `plugin.external.toml`.
+        for entry in &mut all {
+            if let Some(native) = crate::plugincatalog_data::native_manifest(entry.id) {
+                entry.manifest = native;
+                entry.server = "rstudio-lang-lsp";
+                entry.hint = "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.";
+            } else if let Some(native) = crate::plugincatalog_data::native_tool_manifest(entry.id) {
+                entry.manifest = native;
+                entry.server = "rstudio-devtools";
+                entry.hint = "Install the catalog plugin; the verified rstudio-devtools executable is copied into the Rust Studio tools folder.";
+            } else if let Some(native) = crate::plugincatalog_data::native_dart_manifest(entry.id) {
+                entry.manifest = native;
+                entry.server = "dart-rust-lsp";
+                entry.hint = "Install the catalog plugin; verified dart-rust-lsp, dart-rust-dap, and dart-rust executables are copied into the Rust Studio tools folder. Official Flutter SDK remains available for production builds.";
+            }
+        }
         all
     })
+}
+
+/// The original catalog manifest for `id` before the native override.
+///
+/// Marketplace installation stores this text as `plugin.external.toml` when it
+/// differs from the installed native manifest, so uninstall can restore the
+/// external provider. Returns `None` for an unknown id.
+pub fn external_manifest(id: &str) -> Option<&'static str> {
+    base_entries()
+        .iter()
+        .chain(crate::plugincatalog_data::extra_entries().iter())
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.manifest)
 }
 
 /// The original 32 curated entries.
@@ -858,23 +891,39 @@ mod tests {
             let mut registry = crate::pluginregistry::Registry::new();
             registry.add_manifest(&manifest);
             if manifest.lsp.is_empty() {
-                // Tool-window-only plugin: its executable is the tool window's
-                // command, and the registry must expose the window.
-                let window = manifest
-                    .toolwindows
-                    .first()
-                    .unwrap_or_else(|| panic!("{} contributes nothing", entry.id));
-                assert_eq!(
-                    window.command.split_whitespace().next(),
-                    Some(entry.server),
-                    "{} tool window command does not start with its server",
-                    entry.id
-                );
-                assert!(
-                    registry.tool_window(&window.key).is_some(),
-                    "{} did not resolve a tool window",
-                    entry.id
-                );
+                if !manifest.toolwindows.is_empty() {
+                    // Tool-window-only plugin: its executable is the tool window's
+                    // command, and the registry must expose the window.
+                    let window = &manifest.toolwindows[0];
+                    assert_eq!(
+                        window.command.split_whitespace().next(),
+                        Some(entry.server),
+                        "{} tool window command does not start with its server",
+                        entry.id
+                    );
+                    assert!(
+                        registry.tool_window(&window.key).is_some(),
+                        "{} did not resolve a tool window",
+                        entry.id
+                    );
+                } else {
+                    assert!(
+                        !manifest.themes.is_empty()
+                            || !manifest.icons.is_empty()
+                            || !manifest.formatters.is_empty()
+                            || !manifest.commands.is_empty(),
+                        "{} contributes nothing",
+                        entry.id
+                    );
+                    assert!(
+                        registry.themes().iter().any(|t| t.plugin == entry.id)
+                            || registry.icons().iter().any(|i| i.plugin == entry.id)
+                            || registry.formatters().iter().any(|f| f.plugin == entry.id)
+                            || registry.commands().iter().any(|c| c.plugin == entry.id),
+                        "{} did not register any contribution",
+                        entry.id
+                    );
+                }
                 continue;
             }
             assert!(
@@ -910,7 +959,7 @@ mod tests {
         assert_eq!(dart.language, "dart");
         let manifest = manifest(dart);
         assert_eq!(manifest.toolwindows.len(), 5);
-        assert_eq!(manifest.runs.len(), 1);
+        assert_eq!(manifest.runs.len(), 2);
         assert_eq!(manifest.templates.len(), 1);
         let text = pluginmanifest::to_text(&manifest);
         assert_eq!(pluginmanifest::parse(&text).unwrap(), manifest);

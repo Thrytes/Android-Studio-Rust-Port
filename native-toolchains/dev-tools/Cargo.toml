@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "rstudio-devtools"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio native developer tools bundle: formatters, linters, documentation checkers, and security scanners."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio_devtools"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rstudio-devtools"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

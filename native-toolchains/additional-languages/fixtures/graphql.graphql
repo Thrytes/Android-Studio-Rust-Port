@@ -1,0 +1,14 @@
+type Widget {
+  id: ID!
+  name: String
+}
+
+query GetWidget {
+  widget {
+    id
+  }
+}
+
+fragment WidgetFields on Widget {
+  id
+}

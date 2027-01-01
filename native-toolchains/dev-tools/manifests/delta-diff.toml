@@ -1,0 +1,15 @@
+id = "delta-diff"
+name = "git-delta"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.delta-diff]
+label = "git-delta"
+command = "rstudio-devtools delta {project}"
+requires = ["project"]
+
+[contributes.run.delta-diff]
+label = "git-delta"
+command = "rstudio-devtools delta {project}"
+requires = ["project"]

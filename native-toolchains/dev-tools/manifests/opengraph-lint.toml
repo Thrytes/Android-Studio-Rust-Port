@@ -1,0 +1,15 @@
+id = "opengraph-lint"
+name = "OpenGraph Meta Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.opengraph-lint]
+label = "OpenGraph Lint"
+command = "rstudio-devtools opengraph-lint {project}"
+requires = ["project"]
+
+[contributes.run.opengraph-lint]
+label = "OpenGraph Lint"
+command = "rstudio-devtools opengraph-lint {project}"
+requires = ["project"]

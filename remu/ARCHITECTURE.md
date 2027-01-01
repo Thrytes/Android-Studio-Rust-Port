@@ -134,7 +134,7 @@ Design notes:
 
 ```text
 WhpxVm
- â”œâ”€â”€ partition: Option<Arc<WhpxPartition>>   (handle + deleted flag)
+ â”œâ”€â”€ partition: Option<Arc<WhpxPartition>>   (handle, deletion flag, VP generations)
  â””â”€â”€ mappings: Vec<WhpxMapping>
         â”œâ”€â”€ region: MemoryRegion
         â””â”€â”€ allocation: HostAllocation       (VirtualAlloc / VirtualFree)
@@ -142,7 +142,7 @@ WhpxVm
 WhpxVcpu
  â”œâ”€â”€ partition: Arc<WhpxPartition>            (keeps the partition alive)
  â”œâ”€â”€ index: u32
- â””â”€â”€ deleted: bool
+ â””â”€â”€ generation: u64
 ```
 
 Lifecycle guarantees:
@@ -397,16 +397,38 @@ On a configured host they run for real.
 
 ## 15. Threading model
 
-Phase 1 is single-threaded:
+The default one-VP path retains the inline runner. Experimental software
+`start --vcpus 2` or `4` uses `create_boot_cpu`. The MADT enumerates enabled
+IDs 0 through N−1 with the original IOAPIC. WHPX owns LAPICs, INIT/SIPI,
+local timers, IPI priority and wakeup. Only VP0 receives Linux entry state.
+The BSP runs inline until WHPX reports an AP out of startup suspension.
 
-- one vCPU per VM, driven by the caller's thread,
-- no background threads in the engine or backends,
-- memory access and vCPU execution must not overlap.
+In `remu-whpx/src/vm/smp.rs`, the controller owns all VP objects and
+emulators. One sleeping worker per index runs WHPX concurrently on command.
+The first completion triggers cancellation and draining of outstanding peers.
+The controller queues racing natural exits and selects their original VP
+for register, port or MMIO service. No new run window opens until this queue
+is empty. Virtio, disk, networking, IRQ routing and host RAM access stay
+on the controller. This barrier costs scheduling overhead on exit-heavy
+loads. One watchdog broadcasts cancellation and the group joins before
+deleting VPs. See [hardware evidence and timing limits](MULTI_VCPU_HANDOFF.md).
 
-WHPX itself supports multi-vCPU partitions. Moving each vCPU to its own thread
-requires a shared-memory protocol, exit routing and an interrupt controller
-model; that is a later phase and will not change the public trait shape
-fundamentally.
+The separate 10E.3B scoped diagnostic API borrows the VM exclusively.
+A VM that ever issued a GPU aperture is ineligible.
+Concurrent WHPX execution can share the same mapped bytes. Host RAM reads,
+writes, GPA changes and device service must wait for the scope to return.
+
+Each indexed worker owns its VP from creation through deletion. Only an Arc
+to the partition, owned register data, commands, results and cancellation
+handles cross threads. One bounded command and reply slot per worker plus
+a startup handshake enforce one outstanding run. The lifecycle mutex guards
+slot generations and cancel versus delete, never WHvRunVirtualProcessor.
+A retired handle cannot cancel a replacement VP. The coordinator drives
+absolute deadlines, targeted cancellation and shutdown without a permanent
+watchdog per VP. Scope exit joins every worker before returning RAM ownership.
+
+See [the multi-vCPU handoff](MULTI_VCPU_HANDOFF.md) for the hardware tests
+and remaining timer qualification work.
 
 ## 16. Extension points
 
@@ -899,3 +921,113 @@ and exposes split 64-bit base/length. Only the private queue supplies GPU
 region 1. It retains at most one fenced chain. A generation-tagged worker
 mailbox feeds the owner poll without an extra thread. A live VM event
 source and cross-process memory sharing remain outside this diagnostic.
+
+## Live Android graphics in Phase 10E.2E.2
+
+In the opt-in feature build the VM process owns a single native renderer
+and a live WHPX aperture. Android ASG uses guest ColorBuffer IDs directly.
+The experimental queue clears each native texture with a synchronous
+full upload before allowing access. A session bitmap separates retired
+handles from new allocations. Live resource telemetry reports requested
+storage independently from process or driver memory.
+
+The native window receives opaque RGB pixels from a reusable Vec. On
+an exact panel update FramebufferDisplay exchanges owned vectors under
+its reader lock. Partial flushes still copy rows. A reader can never
+observe conversion in progress. The old panel becomes the next staging
+destination. See GPU_ACCELERATION_HANDOFF.md section 34.
+
+The same checkpoint corrected a shared interrupt issue discovered by
+the GL probe. Platform::sync_interrupts combines asserted sources before
+driving each I/O APIC pin. Touch and audio share level-triggered GSI 9
+in the normal configuration. A silent audio device can no longer mask
+touch. Live DRM context release detaches ASG consumers while remaining
+GEM mappings stay pinned until explicit unmap/unref or device reset.
+
+## Phase 10E.2E.3 | GPU ownership and retirement
+
+The advertised control queue routes software commands through
+Gpu3d::process_software. Gpu2d still owns the pixel allocation. Only a
+successful CREATE_2D or UNREF changes the mirror of live IDs and their
+host-context sets. This replaces the transport's separate ID set.
+All three resource classes share the guest namespace. Opening a software
+GEM handle grants no native backing, transfer or blob privileges. Context
+destruction drops its memberships independently of other users.
+
+A native scanout supersedes the software binding. Releasing the previous
+software buffer leaves the replacement enabled. Successful UNREF of
+the bound native buffer disables the display binding. Detaching backing
+drops its scatter/gather vector. The staging and conversion buffers stay
+warm during app churn and are released once the last context and last
+3D resource have gone, or on reset. The display owns its presented frame.
+
+REMU_GPU_AUDIT=1 enables live diagnostics. The device records at most
+4096 selected events, with aggregate counts on command activity about
+every five seconds, at context exit within that budget and at shutdown.
+The owner histogram counts attached started rings by host context.
+An orphan is a host blob whose creator has exited, possibly still held
+by GEM. Mapped bytes overlap requested blob bytes. Neither measures
+physical GPU residency. See GPU_ACCELERATION_HANDOFF.md section 35.
+
+The final live-only SHM region 1 spans [0xd8000000, 0xde000000)
+in the existing MMIO hole. Its 96 MiB is sparse address space and
+costs no up-front guest RAM. Android chooses the offset before asking
+REMU to map a blob. A fragmented free list can fail to fit a ring even
+with several MiB free. No live mappings are relocated. Isolated lab
+requests retain a 64 MiB region. Software-2d advertises neither.
+The live WHPX bound comes from the same LIVE_LENGTH constant as the
+transport and Slot validator. The boot layout test checks MMIO and
+APIC separation. This supersedes earlier live aperture sizes.
+
+The queue continues polling real fence callbacks. A delayed ring-zero
+Vulkan QSRI export permits one advisory ASG wake for each sleeping
+input-bearing ring attached to that host context after 100 ms. No
+response is published by the wake. A stale, unmapped or detached ring
+is ineligible. See section 35 for the evidence limits.
+
+## Isolated backing transitions | 10E.4B | 27 December 2026
+
+`crates/remu-whpx/src/vm/tests/reclaim.rs` is compiled only for Windows unit tests. The private `Lab` owns a device-free partition, a separate `HostAllocation` and a fixed page ledger. The reservation never enters `WhpxVm::mappings`. No VM handle, slice or DMA pointer escapes. Scoped VP workers must finish and join before the owner changes any page. Exclusive execution covers native unmap, decommit and state publication, or recommit, zeroing and RW remap. Host I/O checks the entire span before copying. A failed transition with uncertain backing closes the whole lab until destruction.
+
+Ordinary RAM stays continuously committed. Geometry, E820 and permissions alone cannot certify a sparse host pointer. Future live transitions need a common CPU and DMA admission barrier plus pins for retained addresses. See [the memory handoff](MEMORY_OPTIMIZATION_HANDOFF.md) for the access audit and measured limits.
+
+## Isolated balloon protocol | 10E.4C.1 | 27 December 2026
+
+`remu-virtio/src/balloon.rs` is a private test module implementing `VirtioDevice`. Two `VirtQueue` instances consume direct readable LE32 PFN arrays. The guest's actual count, the host target and a 64-byte protocol ownership bitmap are independent. A complete validated candidate is submitted to `Backend::apply`. The test backend stages changes atomically. Used length is zero and publication follows acceptance. Transport storage and synthetic pages occupy disjoint regions.
+
+No Android device registration, target control, DMA pinning or mapping changes. The WHPX lab remains separate. A live implementation must defer completion to the machine owner, provide config-change IRQs and handle failed reset before exposing a reusable device. See [4C.2 prerequisites](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Guarded memory transfers | 10E.4C.2 | 27 December 2026
+
+`WhpxVm::mapping_for` resolves a single declared region. `HostAllocation::read/write` check the allocation-relative extent and hold an optional backing lease across the complete raw copy. A dense allocation has no gate allocation, lock or per-page walk. Only a test owner may install `PageGate`. A guarded copy obtains a nonblocking shared permit and checks every touched page. Transitions require exclusive access to the whole reservation. This conservative exclusion can reject unrelated pins. The lock protects backing lifetime. It does not serialize guest writes to payloads.
+
+The diagnostic runs the real balloon parser against synthetic rings and pages. One coordinator controls all persistent `VpWorker` senders. Drain replies before taking exclusive execution and then the backing writer. Never acquire a blocking device lock or wait for a worker inside this pair. Release only after commitment, GPA permissions and ownership agree. See [remaining lifetime gaps](MEMORY_OPTIMIZATION_HANDOFF.md). Production `Group::run_selective` and GPU mapping lifetimes are unchanged.
+
+## Durable DMA ownership | 10E.4C.2A | 27 December 2026
+
+`crates/remu-core/src/dma.rs` introduces `DmaRegistry`, `DmaPin`, and `ReclaimGuard` for guest-physical addresses retained beyond a single synchronous copy. Each pin holds a unique monotonic `u64` identifier in a bounded `BTreeMap<u64, PageSpan>` (`DEFAULT_MAX_PINS = 1024`), preventing reference-count underflow and duplicate release by construction. The internal `Mutex` is a **leaf lock only**. `GuestMemoryIo::pin_guest` and `GuestMemory::pin_guest` default to `Ok(None)` so dense RAM and existing tests incur zero overhead. `VirtioSound` (`PendingTx`/`PendingRx`) and `VirtioGpu` (`lab::Deferred`) now retain RAII `DmaPin` tokens until completion, error, reset, or drop. `net.rs::pending_chain`, `VirtQueue` ring epoch pins, `remu-gpu::protocol::Backing`, machine-level fallible `Group` quiescence, sparse fault dispatch, and fallible teardown remain open for Phase 10E.4C.2B.
+
+## Production memory safety integration | 10E.4C.2B | 27 December 2026
+
+Completes retained DMA pinning and machine coordination while keeping live Android reclamation disabled:
+- `DmaRegistry::DEFAULT_MAX_PINS` increased to `4096` (~128 KiB worst-case metadata) with `SparseAccessKind` (`Mmio`, `ReclaimedRam`, `TransitionalRam`, `InvalidGpa`) fault classification.
+- `VirtQueue::pin_rings()` pins descriptor table, driver ring, and device ring for the ready epoch via `VirtioMmio::write_queue_ready(true, memory)` (fails closed on rejection; released on `reset()`).
+- `VirtioNet::pending_chain_pin` pins the descriptor table while `pending_chain` awaits `pending_frame`.
+- `VirtioGpu::backing_pins` pins attached 2D scatter/gather backing ranges via `Gpu2d::backing_ranges()` (zero new crate edges on `remu-gpu`; fails closed by detaching + returning `ERR_INVALID_PARAMETER`; cleared after `session.reset()` and `gpu.reset()`).
+- `VirtualCpu::try_quiesce()` adds a 2-second deadline-bounded, fail-closed barrier in `remu-whpx/src/vm/smp.rs::Group` (`quiesce_failed` rejects subsequent runs). Selective SMP execution remains intact for unrelated local I/O exits.
+- `run_boot()` classifies `ExitReason::MemoryAccess` before `platform.is_mmio()` and orders teardown: `try_quiesce()` → join completed shutdown hook → stop network → drop watchdog → drop vCPUs → propagate error.
+
+## Production balloon wiring | 10E.4C.3A | 27 December 2026
+
+All 3 opt-in production wiring pieces are now implemented (ordinary Android defaults remain dense and un-reclaimed):
+- `BootConfig::reclaimable_ram` (default `false`) switches `VmMemory` in `run_boot()` from zero-cost `Ok(None)` to active `DmaRegistry::pin()` enforcement (fail-closed).
+- `WhpxVm` exposes `enable_reclaimable_ram()`, `reclaim_pages()`, and `restore_pages()` over production-capable `PageGate`, `decommit_range()`, and `recommit_zeroed_range()` with strict lock ordering (`dma.try_begin_reclaim()` → `acquire_exclusive_execution()` → `gate.transition()`), exact-address recommit checks, explicit zeroing, and rollback on failure.
+- `remu-virtio::balloon` exports `VirtioBalloon<B>`, `BalloonBackend`, and `DynamicPages` (`64 KiB` bitmap for `2048 MiB`, reserved-range exclusion, coalesced runs, partial rollback, `config_generation` + `take_config_changed()`). Slot `0xD000_D000` remains unwired pending the `CONFIG_VIRTIO_BALLOON=y` Linux 6.12.123 kernel candidate.
+
+## Live Android ballooning | 10E.4C.3B | 27 December 2026
+
+Opt-in `--balloon` / `--balloon-control <path>` wires `VirtioBalloon<QueuedBalloonBackend>` dynamically to the next free `virtio-mmio` slot (`slot 11` / `0xD000_B000` / GSI `3` in headless tests; `slot 13` / `0xD000_D000` / shared GSI `9` when all 12 dedicated GSIs including `virtio-snd` are occupied). Config-change IRQs are raised via `VirtioDevice::take_config_changed()`. Queued `(inflate, gpa, len)` ops drain immediately after `emulate_mmio()` with all vCPUs parked and **before** `sync_interrupts()` or vCPU re-entry. Only low 1 MiB (`[0, 0x100)`) is statically reserved because Linux frees `.init` and initrd pages back to the allocator after boot; active DMA owners remain protected by `DmaRegistry` pins.
+
+## Automatic memory-pressure policy | 10E.4D | 27 December 2026
+
+`VirtioBalloon` now advertises `VIRTIO_BALLOON_F_STATS_VQ` (queue 2) and parses packed 10-byte LE `virtio_balloon_stat` entries with zero ADB polling. Opt-in `--balloon-auto` drives `BalloonPolicy` (`crates/remu-virtio/src/balloon/policy.rs`) on a 2-second cadence with `min_guest_available_mib=512`, `inflate_headroom_mib=128`, `severe_available_mib=384`, `cooldown=5s`, `stats_max_age=10s`, incremental `16 MiB` inflate, and rapid `64 MiB` deflate.

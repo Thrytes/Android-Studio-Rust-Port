@@ -1,0 +1,15 @@
+id = "spotbugs"
+name = "SpotBugs"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.spotbugs]
+label = "SpotBugs"
+command = "rstudio-devtools spotbugs {project}"
+requires = ["project"]
+
+[contributes.run.spotbugs]
+label = "SpotBugs"
+command = "rstudio-devtools spotbugs {project}"
+requires = ["project"]

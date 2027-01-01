@@ -1,0 +1,15 @@
+id = "google-java-format"
+name = "google-java-format"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.google-java-format]
+label = "google-java-format --dry-run"
+command = "rstudio-devtools google-java-format --check {project}"
+requires = ["project"]
+
+[contributes.run.google-java-format]
+label = "google-java-format --dry-run"
+command = "rstudio-devtools google-java-format --check {project}"
+requires = ["project"]

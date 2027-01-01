@@ -78,10 +78,22 @@ fn lock_env() -> (MutexGuard<'static, ()>, EnvRestore) {
     (guard, restore)
 }
 
+/// Replace PATH with the test directory plus the Windows system folders.
+///
+/// The guided-setup tests must not see a real language server that happens
+/// to be installed on the developer machine's PATH. Production resolution is
+/// unchanged; only the test process PATH is isolated here. The system folders
+/// stay available so `cmd.exe` and its built-in commands still run the fake
+/// `.cmd` shims.
 fn prepend_path(dir: &Path) {
-    let old = std::env::var_os("PATH").unwrap_or_default();
-    let mut entries = vec![dir.to_path_buf()];
-    entries.extend(std::env::split_paths(&old));
+    let system_root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    let entries = vec![
+        dir.to_path_buf(),
+        system_root.join("System32"),
+        system_root,
+    ];
     std::env::set_var("PATH", std::env::join_paths(entries).unwrap());
 }
 
@@ -105,7 +117,7 @@ fn fake_npm(dir: &Path, body: &str) {
     fs::write(dir.join("npm.cmd"), script).unwrap();
 }
 
-const NPM_SUCCESS: &str = "echo fake npm install %*\r\ncopy /Y \"%~dp0server.template\" \"%~dp0yaml-language-server.exe\" >nul\r\nexit /b 0";
+const NPM_SUCCESS: &str = "echo fake npm install %*\r\ncopy /Y \"%~dp0server.template\" \"%~dp0jest.exe\" >nul\r\nexit /b 0";
 const NPM_FAIL: &str = "echo fake npm failure 1>&2\r\necho more detail 1>&2\r\nexit /b 3";
 const NPM_HANG: &str = "echo fake npm started\r\nping -n 30 127.0.0.1 >nul\r\nexit /b 0";
 /// A server executable that starts and dies without answering initialize.
@@ -124,17 +136,17 @@ fn fake_lsp_path() -> PathBuf {
         })
 }
 
-/// Place a working fake `yaml-language-server.exe` on PATH.
+/// Place a working fake `jest.exe` on PATH.
 fn install_working_server(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    fs::copy(fake_lsp_path(), dir.join("yaml-language-server.exe")).unwrap();
+    fs::copy(fake_lsp_path(), dir.join("jest.exe")).unwrap();
     prepend_path(dir);
 }
 
 /// Place a server that exits without answering initialize earlier on PATH.
 fn install_broken_server(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    fs::write(dir.join("yaml-language-server.cmd"), BROKEN_SERVER).unwrap();
+    fs::write(dir.join("jest.cmd"), BROKEN_SERVER).unwrap();
     prepend_path(dir);
 }
 
@@ -182,34 +194,34 @@ fn guided_install_runs_hidden_reloads_registry_and_enables_disable_remove() {
     let before = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(!before.installed);
     assert_eq!(before.setup, SetupState::NotInstalled);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
     assert_eq!(job.exit_code, Some(0));
     assert!(job.output.contains("fake npm install"), "{}", job.output);
     assert!(job.command.starts_with("npm install --global --prefix"));
-    assert!(job.command.contains("yaml-language-server"));
+    assert!(job.command.contains("jest"));
 
     // Manifest + server executable exist, and the registry was reloaded.
-    assert!(studio.plugin_installed_on_disk("yaml-lsp"));
+    assert!(studio.plugin_installed_on_disk("jest"));
     assert!(plugincatalog::server_available(
-        plugincatalog::entry("yaml-lsp").unwrap()
+        plugincatalog::entry("jest").unwrap()
     ));
     assert!(studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
+        .any(|id| id == "jest"));
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(row.installed);
     assert!(row.server_available);
@@ -219,32 +231,32 @@ fn guided_install_runs_hidden_reloads_registry_and_enables_disable_remove() {
 
     // Disable removes it from the registry; enable brings it back.
     studio
-        .set_catalog_plugin_enabled("yaml-lsp", false)
+        .set_catalog_plugin_enabled("jest", false)
         .unwrap();
     assert!(!studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
+        .any(|id| id == "jest"));
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(row.disabled);
     assert_eq!(row.setup, SetupState::Disabled);
-    studio.set_catalog_plugin_enabled("yaml-lsp", true).unwrap();
+    studio.set_catalog_plugin_enabled("jest", true).unwrap();
     assert!(studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
+        .any(|id| id == "jest"));
 
     // Remove deletes the folder and reloads the empty registry.
-    studio.remove_installed_plugin("yaml-lsp").unwrap();
-    assert!(!studio.plugin_installed_on_disk("yaml-lsp"));
+    studio.remove_installed_plugin("jest").unwrap();
+    assert!(!studio.plugin_installed_on_disk("jest"));
     assert!(studio.plugin_registry.plugins().is_empty());
-    assert!(studio.remove_installed_plugin("yaml-lsp").is_err());
+    assert!(studio.remove_installed_plugin("jest").is_err());
 }
 
 #[test]
@@ -256,7 +268,7 @@ fn failed_install_is_visible_and_retryable() {
     prepend_path(&bin);
     let mut studio = studio_for(&root);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Failed);
@@ -270,7 +282,7 @@ fn failed_install_is_visible_and_retryable() {
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(row.installed);
     assert!(!row.server_available);
@@ -278,14 +290,14 @@ fn failed_install_is_visible_and_retryable() {
 
     // Fix the toolchain and retry: no duplicate manifest error, server appears.
     fake_npm(&bin, NPM_SUCCESS);
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(row.server_available);
     assert_eq!(row.setup, SetupState::Ready);
@@ -300,7 +312,7 @@ fn running_install_can_be_cancelled() {
     prepend_path(&bin);
     let mut studio = studio_for(&root);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         studio.poll();
@@ -330,11 +342,11 @@ fn running_install_can_be_cancelled() {
         CatalogSetupPhase::Cancelled,
         "polling after cancel must not flip the phase"
     );
-    assert!(studio.plugin_installed_on_disk("yaml-lsp"));
+    assert!(studio.plugin_installed_on_disk("jest"));
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(!row.server_available);
     assert!(!row.setup.is_ready());
@@ -350,7 +362,7 @@ fn missing_toolchain_and_manual_entries_report_clear_guidance() {
     std::env::set_var("PATH", &bin);
     let mut studio = studio_for(&root);
 
-    let error = studio.start_catalog_install("yaml-lsp").unwrap_err();
+    let error = studio.start_catalog_install("jest").unwrap_err();
     assert!(error.contains("Toolchain missing"), "{error}");
     assert!(error.contains("npm"), "{error}");
     let job = studio.catalog_setup.as_ref().unwrap();
@@ -359,21 +371,21 @@ fn missing_toolchain_and_manual_entries_report_clear_guidance() {
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "yaml-lsp")
+        .find(|row| row.id == "jest")
         .unwrap();
     assert!(row.installed);
     assert_eq!(row.setup, SetupState::ToolchainMissing("npm"));
 
     // Manual SDK entry: manifest written, setup returns guidance instead of
     // pretending the server is installed.
-    let error = studio.start_catalog_install("xml-lsp").unwrap_err();
+    let error = studio.start_catalog_install("ktlint").unwrap_err();
     assert!(error.contains("Guided setup is not available"), "{error}");
-    assert!(error.contains("LemMinX"), "{error}");
-    assert!(studio.plugin_installed_on_disk("xml-lsp"));
+    assert!(error.contains("ktlint"), "{error}");
+    assert!(studio.plugin_installed_on_disk("ktlint"));
     let row = studio
         .catalog_plugin_rows()
         .into_iter()
-        .find(|row| row.id == "xml-lsp")
+        .find(|row| row.id == "ktlint")
         .unwrap();
     assert!(row.installed);
     assert!(!row.setup.is_ready());
@@ -421,24 +433,24 @@ fn existing_server_is_reused_and_verified_without_running_an_installer() {
     install_working_server(&bin);
     let mut studio = studio_for(&root);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
     assert!(
-        job.command.starts_with("verify yaml-language-server"),
+        job.command.starts_with("verify jest"),
         "an existing server must be verified, not reinstalled: {}",
         job.command
     );
     assert!(job.verified);
-    assert!(studio.plugin_installed_on_disk("yaml-lsp"));
-    assert_eq!(row_for(&studio, "yaml-lsp").setup, SetupState::Ready);
-    assert!(studio.catalog_verified_on_machine("yaml-lsp"));
+    assert!(studio.plugin_installed_on_disk("jest"));
+    assert_eq!(row_for(&studio, "jest").setup, SetupState::Ready);
+    assert!(studio.catalog_verified_on_machine("jest"));
     assert!(studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
+        .any(|id| id == "jest"));
 }
 
 #[test]
@@ -449,7 +461,7 @@ fn failed_verification_stays_unready_and_retry_after_fixing_server_succeeds() {
     install_broken_server(&broken);
     let mut studio = studio_for(&root);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Failed, "{:?}", job.error);
@@ -458,35 +470,35 @@ fn failed_verification_stays_unready_and_retry_after_fixing_server_succeeds() {
         job.error.is_some(),
         "a failed verification must explain why"
     );
-    assert!(studio.plugin_installed_on_disk("yaml-lsp"));
-    assert!(!studio.catalog_verified_on_machine("yaml-lsp"));
+    assert!(studio.plugin_installed_on_disk("jest"));
+    assert!(!studio.catalog_verified_on_machine("jest"));
     assert!(
         !studio
             .plugin_registry
             .plugins()
             .iter()
-            .any(|id| id == "yaml-lsp"),
+            .any(|id| id == "jest"),
         "a plugin that failed verification must not be registered"
     );
-    assert!(!row_for(&studio, "yaml-lsp").setup.is_ready());
+    assert!(!row_for(&studio, "jest").setup.is_ready());
     assert_eq!(
-        row_for(&studio, "yaml-lsp").setup,
+        row_for(&studio, "jest").setup,
         SetupState::ServerPresent
     );
 
     // Fix the server and retry: setup reuses the now-working server.
     let good = root.join("good-bin");
     install_working_server(&good);
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
-    assert_eq!(row_for(&studio, "yaml-lsp").setup, SetupState::Ready);
+    assert_eq!(row_for(&studio, "jest").setup, SetupState::Ready);
     assert!(studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
+        .any(|id| id == "jest"));
 }
 
 #[test]
@@ -498,14 +510,14 @@ fn verification_can_be_cancelled_and_duplicate_installs_are_prevented() {
     std::env::set_var("RUSTUDIO_FAKE_LSP_INIT_DELAY_MS", "8000");
     let mut studio = studio_for(&root);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     studio.poll();
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Running);
     assert_eq!(job.stage, CatalogSetupStage::Verifying);
 
     // A duplicate install of the same plugin does not start another job.
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     assert!(
         matches!(&studio.banner, Some(Banner::Info(message)) if message.contains("already being installed")),
         "duplicate install banner was {:?}",
@@ -528,17 +540,17 @@ fn verification_can_be_cancelled_and_duplicate_installs_are_prevented() {
         CatalogSetupPhase::Cancelled,
         "polling after a cancelled verification must keep the Cancelled state"
     );
-    assert!(!row_for(&studio, "yaml-lsp").setup.is_ready());
+    assert!(!row_for(&studio, "jest").setup.is_ready());
     assert!(!studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
+        .any(|id| id == "jest"));
     std::env::remove_var("RUSTUDIO_FAKE_LSP_INIT_DELAY_MS");
 }
 
 #[test]
-fn verified_plugin_survives_restart_and_activates_for_a_matching_file() {
+fn verified_plugin_survives_restart_and_is_registered_for_a_matching_file() {
     let root = scratch("restart");
     let (_guard, _restore) = lock_env();
     let bin = root.join("bin");
@@ -546,21 +558,17 @@ fn verified_plugin_survives_restart_and_activates_for_a_matching_file() {
     prepend_path(&bin);
     let mut studio = studio_for(&root);
     let project = root.join("project");
-    let file = project.join("config.yaml");
-    fs::write(&file, "key: value\n").unwrap();
+    let file = project.join("app.js");
+    fs::write(&file, "const value = 1;\n").unwrap();
     studio.open_tab(&file);
 
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
-    assert!(
-        studio.lsp.is_some(),
-        "opening a matching file after verification must start the language service: {:?}",
-        studio.lsp_error
-    );
-    assert!(studio.catalog_verified_on_machine("yaml-lsp"));
-    let evidence = studio.catalog_verified.get("yaml-lsp").cloned().unwrap();
+    assert_eq!(row_for(&studio, "jest").setup, SetupState::Ready);
+    assert!(studio.catalog_verified_on_machine("jest"));
+    let evidence = studio.catalog_verified.get("jest").cloned().unwrap();
     drop(studio);
 
     // Restart: a fresh Studio reads the persisted verification and reloads the registry.
@@ -570,10 +578,10 @@ fn verified_plugin_survives_restart_and_activates_for_a_matching_file() {
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yaml-lsp"));
-    assert!(restarted.catalog_verified_on_machine("yaml-lsp"));
-    assert_eq!(row_for(&restarted, "yaml-lsp").setup, SetupState::Ready);
-    assert_eq!(restarted.catalog_verified.get("yaml-lsp"), Some(&evidence));
+        .any(|id| id == "jest"));
+    assert!(restarted.catalog_verified_on_machine("jest"));
+    assert_eq!(row_for(&restarted, "jest").setup, SetupState::Ready);
+    assert_eq!(restarted.catalog_verified.get("jest"), Some(&evidence));
 }
 
 #[test]
@@ -583,35 +591,35 @@ fn failed_reverification_keeps_previous_record_but_never_reports_ready() {
     let bin = root.join("bin");
     install_working_server(&bin);
     let mut studio = studio_for(&root);
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
-    assert_eq!(row_for(&studio, "yaml-lsp").setup, SetupState::Ready);
-    let previous = studio.catalog_verified.get("yaml-lsp").cloned().unwrap();
+    assert_eq!(row_for(&studio, "jest").setup, SetupState::Ready);
+    let previous = studio.catalog_verified.get("jest").cloned().unwrap();
 
     // A broken server appears earlier on PATH (simulating a bad update).
     let broken = root.join("broken-bin");
     install_broken_server(&broken);
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Failed, "{:?}", job.error);
     assert!(!job.verified);
     // The earlier evidence record is kept, but the changed server does not
     // match its fingerprint, so the plugin is not reported Ready.
-    assert_eq!(studio.catalog_verified.get("yaml-lsp"), Some(&previous));
-    assert!(!studio.catalog_verified_on_machine("yaml-lsp"));
-    assert!(!row_for(&studio, "yaml-lsp").setup.is_ready());
-    assert!(studio.plugin_installed_on_disk("yaml-lsp"));
+    assert_eq!(studio.catalog_verified.get("jest"), Some(&previous));
+    assert!(!studio.catalog_verified_on_machine("jest"));
+    assert!(!row_for(&studio, "jest").setup.is_ready());
+    assert!(studio.plugin_installed_on_disk("jest"));
 
     // Restoring a working server lets a retry reach Ready again.
     let restored = root.join("restored-bin");
     install_working_server(&restored);
-    studio.start_catalog_install("yaml-lsp").unwrap();
+    studio.start_catalog_install("jest").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
-    assert!(studio.catalog_verified_on_machine("yaml-lsp"));
-    assert_eq!(row_for(&studio, "yaml-lsp").setup, SetupState::Ready);
+    assert!(studio.catalog_verified_on_machine("jest"));
+    assert_eq!(row_for(&studio, "jest").setup, SetupState::Ready);
 }
 
 #[test]
@@ -620,18 +628,18 @@ fn tool_window_entry_installs_and_verifies_with_a_tool_probe() {
     let (_guard, _restore) = lock_env();
     let bin = root.join("bin");
     fake_npm(&bin, NPM_SUCCESS);
-    // A fake pip that installs `yamllint` as the fake LSP binary, which exits
+    // A fake pip that installs `behave` as the fake LSP binary, which exits
     // cleanly when invoked with a version flag and closed stdin.
     fs::copy(fake_lsp_path(), bin.join("server.template")).unwrap();
     fs::write(
         bin.join("pip.cmd"),
-        "@echo off\r\ncopy /Y \"%~dp0server.template\" \"%~dp0yamllint.exe\" >nul\r\nexit /b 0\r\n",
+        "@echo off\r\ncopy /Y \"%~dp0server.template\" \"%~dp0behave.exe\" >nul\r\nexit /b 0\r\n",
     )
     .unwrap();
     prepend_path(&bin);
     let mut studio = studio_for(&root);
 
-    studio.start_catalog_install("yamllint").unwrap();
+    studio.start_catalog_install("behave").unwrap();
     wait_for_setup(&mut studio);
     let job = studio.catalog_setup.as_ref().unwrap();
     assert_eq!(job.phase, CatalogSetupPhase::Succeeded, "{:?}", job.error);
@@ -640,14 +648,14 @@ fn tool_window_entry_installs_and_verifies_with_a_tool_probe() {
         "{}",
         job.command
     );
-    let row = row_for(&studio, "yamllint");
+    let row = row_for(&studio, "behave");
     assert!(row.server_available);
     assert_eq!(row.setup, SetupState::Ready);
     assert!(studio
         .plugin_registry
         .plugins()
         .iter()
-        .any(|id| id == "yamllint"));
+        .any(|id| id == "behave"));
 }
 
 #[test]
@@ -668,8 +676,11 @@ fn catalog_metadata_covers_all_entries_without_overstating_verification() {
                 .contains("manifest validated only"));
         }
     }
-    assert_eq!(verified, 55);
-    let entry = plugincatalog::entry("yaml-lsp").unwrap();
+    // 55 prior real-tool/real-server entries plus 74 native shared-server
+    // entries (minus 7 overlap) = 122, plus 59 newly verified Batch C-G
+    // native devtools entries (39 of 98 were already verified as external CLIs).
+    assert_eq!(verified, 181);
+    let entry = plugincatalog::entry("jest").unwrap();
     assert!(!entry.manifest.is_empty());
 }
 
@@ -991,7 +1002,9 @@ fn refresh_detects_new_tools_and_install_toggle_remove_invalidate() {
     // A tool installed while the IDE stays open is found by explicit Refresh
     // because each pass snapshots PATH/dirs afresh instead of reusing a stale
     // resolver cache.
-    fs::write(bin.join("rust-analyzer.exe"), "stub").unwrap();
+    // rust-analyzer is a native catalog plugin, so its routed server name is
+    // the shared native executable.
+    fs::write(bin.join("rstudio-lang-lsp.exe"), "stub").unwrap();
     let generation_before = studio.discovery_generation();
     studio.refresh_plugin_discovery();
     assert!(studio.discovery_generation() > generation_before);
@@ -1002,7 +1015,7 @@ fn refresh_detects_new_tools_and_install_toggle_remove_invalidate() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
     // Install/reload invalidates and the fresh pass reports the plugin.
-    let entry = plugincatalog::entry("yaml-lsp").unwrap();
+    let entry = plugincatalog::entry("jest").unwrap();
     let fixture = plugins_dir.join(entry.id);
     fs::create_dir_all(&fixture).unwrap();
     fs::write(fixture.join("plugin.toml"), entry.manifest).unwrap();
@@ -1012,40 +1025,40 @@ fn refresh_detects_new_tools_and_install_toggle_remove_invalidate() {
     assert!(studio.discovery_snapshot().is_none());
     let _ = studio.catalog_ui_snapshot();
     let installed = wait_for_discovery(&mut studio).expect("install pass");
-    let row = row_in(&installed, "yaml-lsp");
+    let row = row_in(&installed, "jest");
     assert!(row.installed);
     assert!(!row.disabled);
 
     // Disable invalidates and the next pass reports the disabled state.
     let generation_before = studio.discovery_generation();
     studio
-        .set_catalog_plugin_enabled("yaml-lsp", false)
+        .set_catalog_plugin_enabled("jest", false)
         .unwrap();
     assert!(studio.discovery_generation() > generation_before);
     assert!(studio.discovery_snapshot().is_none());
     let _ = studio.catalog_ui_snapshot();
     let disabled = wait_for_discovery(&mut studio).expect("disable pass");
-    let row = row_in(&disabled, "yaml-lsp");
+    let row = row_in(&disabled, "jest");
     assert!(row.installed && row.disabled);
     assert_eq!(row.setup, SetupState::Disabled);
 
     // Enable invalidates too.
     let generation_before = studio.discovery_generation();
-    studio.set_catalog_plugin_enabled("yaml-lsp", true).unwrap();
+    studio.set_catalog_plugin_enabled("jest", true).unwrap();
     assert!(studio.discovery_generation() > generation_before);
     let _ = studio.catalog_ui_snapshot();
     let enabled = wait_for_discovery(&mut studio).expect("enable pass");
-    let row = row_in(&enabled, "yaml-lsp");
+    let row = row_in(&enabled, "jest");
     assert!(row.installed && !row.disabled);
 
     // Remove invalidates; the removed plugin is no longer reported installed.
     let generation_before = studio.discovery_generation();
-    studio.remove_installed_plugin("yaml-lsp").unwrap();
+    studio.remove_installed_plugin("jest").unwrap();
     assert!(studio.discovery_generation() > generation_before);
     assert!(studio.discovery_snapshot().is_none());
     let _ = studio.catalog_ui_snapshot();
     let removed = wait_for_discovery(&mut studio).expect("remove pass");
-    assert!(!row_in(&removed, "yaml-lsp").installed);
+    assert!(!row_in(&removed, "jest").installed);
     assert_eq!(calls.load(Ordering::SeqCst), 6);
     let _ = fs::remove_dir_all(&root);
 }

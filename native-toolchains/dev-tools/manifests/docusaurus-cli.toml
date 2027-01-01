@@ -1,0 +1,15 @@
+id = "docusaurus-cli"
+name = "Docusaurus"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.docusaurus-cli]
+label = "Docusaurus"
+command = "rstudio-devtools docusaurus {project}"
+requires = ["project"]
+
+[contributes.run.docusaurus-cli]
+label = "Docusaurus"
+command = "rstudio-devtools docusaurus {project}"
+requires = ["project"]

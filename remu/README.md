@@ -2,12 +2,32 @@
 
 A native Android emulator written in Rust, built directly on hardware-assisted
 virtualization. `remu` is an independent Thrytes project: it does not use
-Google's `emulator.exe`, QEMU, or any code from the Android Emulator, and it has
+Google's `emulator.exe` or QEMU, and it has
 no dependency on any IDE.
 
-## Phase 10D.2 checkpoint: native device settings panel & verified stability
+## Android graphics checkpoint 10E.2E.5
 
-Current checkpoint in [AI_HANDOFF.md](AI_HANDOFF.md),
+The default `cargo build --release --locked` keeps software-2d independent
+of gfxstream. Windows x64 users with a trusted Cuttlefish image can opt
+into the experimental Vulkan path with the separately built pinned DLL.
+See [the graphics handoff](GPU_ACCELERATION_HANDOFF.md) sections 38–40 for
+measurements, reproducibility and known limits. Use a fresh process for
+each session. The native renderer increases memory use and attack surface.
+
+```powershell
+cargo build --locked --release --features gfxstream
+$dll = (Resolve-Path target/p10e2/build_clang/Release/gfxstream_backend.dll).Path
+& target/release/remu.exe start --gpu-backend gfxstream --gfxstream-dll $dll
+```
+
+Live resources are cleared before use. Full-panel presentation uses
+portable packed conversion and exchanges reusable buffers. An optional
+[small GLES fixture](scripts/gles-probe/Probe.java) validates guest
+readback and native touch delivery. Acceleration remains opt-in.
+
+## Historical Phase 10D.2 checkpoint
+
+Historical checkpoint in [AI_HANDOFF.md](AI_HANDOFF.md),
 [EMULATOR_PROGRESS.md](EMULATOR_PROGRESS.md) section 33e, and
 [INTEGRATION.md](INTEGRATION.md#phase-10d2---device-control-api-and-native-settings-panel-2026-12-25-complete).
 The windowed `remu start` toolbar now has a **Settings** button that opens a
@@ -317,3 +337,28 @@ rust-emulator/
 
 MIT. See [LICENSE](LICENSE). The choice of license is provisional and should be
 confirmed by Thrytes before the first public release.
+
+## Graphics verification evidence
+
+Phase 10E.2E.5 passed the 660-second accelerated soak on the tested Windows
+host with an NVIDIA RTX 5070 Ti Laptop GPU. The harness recorded 29 cycles
+in 669.08 seconds including final checks. All 15 workload GLES screenshots
+matched the expected quadrants. Native window checks passed and Android
+framework processes stayed up. Live contexts peaked at 16 of 22 and
+returned to 13 before teardown.
+
+Private commit rose by 107.38 MiB and active ASG rings rose from 20 to 45
+during this workload. Tracked resources cleared at reset. Software rendering
+remains the default. Both builds passed 561 tests with 10 ignored.
+See [the graphics handoff](GPU_ACCELERATION_HANDOFF.md) sections 38–40 for
+the matched benchmark, scope, resource measurements and limitations.
+
+### Earlier verification
+
+Phase 10E.2E.2 passed 542 tests per configuration with 10 ignored.
+The accelerated 905.52 s soak ran 41 cycles with stable SurfaceFlinger
+and system_server PIDs, native touch and exact GLES quadrant checks.
+The software fallback verified encrypted userdata persistence. Graphics
+memory use remains higher. See [section 34 of the graphics handoff](GPU_ACCELERATION_HANDOFF.md)
+for the benchmark, retained resources, startup errors and guest service
+limitations.

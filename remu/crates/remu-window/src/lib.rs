@@ -13,12 +13,21 @@ use std::sync::{atomic::AtomicBool, Arc};
 use remu_gpu::FramebufferDisplay;
 
 #[cfg(windows)]
+mod icons;
+#[cfg(windows)]
 mod panel;
+#[cfg(windows)]
+mod theme;
+#[cfg(windows)]
+mod toolbar;
 #[cfg(windows)]
 mod win32;
 
-/// Height of the slim native Win32 control strip in logical pixels.
+/// Legacy height constant kept for compatibility with callers referencing it.
 pub const TOOLBAR_HEIGHT: u32 = 40;
+
+/// Width of the modern vertical native Win32 toolbar rail in logical pixels.
+pub const TOOLBAR_WIDTH: u32 = 48;
 
 /// Callback invoked on a worker thread when one or more `.apk` files are
 /// dropped onto the emulator window or selected via the native file picker.
@@ -93,6 +102,31 @@ impl WindowConfig {
             height: height.max(1),
         }
     }
+}
+
+/// Computes an initial display canvas size `(canvas_w, canvas_h)` that
+/// preserves the exact aspect ratio of `(panel_w, panel_h)` and fits inside
+/// `(work_w, work_h)` leaving room for optional window chrome and a vertical
+/// side toolbar of width `sidebar_w`.
+///
+/// Never enlarges beyond the native panel size so pixels stay sharp.
+pub fn fit_window_to_work_area_with_sidebar(
+    panel_w: u32,
+    panel_h: u32,
+    work_w: u32,
+    work_h: u32,
+    sidebar_w: u32,
+) -> (u32, u32) {
+    if panel_w == 0 || panel_h == 0 {
+        return (1, 1);
+    }
+    let avail_w = work_w.saturating_sub(sidebar_w).saturating_sub(64).max(260);
+    let avail_h = work_h.saturating_sub(96).max(240);
+    if panel_w <= avail_w && panel_h <= avail_h {
+        return (panel_w, panel_h);
+    }
+    let rect = aspect_fit_rect(panel_w, panel_h, avail_w, avail_h);
+    (rect.width.max(1) as u32, rect.height.max(1) as u32)
 }
 
 /// Computes an initial display canvas size `(canvas_w, canvas_h)` that

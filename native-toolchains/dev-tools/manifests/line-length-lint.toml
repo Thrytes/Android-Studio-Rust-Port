@@ -1,0 +1,15 @@
+id = "line-length-lint"
+name = "Line Length Enforcer"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.line-length-lint]
+label = "Line Length"
+command = "rstudio-devtools line-length-lint {project}"
+requires = ["project"]
+
+[contributes.run.line-length-lint]
+label = "Line Length"
+command = "rstudio-devtools line-length-lint {project}"
+requires = ["project"]

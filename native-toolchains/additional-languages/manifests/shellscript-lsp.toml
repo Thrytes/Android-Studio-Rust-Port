@@ -1,0 +1,21 @@
+id = "shellscript-lsp"
+name = "Shell (Bash)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+bash = "shellscript"
+sh = "shellscript"
+
+[contributes.lsp.shellscript]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.bash]
+keywords = ["if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case", "esac", "function", "in", "return", "exit", "local", "export", "readonly", "set", "unset", "shift", "break", "continue", "source", "true", "false"]
+comment = "hash"
+
+[contributes.grammars.sh]
+keywords = ["if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case", "esac", "function", "in", "return", "exit", "local", "export", "readonly", "set", "unset", "shift", "break", "continue", "source", "true", "false"]
+comment = "hash"

@@ -1,0 +1,15 @@
+id = "depcheck"
+name = "depcheck"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.depcheck]
+label = "depcheck"
+command = "rstudio-devtools depcheck {project}"
+requires = ["project"]
+
+[contributes.run.depcheck]
+label = "depcheck"
+command = "rstudio-devtools depcheck {project}"
+requires = ["project"]

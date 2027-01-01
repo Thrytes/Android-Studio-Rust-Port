@@ -1,0 +1,15 @@
+id = "todo-age-check"
+name = "Aged TODO Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.todo-age-check]
+label = "Aged TODOs"
+command = "rstudio-devtools todo-age-check {project}"
+requires = ["project"]
+
+[contributes.run.todo-age-check]
+label = "Aged TODOs"
+command = "rstudio-devtools todo-age-check {project}"
+requires = ["project"]

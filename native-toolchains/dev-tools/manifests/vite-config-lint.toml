@@ -1,0 +1,15 @@
+id = "vite-config-lint"
+name = "Vite Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.vite-config-lint]
+label = "Vite Config"
+command = "rstudio-devtools vite-config-lint {project}"
+requires = ["project"]
+
+[contributes.run.vite-config-lint]
+label = "Vite Config"
+command = "rstudio-devtools vite-config-lint {project}"
+requires = ["project"]

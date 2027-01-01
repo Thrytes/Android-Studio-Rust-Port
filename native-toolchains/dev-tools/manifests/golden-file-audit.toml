@@ -1,0 +1,15 @@
+id = "golden-file-audit"
+name = "Golden File Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.golden-file-audit]
+label = "Golden Files"
+command = "rstudio-devtools golden-file-audit {project}"
+requires = ["project"]
+
+[contributes.run.golden-file-audit]
+label = "Golden Files"
+command = "rstudio-devtools golden-file-audit {project}"
+requires = ["project"]

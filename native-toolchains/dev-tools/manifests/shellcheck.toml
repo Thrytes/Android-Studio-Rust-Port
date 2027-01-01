@@ -1,0 +1,15 @@
+id = "shellcheck"
+name = "ShellCheck"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.shellcheck]
+label = "ShellCheck"
+command = "rstudio-devtools shellcheck {project}"
+requires = ["project"]
+
+[contributes.run.shellcheck]
+label = "ShellCheck"
+command = "rstudio-devtools shellcheck {project}"
+requires = ["project"]

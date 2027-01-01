@@ -1,0 +1,31 @@
+id = "ruby-lsp"
+name = "Ruby"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+rb = "ruby"
+rake = "ruby"
+gemspec = "ruby"
+ru = "ruby"
+
+[contributes.lsp.ruby]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.rb]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.rake]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.gemspec]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"
+
+[contributes.grammars.ru]
+keywords = ["def", "class", "module", "end", "do", "begin", "rescue", "ensure", "if", "elsif", "else", "unless", "while", "until", "for", "in", "case", "when", "return", "yield", "require", "require_relative", "include", "extend", "attr_accessor", "attr_reader", "attr_writer", "puts", "true", "false", "nil", "self"]
+comment = "hash"

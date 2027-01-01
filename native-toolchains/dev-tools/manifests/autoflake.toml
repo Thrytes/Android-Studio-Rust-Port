@@ -1,0 +1,15 @@
+id = "autoflake"
+name = "autoflake"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.autoflake]
+label = "autoflake --check"
+command = "rstudio-devtools autoflake --check {project}"
+requires = ["project"]
+
+[contributes.run.autoflake]
+label = "autoflake --check"
+command = "rstudio-devtools autoflake --check {project}"
+requires = ["project"]

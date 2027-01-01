@@ -1,0 +1,16 @@
+id = "wit-lsp"
+name = "WIT (WebAssembly)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+wit = "wit"
+
+[contributes.lsp.wit]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.wit]
+keywords = ["package", "interface", "world", "resource", "record", "variant", "enum", "flags", "type", "use", "export", "import", "func", "constructor", "static", "u8", "u16", "u32", "u64", "s32", "s64", "f32", "f64", "bool", "string", "list", "option", "result"]
+comment = "slash"

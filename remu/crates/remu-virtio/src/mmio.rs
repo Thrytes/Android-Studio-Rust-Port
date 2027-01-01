@@ -297,7 +297,7 @@ impl VirtioMmio {
                 let setup = self.queue_setup_mut()?;
                 setup.device = (setup.device & 0xFFFF_FFFF) | (u64::from(value) << 32);
             }
-            registers::QUEUE_READY => self.write_queue_ready(value != 0)?,
+            registers::QUEUE_READY => self.write_queue_ready(value != 0, memory)?,
             registers::QUEUE_NOTIFY => self.notify(value as u16, memory)?,
             registers::INTERRUPT_ACK => self.interrupt_status &= !value,
             registers::STATUS => self.write_status(value as u8)?,
@@ -306,7 +306,7 @@ impl VirtioMmio {
         Ok(())
     }
 
-    fn write_queue_ready(&mut self, ready: bool) -> Result<()> {
+    fn write_queue_ready(&mut self, ready: bool, memory: &dyn GuestMemoryIo) -> Result<()> {
         let index = self.queue_sel;
         let setup = *self.queue_setup()?;
         if ready == setup.ready {
@@ -322,6 +322,10 @@ impl VirtioMmio {
             queue.set_driver_ring(remu_core::address::GuestAddress::new(setup.driver))?;
             queue.set_device_ring(remu_core::address::GuestAddress::new(setup.device))?;
             queue.set_ready(true)?;
+            if let Err(err) = queue.pin_rings(&QueueMemory(memory)) {
+                queue.reset();
+                return Err(err);
+            }
         } else {
             queue.set_ready(false)?;
         }
@@ -341,6 +345,9 @@ impl VirtioMmio {
         }
         if self.device.take_needs_reset() {
             self.device_needs_reset = true;
+            self.interrupt_status |= INTERRUPT_CONFIG;
+        }
+        if self.device.take_config_changed() {
             self.interrupt_status |= INTERRUPT_CONFIG;
         }
         Ok(())
@@ -395,11 +402,28 @@ impl crate::queue::GuestMemory for QueueMemory<'_> {
     fn write_guest(&self, gpa: remu_core::address::GuestAddress, buffer: &[u8]) -> Result<()> {
         self.0.write_guest(gpa, buffer)
     }
+
+    fn pin_guest(
+        &self,
+        gpa: remu_core::address::GuestAddress,
+        len: usize,
+    ) -> Result<Option<remu_core::DmaPin>> {
+        self.0.pin_guest(gpa, len)
+    }
 }
 
 impl MmioDevice for VirtioMmio {
     fn host_notify(&mut self, memory: &dyn GuestMemoryIo) -> Result<()> {
-        self.notify(0, memory)
+        // Host policy signals must never pop an inflate descriptor outside
+        // the guest MMIO transaction and its all-stop backing drain.
+        self.notify(
+            if self.device.device_id() == 5 {
+                u16::MAX
+            } else {
+                0
+            },
+            memory,
+        )
     }
 
     fn read(&mut self, offset: u64, size: AccessSize, _memory: &dyn GuestMemoryIo) -> Result<u64> {

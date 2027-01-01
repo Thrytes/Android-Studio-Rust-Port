@@ -1,0 +1,31 @@
+id = "verilog-lsp"
+name = "Verilog / SystemVerilog"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+v = "verilog"
+sv = "verilog"
+vh = "verilog"
+svh = "verilog"
+
+[contributes.lsp.verilog]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.v]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.sv]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.vh]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"
+
+[contributes.grammars.svh]
+keywords = ["module", "endmodule", "function", "endfunction", "task", "endtask", "class", "endclass", "interface", "endinterface", "package", "endpackage", "always", "always_ff", "always_comb", "assign", "input", "output", "inout", "wire", "reg", "logic", "parameter", "localparam", "begin", "end", "if", "else", "case", "endcase", "for", "while", "generate", "endgenerate", "typedef", "enum", "struct"]
+comment = "slash"

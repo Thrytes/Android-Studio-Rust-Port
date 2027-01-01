@@ -41,6 +41,66 @@ pub struct Manifest {
     pub settings: Vec<SettingContribution>,
     /// Hand-written grammar tables for the built-in highlighter.
     pub grammars: Vec<GrammarContribution>,
+    /// Optional human-readable description shown in the Marketplace / SDK.
+    pub description: String,
+    /// Optional author or publisher name.
+    pub author: String,
+    /// Optional SPDX license identifier or text.
+    pub license: String,
+    /// Optional homepage or repository URL.
+    pub homepage: String,
+    /// Optional Marketplace category label.
+    pub category: String,
+    /// Supported platforms (e.g. `windows`, `linux`, `macos`). Empty means all.
+    pub platforms: Vec<String>,
+    /// Optional discovery tags.
+    pub tags: Vec<String>,
+    /// Theme contributions: `[contributes.themes.<id>]`.
+    pub themes: Vec<ThemeContribution>,
+    /// Icon pack contributions: `[contributes.icons.<id>]`.
+    pub icons: Vec<IconPackContribution>,
+    /// Formatter contributions: `[contributes.formatters.<language>]`.
+    pub formatters: Vec<FormatterContribution>,
+}
+
+/// A theme contribution: `[contributes.themes.<id>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThemeContribution {
+    pub key: String,
+    pub label: String,
+    /// `"dark"` or `"light"`.
+    pub mode: String,
+    /// Optional relative path to a theme JSON/TOML file inside the plugin dir.
+    pub file: String,
+    /// Optional hex accent color (e.g. `"#3B82F6"`).
+    pub accent: String,
+    /// Optional hex background color.
+    pub background: String,
+    /// Optional hex panel color.
+    pub panel: String,
+    /// Optional hex text color.
+    pub text: String,
+}
+
+/// An icon pack contribution: `[contributes.icons.<id>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IconPackContribution {
+    pub key: String,
+    pub label: String,
+    /// Visual style hint (e.g. `"outline"`, `"filled"`, `"minimal"`).
+    pub style: String,
+    /// Optional relative directory or asset manifest inside the plugin dir.
+    pub path: String,
+}
+
+/// A formatter contribution: `[contributes.formatters.<language>]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormatterContribution {
+    pub language: String,
+    pub label: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub extensions: Vec<String>,
 }
 
 /// A tool window backed by a command: `[contributes.toolwindows.devtools]`.
@@ -288,6 +348,13 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                 "version" => version = Some(string_value(value, key, line)?),
                 "api" => api = Some(number_value(value, key, line)?),
                 "capabilities" => manifest.capabilities = array_value(value, key, line)?,
+                "description" => manifest.description = string_value(value, key, line)?,
+                "author" => manifest.author = string_value(value, key, line)?,
+                "license" => manifest.license = string_value(value, key, line)?,
+                "homepage" => manifest.homepage = string_value(value, key, line)?,
+                "category" => manifest.category = string_value(value, key, line)?,
+                "platforms" => manifest.platforms = array_value(value, key, line)?,
+                "tags" => manifest.tags = array_value(value, key, line)?,
                 _ => {}
             },
             Section::Lsp(language) => {
@@ -383,6 +450,38 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
                     _ => {}
                 }
             }
+            Section::Theme(table_key) => {
+                let contribution = theme_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "mode" => contribution.mode = string_value(value, key, line)?,
+                    "file" => contribution.file = string_value(value, key, line)?,
+                    "accent" => contribution.accent = string_value(value, key, line)?,
+                    "background" => contribution.background = string_value(value, key, line)?,
+                    "panel" => contribution.panel = string_value(value, key, line)?,
+                    "text" => contribution.text = string_value(value, key, line)?,
+                    _ => {}
+                }
+            }
+            Section::IconPack(table_key) => {
+                let contribution = icon_pack_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "style" => contribution.style = string_value(value, key, line)?,
+                    "path" => contribution.path = string_value(value, key, line)?,
+                    _ => {}
+                }
+            }
+            Section::Formatter(table_key) => {
+                let contribution = formatter_entry(&mut manifest, table_key);
+                match key {
+                    "label" => contribution.label = string_value(value, key, line)?,
+                    "command" => contribution.command = string_value(value, key, line)?,
+                    "args" => contribution.args = array_value(value, key, line)?,
+                    "extensions" => contribution.extensions = array_value(value, key, line)?,
+                    _ => {}
+                }
+            }
             Section::Other => {}
         }
     }
@@ -460,6 +559,24 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             return Err("grammar contribution has an empty language key".to_string());
         }
     }
+    for contribution in &manifest.themes {
+        if !contribution.mode.is_empty()
+            && !matches!(contribution.mode.as_str(), "dark" | "light")
+        {
+            return Err(format!(
+                "theme contribution `contributes.themes.{}` has invalid mode `{}` (expected dark or light)",
+                contribution.key, contribution.mode
+            ));
+        }
+    }
+    for contribution in &manifest.formatters {
+        if contribution.command.trim().is_empty() {
+            return Err(format!(
+                "formatter contribution `contributes.formatters.{}` is missing the required `command` field",
+                contribution.language
+            ));
+        }
+    }
 
     Ok(manifest)
 }
@@ -479,6 +596,30 @@ pub fn to_text(manifest: &Manifest) -> String {
         "capabilities = {}\n",
         quote_array(&manifest.capabilities)
     ));
+    if !manifest.description.is_empty() {
+        out.push_str(&format!("description = {}\n", quote(&manifest.description)));
+    }
+    if !manifest.author.is_empty() {
+        out.push_str(&format!("author = {}\n", quote(&manifest.author)));
+    }
+    if !manifest.license.is_empty() {
+        out.push_str(&format!("license = {}\n", quote(&manifest.license)));
+    }
+    if !manifest.homepage.is_empty() {
+        out.push_str(&format!("homepage = {}\n", quote(&manifest.homepage)));
+    }
+    if !manifest.category.is_empty() {
+        out.push_str(&format!("category = {}\n", quote(&manifest.category)));
+    }
+    if !manifest.platforms.is_empty() {
+        out.push_str(&format!(
+            "platforms = {}\n",
+            quote_array(&manifest.platforms)
+        ));
+    }
+    if !manifest.tags.is_empty() {
+        out.push_str(&format!("tags = {}\n", quote_array(&manifest.tags)));
+    }
 
     for contribution in &manifest.lsp {
         out.push_str(&format!("\n[contributes.lsp.{}]\n", contribution.language));
@@ -563,6 +704,58 @@ pub fn to_text(manifest: &Manifest) -> String {
             quote(contribution.comment.name())
         ));
     }
+    for contribution in &manifest.themes {
+        out.push_str(&format!("\n[contributes.themes.{}]\n", contribution.key));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        if !contribution.mode.is_empty() {
+            out.push_str(&format!("mode = {}\n", quote(&contribution.mode)));
+        }
+        if !contribution.file.is_empty() {
+            out.push_str(&format!("file = {}\n", quote(&contribution.file)));
+        }
+        if !contribution.accent.is_empty() {
+            out.push_str(&format!("accent = {}\n", quote(&contribution.accent)));
+        }
+        if !contribution.background.is_empty() {
+            out.push_str(&format!(
+                "background = {}\n",
+                quote(&contribution.background)
+            ));
+        }
+        if !contribution.panel.is_empty() {
+            out.push_str(&format!("panel = {}\n", quote(&contribution.panel)));
+        }
+        if !contribution.text.is_empty() {
+            out.push_str(&format!("text = {}\n", quote(&contribution.text)));
+        }
+    }
+    for contribution in &manifest.icons {
+        out.push_str(&format!("\n[contributes.icons.{}]\n", contribution.key));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        if !contribution.style.is_empty() {
+            out.push_str(&format!("style = {}\n", quote(&contribution.style)));
+        }
+        if !contribution.path.is_empty() {
+            out.push_str(&format!("path = {}\n", quote(&contribution.path)));
+        }
+    }
+    for contribution in &manifest.formatters {
+        out.push_str(&format!(
+            "\n[contributes.formatters.{}]\n",
+            contribution.language
+        ));
+        out.push_str(&format!("label = {}\n", quote(&contribution.label)));
+        out.push_str(&format!("command = {}\n", quote(&contribution.command)));
+        if !contribution.args.is_empty() {
+            out.push_str(&format!("args = {}\n", quote_array(&contribution.args)));
+        }
+        if !contribution.extensions.is_empty() {
+            out.push_str(&format!(
+                "extensions = {}\n",
+                quote_array(&contribution.extensions)
+            ));
+        }
+    }
 
     out
 }
@@ -583,6 +776,15 @@ pub fn summary(manifest: &Manifest) -> String {
     );
     if !manifest.settings.is_empty() {
         text.push_str(&format!(", {} setting", manifest.settings.len()));
+    }
+    if !manifest.themes.is_empty() {
+        text.push_str(&format!(", {} theme", manifest.themes.len()));
+    }
+    if !manifest.icons.is_empty() {
+        text.push_str(&format!(", {} icon", manifest.icons.len()));
+    }
+    if !manifest.formatters.is_empty() {
+        text.push_str(&format!(", {} formatter", manifest.formatters.len()));
     }
     text
 }
@@ -609,6 +811,9 @@ enum Section {
     Filetypes,
     Settings(String),
     Grammar(String),
+    Theme(String),
+    IconPack(String),
+    Formatter(String),
     /// A table this host does not know; its lines are skipped.
     Other,
 }
@@ -641,6 +846,15 @@ impl Section {
             ["contributes", "grammars", rest @ ..] if !rest.is_empty() => {
                 Section::Grammar(rest.join("."))
             }
+            ["contributes", "themes", rest @ ..] if !rest.is_empty() => {
+                Section::Theme(rest.join("."))
+            }
+            ["contributes", "icons", rest @ ..] if !rest.is_empty() => {
+                Section::IconPack(rest.join("."))
+            }
+            ["contributes", "formatters", rest @ ..] if !rest.is_empty() => {
+                Section::Formatter(rest.join("."))
+            }
             _ => Section::Other,
         }
     }
@@ -660,7 +874,20 @@ enum Value {
 /// cannot break an older host.
 fn is_known(section: &Section, key: &str) -> bool {
     match section {
-        Section::Root => matches!(key, "id" | "name" | "version" | "api" | "capabilities"),
+        Section::Root => matches!(
+            key,
+            "id" | "name"
+                | "version"
+                | "api"
+                | "capabilities"
+                | "description"
+                | "author"
+                | "license"
+                | "homepage"
+                | "category"
+                | "platforms"
+                | "tags"
+        ),
         Section::Lsp(_) | Section::Dap(_) => matches!(key, "command" | "args"),
         Section::Run(_) => matches!(key, "label" | "command" | "requires"),
         Section::Template(_) | Section::Commands(_) => matches!(key, "label" | "command"),
@@ -668,6 +895,12 @@ fn is_known(section: &Section, key: &str) -> bool {
         Section::Filetypes => true,
         Section::Settings(_) => matches!(key, "label" | "type" | "default" | "options"),
         Section::Grammar(_) => matches!(key, "keywords" | "comment"),
+        Section::Theme(_) => matches!(
+            key,
+            "label" | "mode" | "file" | "accent" | "background" | "panel" | "text"
+        ),
+        Section::IconPack(_) => matches!(key, "label" | "style" | "path"),
+        Section::Formatter(_) => matches!(key, "label" | "command" | "args" | "extensions"),
         Section::Other => false,
     }
 }
@@ -936,6 +1169,52 @@ fn tool_window_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut ToolW
     });
     manifest
         .toolwindows
+        .last_mut()
+        .expect("entry was just pushed")
+}
+
+/// Find or create the theme entry for `key`.
+fn theme_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut ThemeContribution {
+    if let Some(index) = manifest.themes.iter().position(|entry| entry.key == key) {
+        return &mut manifest.themes[index];
+    }
+    manifest.themes.push(ThemeContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..ThemeContribution::default()
+    });
+    manifest.themes.last_mut().expect("entry was just pushed")
+}
+
+/// Find or create the icon pack entry for `key`.
+fn icon_pack_entry<'a>(manifest: &'a mut Manifest, key: &str) -> &'a mut IconPackContribution {
+    if let Some(index) = manifest.icons.iter().position(|entry| entry.key == key) {
+        return &mut manifest.icons[index];
+    }
+    manifest.icons.push(IconPackContribution {
+        key: key.to_string(),
+        label: key.to_string(),
+        ..IconPackContribution::default()
+    });
+    manifest.icons.last_mut().expect("entry was just pushed")
+}
+
+/// Find or create the formatter entry for `language`.
+fn formatter_entry<'a>(manifest: &'a mut Manifest, language: &str) -> &'a mut FormatterContribution {
+    if let Some(index) = manifest
+        .formatters
+        .iter()
+        .position(|entry| entry.language == language)
+    {
+        return &mut manifest.formatters[index];
+    }
+    manifest.formatters.push(FormatterContribution {
+        language: language.to_string(),
+        label: language.to_string(),
+        ..FormatterContribution::default()
+    });
+    manifest
+        .formatters
         .last_mut()
         .expect("entry was just pushed")
 }

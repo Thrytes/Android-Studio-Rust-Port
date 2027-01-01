@@ -1,0 +1,22 @@
+﻿Capture session 2 date: 2026-12-31T19:21:42.2565764+05:30
+Executable: D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe
+Size bytes: 30588416
+Build time: 2026-12-31T19:19:51.1106707+05:30
+SHA256: C27F3CFBC6F0283953475FAA8DC6D6AC22A7F3CF6683BDF8001F10489F9111CA
+
+06-editor-after.png | 1362x892 | PID=17084 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 137628 bytes | 2026-12-31T19:21:46.9562404+05:30
+07-build-panel-after.png | 1362x892 | PID=17084 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 191119 bytes | 2026-12-31T19:21:48.6952719+05:30
+08-command-palette-after.png | 1362x892 | PID=17084 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 235843 bytes | 2026-12-31T19:21:50.1944156+05:30
+09-plugin-manager-project-after.png | 1362x892 | PID=17084 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 226783 bytes | 2026-12-31T19:21:52.3784738+05:30
+03-marketplace-after.png | 1362x892 | PID=2768 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 212641 bytes | 2026-12-31T19:22:51.9682428+05:30
+03-marketplace-after.png | 1362x892 | PID=12532 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 95417 bytes | 2026-12-31T19:33:56.3874103+05:30
+Capture session 2 date: 2026-12-31T19:33:57.4405532+05:30
+Executable: D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe
+Size bytes: 30327296
+Build time: 2026-12-31T19:33:28.8983690+05:30
+SHA256: 65C5BD5F546A574A3FACFE1AA67C20C765FA0B08C7B8AD911CE9462E1B11F2B2
+
+06-editor-after.png | 1362x892 | PID=16452 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 141863 bytes | 2026-12-31T19:34:02.1948132+05:30
+07-build-panel-after.png | 1362x892 | PID=16452 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 161551 bytes | 2026-12-31T19:34:03.9381893+05:30
+08-command-palette-after.png | 1362x892 | PID=16452 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 222809 bytes | 2026-12-31T19:34:05.4433640+05:30
+09-plugin-manager-project-after.png | 1362x892 | PID=16452 | PATH=D:\PROJECTS\ANDROID STUDIO RUST PORT\target\release\rust-studio.exe | 161526 bytes | 2026-12-31T19:34:07.6320044+05:30

@@ -1,0 +1,57 @@
+id = "dart-flutter"
+name = "Dart & Flutter"
+version = "0.1.0"
+api = 305
+category = "Android & JVM"
+description = "Native Rust Dart LSP, DAP debugger, and VM prototype with official Flutter SDK fallback for production builds."
+platforms = ["windows", "linux", "macos"]
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.lsp.dart]
+command = "dart-rust-lsp"
+args = []
+
+[contributes.dap.dart]
+command = "dart-rust-dap"
+args = []
+
+[contributes.run.dart_run]
+label = "Dart Run (Native VM prototype)"
+command = "dart-rust run {file}"
+requires = ["file"]
+
+[contributes.run.flutter]
+label = "Flutter Run (Official SDK)"
+command = "flutter run -d {device}"
+requires = ["device"]
+
+[contributes.templates.flutter_app]
+label = "Flutter App"
+command = "flutter create --org {org} {name}"
+
+[contributes.toolwindows.devtools]
+label = "Flutter DevTools"
+command = "dart devtools --no-launch-browser --machine {vm_service}"
+requires = ["vm_service"]
+
+[contributes.toolwindows.pub_get]
+label = "Flutter Pub Get"
+command = "flutter pub get"
+requires = ["project"]
+
+[contributes.toolwindows.pub_upgrade]
+label = "Flutter Pub Upgrade"
+command = "flutter pub upgrade"
+requires = ["project"]
+
+[contributes.toolwindows.analyze]
+label = "Flutter Analyze"
+command = "flutter analyze"
+requires = ["project"]
+
+[contributes.toolwindows.doctor]
+label = "Flutter Doctor"
+command = "flutter doctor"
+
+[contributes.filetypes]
+dart = "dart"

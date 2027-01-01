@@ -1,0 +1,15 @@
+id = "bom-eol-check"
+name = "BOM & Line Ending Checker"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.bom-eol-check]
+label = "BOM/EOL Check"
+command = "rstudio-devtools bom-eol-check {project}"
+requires = ["project"]
+
+[contributes.run.bom-eol-check]
+label = "BOM/EOL Check"
+command = "rstudio-devtools bom-eol-check {project}"
+requires = ["project"]

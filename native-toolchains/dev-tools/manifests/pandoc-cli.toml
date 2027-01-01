@@ -1,0 +1,15 @@
+id = "pandoc-cli"
+name = "Pandoc"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pandoc-cli]
+label = "Pandoc"
+command = "rstudio-devtools pandoc {project}"
+requires = ["project"]
+
+[contributes.run.pandoc-cli]
+label = "Pandoc"
+command = "rstudio-devtools pandoc {project}"
+requires = ["project"]

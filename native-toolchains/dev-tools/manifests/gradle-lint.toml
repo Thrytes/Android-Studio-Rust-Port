@@ -1,0 +1,15 @@
+id = "gradle-lint"
+name = "Gradle Build Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.gradle-lint]
+label = "Gradle Lint"
+command = "rstudio-devtools gradle-lint {project}"
+requires = ["project"]
+
+[contributes.run.gradle-lint]
+label = "Gradle Lint"
+command = "rstudio-devtools gradle-lint {project}"
+requires = ["project"]

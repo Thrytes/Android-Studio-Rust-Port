@@ -1,0 +1,15 @@
+id = "pylint"
+name = "Pylint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pylint]
+label = "Pylint"
+command = "rstudio-devtools pylint {project}"
+requires = ["project"]
+
+[contributes.run.pylint]
+label = "Pylint"
+command = "rstudio-devtools pylint {project}"
+requires = ["project"]

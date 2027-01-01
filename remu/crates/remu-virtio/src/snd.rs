@@ -421,6 +421,7 @@ struct PendingTx {
     status_addr: Option<remu_core::GuestAddress>,
     status_code: u32,
     due: Instant,
+    _pins: Vec<remu_core::DmaPin>,
 }
 
 struct PendingRx {
@@ -429,6 +430,7 @@ struct PendingRx {
     status_desc: Option<(remu_core::GuestAddress, usize)>,
     status_code: u32,
     due: Instant,
+    _pins: Vec<remu_core::DmaPin>,
 }
 
 fn period_duration(params: PcmParams, bytes: usize) -> Duration {
@@ -898,11 +900,18 @@ impl VirtioSound {
             let base = self.next_tx_due.unwrap_or(now).max(now);
             let due = base + period_duration(self.params[0], pcm_len);
             self.next_tx_due = Some(due);
+            let mut tx_pins = Vec::new();
+            if let Some(addr) = status_desc {
+                if let Some(pin) = memory.pin_guest(addr, 8)? {
+                    tx_pins.push(pin);
+                }
+            }
             self.pending_tx.push_back(PendingTx {
                 head: chain.head(),
                 status_addr: status_desc,
                 status_code,
                 due,
+                _pins: tx_pins,
             });
         }
         self.drain_due_io(memory)
@@ -944,12 +953,28 @@ impl VirtioSound {
             let base = self.next_rx_due.unwrap_or(now).max(now);
             let due = base + period_duration(self.params[1], pcm_len);
             self.next_rx_due = Some(due);
+            let mut rx_pins = Vec::new();
+            for &(addr, len) in &write_descs {
+                if len > 0 {
+                    if let Some(pin) = memory.pin_guest(addr, len)? {
+                        rx_pins.push(pin);
+                    }
+                }
+            }
+            if let Some((addr, len)) = status_desc {
+                if len > 0 {
+                    if let Some(pin) = memory.pin_guest(addr, len)? {
+                        rx_pins.push(pin);
+                    }
+                }
+            }
             self.pending_rx.push_back(PendingRx {
                 head: chain.head(),
                 write_descs,
                 status_desc,
                 status_code,
                 due,
+                _pins: rx_pins,
             });
         }
         self.drain_due_io(memory)

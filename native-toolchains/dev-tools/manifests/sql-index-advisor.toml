@@ -1,0 +1,15 @@
+id = "sql-index-advisor"
+name = "SQL Index Advisor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.sql-index-advisor]
+label = "Index Advisor"
+command = "rstudio-devtools sql-index-advisor {project}"
+requires = ["project"]
+
+[contributes.run.sql-index-advisor]
+label = "Index Advisor"
+command = "rstudio-devtools sql-index-advisor {project}"
+requires = ["project"]

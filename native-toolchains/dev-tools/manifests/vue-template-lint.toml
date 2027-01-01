@@ -1,0 +1,15 @@
+id = "vue-template-lint"
+name = "Vue Template Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.vue-template-lint]
+label = "Vue Template"
+command = "rstudio-devtools vue-template-lint {project}"
+requires = ["project"]
+
+[contributes.run.vue-template-lint]
+label = "Vue Template"
+command = "rstudio-devtools vue-template-lint {project}"
+requires = ["project"]

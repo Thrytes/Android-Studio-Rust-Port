@@ -1,0 +1,21 @@
+id = "robotframework-lsp"
+name = "Robot Framework"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+robot = "robotframework"
+resource = "robotframework"
+
+[contributes.lsp.robotframework]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.robot]
+keywords = ["Library", "Resource", "Variables", "Suite Setup", "Suite Teardown", "Test Setup", "Test Teardown", "Test Cases", "Keywords", "Settings", "Test", "Documentation", "Tags", "Given", "When", "Then", "And", "But"]
+comment = "hash"
+
+[contributes.grammars.resource]
+keywords = ["Library", "Resource", "Variables", "Suite Setup", "Suite Teardown", "Test Setup", "Test Teardown", "Test Cases", "Keywords", "Settings", "Test", "Documentation", "Tags", "Given", "When", "Then", "And", "But"]
+comment = "hash"

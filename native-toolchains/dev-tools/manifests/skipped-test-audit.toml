@@ -1,0 +1,15 @@
+id = "skipped-test-audit"
+name = "Skipped Test Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.skipped-test-audit]
+label = "Skipped Tests"
+command = "rstudio-devtools skipped-test-audit {project}"
+requires = ["project"]
+
+[contributes.run.skipped-test-audit]
+label = "Skipped Tests"
+command = "rstudio-devtools skipped-test-audit {project}"
+requires = ["project"]

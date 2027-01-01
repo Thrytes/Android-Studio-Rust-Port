@@ -1,0 +1,15 @@
+id = "proguard-lint"
+name = "ProGuard & R8 Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.proguard-lint]
+label = "ProGuard Lint"
+command = "rstudio-devtools proguard-lint {project}"
+requires = ["project"]
+
+[contributes.run.proguard-lint]
+label = "ProGuard Lint"
+command = "rstudio-devtools proguard-lint {project}"
+requires = ["project"]

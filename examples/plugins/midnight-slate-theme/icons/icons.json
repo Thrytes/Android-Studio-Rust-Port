@@ -1,0 +1,9 @@
+{
+  "style": "outline",
+  "icons": {
+    "kotlin": "kt",
+    "java": "java",
+    "xml": "xml",
+    "rust": "rs"
+  }
+}

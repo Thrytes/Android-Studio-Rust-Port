@@ -1,0 +1,9 @@
+package demo:app;
+
+interface greeter {
+  greet: func(name: string) -> string;
+}
+
+world app {
+  export greeter;
+}

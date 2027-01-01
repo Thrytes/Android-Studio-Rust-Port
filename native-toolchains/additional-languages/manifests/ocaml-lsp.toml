@@ -1,0 +1,21 @@
+id = "ocaml-lsp"
+name = "OCaml"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+ml = "ocaml"
+mli = "ocaml"
+
+[contributes.lsp.ocaml]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.ml]
+keywords = ["let", "rec", "in", "type", "module", "functor", "sig", "struct", "end", "val", "external", "exception", "open", "include", "match", "with", "and", "class", "object", "method", "if", "then", "else", "for", "to", "downto", "while", "do", "done", "begin", "try", "function", "fun", "mutable", "when", "as"]
+comment = "slash"
+
+[contributes.grammars.mli]
+keywords = ["let", "rec", "in", "type", "module", "functor", "sig", "struct", "end", "val", "external", "exception", "open", "include", "match", "with", "and", "class", "object", "method", "if", "then", "else", "for", "to", "downto", "while", "do", "done", "begin", "try", "function", "fun", "mutable", "when", "as"]
+comment = "slash"

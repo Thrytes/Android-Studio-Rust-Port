@@ -1,0 +1,15 @@
+id = "gitleaks"
+name = "Gitleaks"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.gitleaks]
+label = "Gitleaks"
+command = "rstudio-devtools gitleaks {project}"
+requires = ["project"]
+
+[contributes.run.gitleaks]
+label = "Gitleaks"
+command = "rstudio-devtools gitleaks {project}"
+requires = ["project"]

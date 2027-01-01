@@ -1,5 +1,9 @@
-# Rust build artifacts
+# Rust build artifacts (root and nested crates/toolchains)
 /target/
+target/
+__pycache__/
+*.pyc
+/tmp/
 
 # REMU emulator build output and local runtime images (source lives in /remu/)
 /remu/target/

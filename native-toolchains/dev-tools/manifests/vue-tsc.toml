@@ -1,0 +1,15 @@
+id = "vue-tsc"
+name = "vue-tsc"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.vue-tsc]
+label = "vue-tsc"
+command = "rstudio-devtools vue-tsc {project}"
+requires = ["project"]
+
+[contributes.run.vue-tsc]
+label = "vue-tsc"
+command = "rstudio-devtools vue-tsc {project}"
+requires = ["project"]

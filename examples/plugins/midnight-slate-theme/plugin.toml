@@ -1,0 +1,31 @@
+id = "midnight-slate-theme"
+name = "Midnight Slate Theme"
+version = "1.0.0"
+api = 305
+description = "Clean slate dark palette and outline icon pack metadata for Rust Studio."
+author = "Rust Studio Examples"
+license = "MIT OR Apache-2.0"
+category = "Themes & Customization"
+platforms = ["windows", "linux", "macos"]
+capabilities = []
+tags = ["theme", "dark", "icons"]
+
+[contributes.themes.midnight_slate]
+label = "Midnight Slate"
+mode = "dark"
+file = "theme.json"
+accent = "#4C8DFF"
+background = "#181B22"
+panel = "#20242D"
+text = "#D2D7E0"
+
+[contributes.icons.midnight_outline]
+label = "Midnight Outline Icons"
+style = "outline"
+path = "icons/"
+
+[contributes.settings.accent_preset]
+label = "Accent Preset"
+type = "choice"
+default = "cobalt"
+options = ["cobalt", "emerald", "amber"]

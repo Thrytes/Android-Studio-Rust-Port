@@ -1,0 +1,15 @@
+id = "php-cs-fixer"
+name = "PHP CS Fixer"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.php-cs-fixer]
+label = "PHP CS Fixer --dry-run"
+command = "rstudio-devtools php-cs-fixer --check {project}"
+requires = ["project"]
+
+[contributes.run.php-cs-fixer]
+label = "PHP CS Fixer --dry-run"
+command = "rstudio-devtools php-cs-fixer --check {project}"
+requires = ["project"]

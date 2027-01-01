@@ -1,0 +1,53 @@
+category,metric,raw_value,unit,samples,median,notes
+Rust Studio GUI,cold1 window_ms,52.3,ms,1,52.3,first visible window; pid 25168
+Rust Studio GUI,cold2 window_ms,52.0,ms,1,52.0,first visible window; pid 4636
+Rust Studio GUI,cold3 window_ms,51.8,ms,1,51.8,first visible window; pid 10908
+Rust Studio GUI,with_project_arg window_ms,51.2,ms,1,51.2,first visible window; pid 23396
+Rust Studio GUI,cold1 idle_private,92.13,MB,1,92.13,single process; no children
+Rust Studio GUI,cold2 idle_private,98.92,MB,1,98.92,single process; no children
+Rust Studio GUI,cold3 idle_private,99.02,MB,1,99.02,single process; no children
+Rust Studio GUI,with_project_arg idle_private,100.67,MB,1,100.67,single process; no children
+Rust Studio GUI,cold1 idle_working_set,92.86,MB,1,92.86,single process
+Rust Studio GUI,cold2 idle_working_set,90.52,MB,1,90.52,single process
+Rust Studio GUI,cold3 idle_working_set,90.87,MB,1,90.87,single process
+Rust Studio GUI,with_project_arg idle_working_set,92.27,MB,1,92.27,single process
+Rust Studio GUI,median idle private,,MB,3,98.92,3 cold runs
+Rust Studio GUI,median idle working set,,MB,3,90.87,3 cold runs
+Rust Studio GUI,median window,,ms,3,52.0,3 cold runs
+MCP,startup,5.9,ms,1,5.9,spawn to initialized response read
+MCP,initialize,3.4,ms,1,3.4,
+MCP,tools/list,4.4,ms,1,4.4,87 tools returned
+MCP,shutdown,1.5,ms,1,1.5,exit code 0; no descendants left
+MCP,workspace_open,5.9/0.6/0.5,ms,3,0.6,
+MCP,workspace_status,0.4/0.4/0.5,ms,3,0.4,
+MCP,read_source,5.4/0.5/0.6,ms,3,0.6,
+MCP,document_symbols,0.7/0.6/0.6,ms,3,0.6,
+MCP,find_symbol,13.4/1.3/1.0,ms,3,1.3,
+MCP,workspace_symbols,1.1/1.0/1.0,ms,3,1.0,
+MCP,find_in_files,11.1/2.3/2.3,ms,3,2.3,
+MCP,search_files,1.0/0.2/0.2,ms,3,0.2,
+MCP,get_diagnostics,6.0/5.2/6.6,ms,3,6.0,
+MCP,format_document_json,2.9/6.8/1.8,ms,3,2.9,
+MCP,editor_open,1.0/0.6/0.6,ms,3,0.6,
+MCP,device_list,52.1/40.5/40.5,ms,3,40.5,
+MCP,emulator_list,100.4/91.6/96.9,ms,3,96.9,
+MCP,job_list,0.3/0.2/0.2,ms,3,0.2,
+MCP,list_plugins,1.2/1.0/1.3,ms,3,1.2,
+MCP,get_capabilities,3.4/3.2/3.0,ms,3,3.2,
+MCP,private memory,1.03,MB,1,1.03,"working set 6.18 MB, peak 7.41 MB, cpu_s 0.078"
+MCP background job,ms,9.5,ms,1,9.5,stub gradlew slowtask; final state cancelled
+MCP background job,status_during,0.2,ms,1,0.2,stub gradlew slowtask; final state cancelled
+MCP background job,ping_during,0.1,ms,1,0.1,stub gradlew slowtask; final state cancelled
+MCP background job,cancel,0.1,ms,1,0.1,stub gradlew slowtask; final state cancelled
+MCP background job,status_after_cancel,0.3,ms,1,0.3,stub gradlew slowtask; final state cancelled
+Native LSP,cpp-release initialize,51.8,ms,1,51.8,"version runs ms [9.9, 8.2] exe D:\PROJECTS\ANDROID STUDIO RUST PORT\native-toolchains\cpp-ndk\target\release\rstudio-cpp-lsp.exe"
+Native LSP,file-plugins-dist initialize,80.7,ms,1,80.7,"version runs ms [9.8, 8.2] exe D:\PROJECTS\ANDROID STUDIO RUST PORT\native-toolchains\file-plugins\dist\rstudio-files.exe"
+Native LSP,file-plugins-debug initialize,235.6,ms,1,235.6,"version runs ms [10.5, 8.3] exe D:\PROJECTS\ANDROID STUDIO RUST PORT\native-toolchains\file-plugins\target\debug\rstudio-files.exe"
+Native LSP,kotlin-native initialize,39.1,ms,1,39.1,"version runs ms [9.7, 8.2] exe D:\PROJECTS\ANDROID STUDIO RUST PORT\native-toolchains\kotlin\target\release\rstudio-kotlin-lsp.exe"
+Native LSP,java-native initialize,36.0,ms,1,36.0,"version runs ms [9.7, 7.4] exe D:\PROJECTS\ANDROID STUDIO RUST PORT\native-toolchains\java\target\release\rstudio-java-lsp.exe"
+Android Studio,main window,9155.4,ms,1,9155.4,fresh launch with fixtures/variants-app; 1 run
+Android Studio,private memory sample,1394.02,MB,1,1394.02,sampled 2-10s after window; still indexing
+Android Studio,working set sample,1675.5,MB,1,1675.5,tree WS 1686.76 MB
+Android Studio,CPU sample,39.777,% total,1,39.777,one-core pct 477.32; includes load/index; not settled
+Official emulator,boot/discovery,unavailable,-,0,,emulator-5554 booted but adb status unauthorized; stop_s 30.01 is script forced wait; no qemu leftover
+REMU emulator,start --headless,timeout after 45003 ms,exit 1,1,,WHPX true; Android/Cuttlefish virtio-gpu active 720x1600; boot_completed not reached within 45s

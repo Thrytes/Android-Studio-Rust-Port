@@ -1,0 +1,15 @@
+id = "css-important-audit"
+name = "CSS !important Auditor"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.css-important-audit]
+label = "!important Audit"
+command = "rstudio-devtools css-important-audit {project}"
+requires = ["project"]
+
+[contributes.run.css-important-audit]
+label = "!important Audit"
+command = "rstudio-devtools css-important-audit {project}"
+requires = ["project"]

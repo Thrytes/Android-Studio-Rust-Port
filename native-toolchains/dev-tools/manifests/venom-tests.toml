@@ -1,0 +1,15 @@
+id = "venom-tests"
+name = "Venom Integration Tests"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.venom-tests]
+label = "Venom"
+command = "rstudio-devtools venom {project}"
+requires = ["project"]
+
+[contributes.run.venom-tests]
+label = "Venom"
+command = "rstudio-devtools venom {project}"
+requires = ["project"]

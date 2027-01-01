@@ -1,10 +1,10 @@
-//! Kotlin lexer: a small, lossless token stream with byte-offset spans.
+﻿//! Kotlin lexer: a small, lossless token stream with byte-offset spans.
 //!
 //! Produces a `Vec<Token>` per document. The lexer is total: any byte sequence
 //! yields a token stream (unknown bytes become `Punctuation`, which the parser
 //! reports on), so no parse ever panics on malformed source.
 
-use crate::native_toolchain::source::Span;
+use super::super::source::Span;
 
 /// Token kinds. Anything unrecognized still gets a span so the parser can
 /// report it.
@@ -137,7 +137,7 @@ pub fn lex(text: &str) -> Vec<Token> {
             continue;
         }
 
-        // Number literal: 0x…, 0o…, 0b…, or decimal with optional dots.
+        // Number literal: 0xâ€¦, 0oâ€¦, 0bâ€¦, or decimal with optional dots.
         if byte.is_ascii_digit() {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_') {
                 i += 1;
@@ -280,7 +280,7 @@ fn is_name_char(byte: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_toolchain::source::SourceText;
+    use super::super::super::source::SourceText;
 
     #[allow(dead_code)]
     fn kinds(text: &str) -> Vec<TokenKind> {

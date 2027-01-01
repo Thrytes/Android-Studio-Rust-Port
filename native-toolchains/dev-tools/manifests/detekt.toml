@@ -1,0 +1,15 @@
+id = "detekt"
+name = "detekt"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.detekt]
+label = "detekt"
+command = "rstudio-devtools detekt {project}"
+requires = ["project"]
+
+[contributes.run.detekt]
+label = "detekt"
+command = "rstudio-devtools detekt {project}"
+requires = ["project"]

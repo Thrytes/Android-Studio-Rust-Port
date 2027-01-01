@@ -1,0 +1,21 @@
+id = "d-lsp"
+name = "D"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+d = "d"
+di = "d"
+
+[contributes.lsp.d]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.d]
+keywords = ["module", "import", "class", "struct", "interface", "enum", "union", "template", "mixin", "function", "void", "auto", "immutable", "const", "alias", "public", "private", "protected", "static", "final", "override", "abstract", "return", "if", "else", "for", "foreach", "while", "switch", "case", "try", "catch", "throw", "new", "unittest"]
+comment = "slash"
+
+[contributes.grammars.di]
+keywords = ["module", "import", "class", "struct", "interface", "enum", "union", "template", "mixin", "function", "void", "auto", "immutable", "const", "alias", "public", "private", "protected", "static", "final", "override", "abstract", "return", "if", "else", "for", "foreach", "while", "switch", "case", "try", "catch", "throw", "new", "unittest"]
+comment = "slash"

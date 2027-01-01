@@ -1,0 +1,15 @@
+id = "meson-lint"
+name = "Meson Build Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.meson-lint]
+label = "Meson Lint"
+command = "rstudio-devtools meson-lint {project}"
+requires = ["project"]
+
+[contributes.run.meson-lint]
+label = "Meson Lint"
+command = "rstudio-devtools meson-lint {project}"
+requires = ["project"]

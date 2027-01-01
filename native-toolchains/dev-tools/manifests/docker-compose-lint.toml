@@ -1,0 +1,15 @@
+id = "docker-compose-lint"
+name = "Docker Compose Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.docker-compose-lint]
+label = "Compose Lint"
+command = "rstudio-devtools docker-compose-lint {project}"
+requires = ["project"]
+
+[contributes.run.docker-compose-lint]
+label = "Compose Lint"
+command = "rstudio-devtools docker-compose-lint {project}"
+requires = ["project"]

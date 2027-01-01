@@ -1,0 +1,15 @@
+id = "deno-lint"
+name = "Deno Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.deno-lint]
+label = "Deno lint"
+command = "rstudio-devtools deno-lint {project}"
+requires = ["project"]
+
+[contributes.run.deno-lint]
+label = "Deno lint"
+command = "rstudio-devtools deno-lint {project}"
+requires = ["project"]

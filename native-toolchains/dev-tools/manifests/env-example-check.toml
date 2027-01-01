@@ -1,0 +1,15 @@
+id = "env-example-check"
+name = ".env.example Secret Guard"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.env-example-check]
+label = ".env.example Guard"
+command = "rstudio-devtools env-example-check {project}"
+requires = ["project"]
+
+[contributes.run.env-example-check]
+label = ".env.example Guard"
+command = "rstudio-devtools env-example-check {project}"
+requires = ["project"]

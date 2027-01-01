@@ -1,0 +1,15 @@
+id = "redis-script-lint"
+name = "Redis Script Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.redis-script-lint]
+label = "Redis Lint"
+command = "rstudio-devtools redis-script-lint {project}"
+requires = ["project"]
+
+[contributes.run.redis-script-lint]
+label = "Redis Lint"
+command = "rstudio-devtools redis-script-lint {project}"
+requires = ["project"]

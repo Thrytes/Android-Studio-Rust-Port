@@ -1,4 +1,4 @@
-//! Error-tolerant Kotlin parser for the declared supported subset.
+﻿//! Error-tolerant Kotlin parser for the declared supported subset.
 //!
 //! The parser is total: any byte sequence yields a `KotlinFile` with a list of
 //! diagnostics, never a panic. It understands package + imports, classes
@@ -6,9 +6,9 @@
 //! functions and properties, type aliases and constructors. Everything it
 //! does not model is preserved as a span the parser skips over.
 
-use crate::native_toolchain::diag::{Diagnostic, Severity};
-use crate::native_toolchain::kotlin::lexer::{lex, Token, TokenKind};
-use crate::native_toolchain::source::Span;
+use super::super::diag::{Diagnostic, Severity};
+use super::lexer::{lex, Token, TokenKind};
+use super::super::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationKind {
@@ -33,6 +33,16 @@ impl DeclarationKind {
     }
 }
 
+/// One annotation captured on a declaration (`@Composable`, `@Preview ...`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Annotation {
+    /// The full annotation text as written, excluding the leading `@` and
+    /// any argument list.
+    pub name: String,
+    /// Span covering the annotation, excluding the argument list (if any).
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassDecl {
     pub kind: DeclarationKind,
@@ -40,6 +50,8 @@ pub struct ClassDecl {
     pub span: Span,
     pub name_span: Span,
     pub members: Vec<Member>,
+    /// Leading annotations, e.g. `@Composable`.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +60,8 @@ pub enum Member {
     Property(PropertyDecl),
     /// Constructor: `init { ... }` or `constructor(...)`.
     Constructor(Span),
+    /// A nested class / interface / object / enum inside the class body.
+    NestedClass(ClassDecl),
     /// Anything the subset does not model (skipped, span recorded).
     Other(Span),
 }
@@ -65,6 +79,8 @@ pub struct FunctionDecl {
     pub return_type: Option<String>,
     /// The function body span, if one was parsed.
     pub body: Option<Span>,
+    /// Leading annotations, e.g. `@Composable`.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +98,8 @@ pub struct PropertyDecl {
     pub readonly: bool,
     /// The declared type text as written, if present.
     pub type_text: Option<String>,
+    /// Leading annotations, e.g. `@Composable`.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,11 +192,8 @@ impl<'a> Parser<'a> {
         let mut decls = Vec::new();
 
         while !self.at_eof() {
-            // Member annotations at the top level are always skipped.
-            if self.peek_kind() == Some(TokenKind::Annotation) {
-                self.advance();
-                continue;
-            }
+            // Capture leading annotations; attach them to the next declaration.
+            let annotations = self.take_pending_annotations();
             let start = self.peek_span();
             match self.peek_kind() {
                 Some(TokenKind::Keyword) => {
@@ -191,7 +206,7 @@ impl<'a> Parser<'a> {
                             }
                         }
                         "class" | "interface" | "object" | "enum" | "data" | "annotation" => {
-                            if let Some(decl) = self.parse_class(start) {
+                            if let Some(decl) = self.parse_class(start, annotations) {
                                 decls.push(Declaration::Class(decl));
                             }
                         }
@@ -206,12 +221,12 @@ impl<'a> Parser<'a> {
                         "fun" | "suspend" | "inline" | "private" | "public" | "protected"
                         | "internal" | "open" | "abstract" | "sealed" | "final" | "override"
                         | "external" | "lateinit" | "vararg" => {
-                            if let Some(decl) = self.parse_function(start) {
+                            if let Some(decl) = self.parse_function(start, annotations) {
                                 decls.push(Declaration::Function(decl));
                             }
                         }
                         "val" | "var" | "const" => {
-                            if let Some(decl) = self.parse_property(start) {
+                            if let Some(decl) = self.parse_property(start, annotations) {
                                 decls.push(Declaration::Property(decl));
                             }
                         }
@@ -327,6 +342,52 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // ---- annotations ----
+
+    /// Consume and return all leading annotations: `@Foo`, `@bar.baz.Foo`,
+    /// `@Foo(1, x = "y")`.
+    fn take_pending_annotations(&mut self) -> Vec<Annotation> {
+        let mut annotations = Vec::new();
+        while self.peek_kind() == Some(TokenKind::Annotation) {
+            if let Some(annotation) = self.parse_annotation() {
+                annotations.push(annotation);
+            } else {
+                break;
+            }
+        }
+        annotations
+    }
+
+    /// Parse one annotation starting at the current token: `@Name` possibly
+    /// followed by a balanced argument list `(...)`.
+    fn parse_annotation(&mut self) -> Option<Annotation> {
+        if self.peek_kind() != Some(TokenKind::Annotation) {
+            return None;
+        }
+        let start = self.peek_span();
+        let raw = self.peek_text();
+        let name = raw.trim_start_matches('@').to_string();
+        self.advance();
+        // Optional argument list: skip balanced parens.
+        if self.peek_text() == "(" {
+            let mut depth = 1usize;
+            while !self.at_eof() && depth > 0 {
+                let text = self.peek_text();
+                if text == "(" {
+                    depth += 1;
+                } else if text == ")" {
+                    depth -= 1;
+                }
+                self.advance();
+            }
+        }
+        let end = self.peek_span().end;
+        Some(Annotation {
+            name,
+            span: Span::new(start.start, end),
+        })
+    }
+
     // ---- package / imports ----
 
     fn parse_package(&mut self) -> Option<String> {
@@ -410,17 +471,22 @@ impl<'a> Parser<'a> {
 
     // ---- classes ----
 
-    fn parse_class(&mut self, start: Span) -> Option<ClassDecl> {
-        self.member_buffer.clear();
+    fn parse_class(&mut self, start: Span, annotations: Vec<Annotation>) -> Option<ClassDecl> {
+        let outer_len = self.member_buffer.len();
         let mut kind = DeclarationKind::Class;
 
-        // `data class`, `annotation class`.
+        // Leading modifiers: `data` / `annotation` mark the kind, the rest are ignored.
         loop {
             if self.consume_keyword("data") {
                 kind = DeclarationKind::DataClass;
             } else if self.consume_keyword("annotation") {
                 kind = DeclarationKind::AnnotationClass;
-            } else {
+            } else if self.consume_keyword("abstract") {}
+            else if self.consume_keyword("open") {}
+            else if self.consume_keyword("final") {}
+            else if self.consume_keyword("sealed") {}
+            else if self.consume_keyword("inner") {}
+            else {
                 break;
             }
         }
@@ -470,11 +536,12 @@ impl<'a> Parser<'a> {
                     span: start,
                     name_span: start,
                     members: Vec::new(),
+                    annotations: annotations.clone(),
                 });
             }
         };
 
-        // Optional supertypes `: ...` — skipped, not modeled.
+        // Optional supertypes `: ...` â€” skipped, not modeled.
         if self.consume_punct(":") {
             while !self.at_eof() && !matches!(self.peek_text().as_str(), "{" | ";") {
                 self.advance();
@@ -487,13 +554,14 @@ impl<'a> Parser<'a> {
         }
 
         let end = body_span.map(|s| s.end).unwrap_or(name_span.end);
-        let members = std::mem::take(&mut self.member_buffer);
+        let members = self.member_buffer.split_off(outer_len);
         Some(ClassDecl {
             kind,
             name,
             span: Span::new(start.start, end),
             name_span,
             members,
+            annotations,
         })
     }
 
@@ -571,6 +639,8 @@ impl<'a> Parser<'a> {
     /// recognized. Consumed on success.
     fn parse_member(&mut self) -> Option<Member> {
         let start = self.peek_span();
+        // Capture leading annotations; attach them to whatever follows.
+        let annotations = self.take_pending_annotations();
         let text = self.peek_text();
         if text == "companion" {
             self.advance();
@@ -616,20 +686,22 @@ impl<'a> Parser<'a> {
             }
             return Some(Member::Constructor(start));
         }
-        if self.peek_kind() == Some(TokenKind::Annotation) {
-            self.advance();
-            return None;
-        }
         let kind = self.peek_kind();
         if kind == Some(TokenKind::Keyword) {
             match text.as_str() {
+                "inner" | "class" | "interface" | "object" | "enum" | "data" | "annotation" => {
+                    if let Some(decl) = self.parse_class(start, annotations) {
+                        return Some(Member::NestedClass(decl));
+                    }
+                    return None;
+                }
                 "val" | "var" | "const" => {
-                    return self.parse_property(start).map(Member::Property);
+                    return self.parse_property(start, annotations).map(Member::Property);
                 }
                 "fun" | "suspend" | "inline" | "private" | "public" | "protected"
                 | "internal" | "open" | "abstract" | "sealed" | "final" | "override"
                 | "external" | "lateinit" | "vararg" => {
-                    return self.parse_function(start).map(Member::Function);
+                    return self.parse_function(start, annotations).map(Member::Function);
                 }
                 _ => {}
             }
@@ -639,7 +711,7 @@ impl<'a> Parser<'a> {
 
     // ---- functions ----
 
-    fn parse_function(&mut self, start: Span) -> Option<FunctionDecl> {
+    fn parse_function(&mut self, start: Span, annotations: Vec<Annotation>) -> Option<FunctionDecl> {
         let mut is_suspend = false;
         // Leading modifiers: `suspend`, `inline`, visibility, etc.
         loop {
@@ -768,6 +840,7 @@ impl<'a> Parser<'a> {
             params,
             return_type,
             body,
+            annotations: annotations.clone(),
         })
     }
 
@@ -786,7 +859,7 @@ impl<'a> Parser<'a> {
 
     // ---- properties ----
 
-    fn parse_property(&mut self, start: Span) -> Option<PropertyDecl> {
+    fn parse_property(&mut self, start: Span, annotations: Vec<Annotation>) -> Option<PropertyDecl> {
         let readonly = self.at_keyword("val") || self.at_keyword("const");
         self.advance();
         let (name, name_span) = self.take_identifier()?;
@@ -844,6 +917,7 @@ impl<'a> Parser<'a> {
             name_span,
             readonly,
             type_text,
+            annotations: annotations.clone(),
         })
     }
 

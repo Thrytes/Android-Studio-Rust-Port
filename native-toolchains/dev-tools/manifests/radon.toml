@@ -1,0 +1,15 @@
+id = "radon"
+name = "Radon"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.radon]
+label = "Radon complexity"
+command = "rstudio-devtools radon {project}"
+requires = ["project"]
+
+[contributes.run.radon]
+label = "Radon complexity"
+command = "rstudio-devtools radon {project}"
+requires = ["project"]

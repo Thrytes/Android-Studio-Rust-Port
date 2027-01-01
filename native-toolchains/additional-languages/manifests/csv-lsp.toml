@@ -1,0 +1,21 @@
+id = "csv-lsp"
+name = "CSV / TSV"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+csv = "csv"
+tsv = "csv"
+
+[contributes.lsp.csv]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.csv]
+keywords = []
+comment = "slash"
+
+[contributes.grammars.tsv]
+keywords = []
+comment = "slash"

@@ -1,0 +1,16 @@
+id = "ron-lsp"
+name = "RON"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+ron = "ron"
+
+[contributes.lsp.ron]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.ron]
+keywords = ["Some", "None", "true", "false"]
+comment = "slash"

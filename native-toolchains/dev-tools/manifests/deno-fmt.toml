@@ -1,0 +1,15 @@
+id = "deno-fmt"
+name = "Deno Format"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.deno-fmt]
+label = "Deno fmt --check"
+command = "rstudio-devtools deno-fmt --check {project}"
+requires = ["project"]
+
+[contributes.run.deno-fmt]
+label = "Deno fmt --check"
+command = "rstudio-devtools deno-fmt --check {project}"
+requires = ["project"]

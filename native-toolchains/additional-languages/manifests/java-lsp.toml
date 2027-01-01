@@ -1,0 +1,16 @@
+id = "java-lsp"
+name = "Java"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+java = "java"
+
+[contributes.lsp.java]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.java]
+keywords = ["package", "import", "class", "interface", "enum", "record", "extends", "implements", "public", "private", "protected", "static", "final", "abstract", "void", "int", "long", "double", "float", "boolean", "char", "String", "return", "if", "else", "for", "while", "do", "switch", "case", "try", "catch", "finally", "throw", "throws", "new", "this", "super", "true", "false", "null", "synchronized", "instanceof"]
+comment = "slash"

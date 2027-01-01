@@ -1,0 +1,16 @@
+id = "json-lsp"
+name = "JSON"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+json = "json"
+
+[contributes.lsp.json]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.json]
+keywords = ["true", "false", "null"]
+comment = "slash"

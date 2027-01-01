@@ -1,0 +1,15 @@
+id = "dependabot-lint"
+name = "Dependabot YAML Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.dependabot-lint]
+label = "Dependabot Lint"
+command = "rstudio-devtools dependabot-lint {project}"
+requires = ["project"]
+
+[contributes.run.dependabot-lint]
+label = "Dependabot Lint"
+command = "rstudio-devtools dependabot-lint {project}"
+requires = ["project"]

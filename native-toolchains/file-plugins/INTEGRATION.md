@@ -1,52 +1,151 @@
 # Rust Studio host integration
 
-## Windows installation
+Status: installed routing, marketplace install, formatting dispatch, provider
+switching and the MCP exposure are implemented in the host working tree. This
+document records how the plugin is wired and how it is verified. The plugin
+source and its release executable live in this package; all host changes are
+in `src/` (see the handoff document `.coding-progress/MCP-PLUGIN-INTEGRATION-HANDOFF.md`).
+
+## Installation
+
+One-click (marketplace / catalog):
+
+- Catalog id: `rstudio-files`, name "Native file languages and formatters".
+- `Studio::install_catalog_plugin("rstudio-files")` writes
+  `%APPDATA%\RustStudio\plugins\rstudio-files\plugin.toml` and copies the
+  verified embedded executable `rstudio-files.exe` to
+  `%APPDATA%\RustStudio\tools\bin\rstudio-files.exe`.
+- The embedded bytes come from
+  `native-toolchains/file-plugins/dist/rstudio-files.exe` and are checked
+  against their SHA-256 before writing.
+- `pluginlsp::resolve("rstudio-files")` checks PATH (with PATHEXT) first and
+  then the managed tools directory, so the installed plugin starts without
+  changing PATH.
+- `rstudio-files` is listed by `plugin_catalog`, `search_plugins`,
+  `list_plugins`, `plugin_get_status` and `plugin_verify` (the verify probe is
+  a real LSP initialize or `--version` run).
+
+Manual installation:
 
 1. Build with `cargo build --release --locked`. Stop on failure.
-2. Copy plugin.toml to `%APPDATA%\RustStudio\plugins\rstudio-files\plugin.toml`. The folder ID is rstudio-files. Remove a sibling marker named `disabled` to enable it.
-3. Copy `target\release\rstudio-files.exe` to `%APPDATA%\RustStudio\tools\bin\rstudio-files.exe`. Create the directories as needed. Alternatively put the executable on the PATH inherited by Studio. Check for an older copy with `where.exe rstudio-files`.
-4. Start Studio with a project open and language services available. Restart Studio after replacing an executable. For manifest changes use `Studio::reload_plugins` and reopen the document. Reload updates the registry and highlighter. A previously running client may survive.
+2. Copy `plugin.toml` to
+   `%APPDATA%\RustStudio\plugins\rstudio-files\plugin.toml`. Remove a sibling
+   marker named `disabled` to enable it.
+3. Copy `target\release\rstudio-files.exe` to
+   `%APPDATA%\RustStudio\tools\bin\rstudio-files.exe` (or put it on PATH).
+4. Restart Studio after replacing an executable. For manifest changes use
+   `Studio::reload_plugins` and reopen the document.
 
-The manifest uses API 305. `pluginmanifest::compatible` requires the same major and an API at most HOST_PLUGIN_API. `pluginregistry::api_compatible` currently compares just the major. `Registry::load_dir` scans immediate children in sorted order, skips disabled folders and already loaded IDs, and `add_manifest` keeps the first provider per language. Filetype pairs accumulate. `Studio::plugin_lsp_for` selects the first matching server across those pairs. Disable competing providers when testing. This is a manual installation. The marketplace catalog has no dedicated installer for this artifact.
+The manifest uses API 305. `pluginregistry::api_compatible` now requires the
+same API major line and an API at most `HOST_PLUGIN_API`, matching
+`pluginmanifest::compatible`. `Registry::load_dir` scans immediate children in
+sorted order, skips disabled folders and already loaded IDs, and
+`add_manifest` keeps the first provider per language. Filetype pairs
+accumulate.
 
-Each [contributes.lsp.ID] runs `rstudio-files` with an empty args array. `pluginlsp::command_for` uses `resolve`, checking PATH with PATHEXT before managed tool directories from `plugincatalog::managed_tools_root`. The manifest folder alone does not put the binary on PATH. Both spawn and project-read are declared. `Studio::ensure_plugin_lsp` explicitly checks project-read, the performance mode and project availability, then uses `processext::hide_window` and `LspClient::start`. The LSP path lacks the separate spawn check used by plugin run commands.
+## Routing completed in the host
 
-## Routing
+- `lsp::special_basename_language` recognises `Dockerfile`,
+  `Dockerfile.*`, `Makefile`, `GNUmakefile`, `CMakeLists.txt`,
+  `.editorconfig`, `.bashrc`, `.bash_profile`, `BUILD` and `WORKSPACE`
+  case-insensitively, with both path separators.
+- `lsp::language_id` and
+  `pluginlsp::language_matches_with_filetypes` consult that table before the
+  declared suffix table, so `Dockerfile.json` stays Dockerfile rather than
+  reaching a JSON provider.
+- `Studio::plugin_lsp_for` selects the first matching server in the registry;
+  competing providers are predictable (sorted folder order, first provider
+  wins; disable the other plugin to switch).
+- `highlight::grammar_key_for_path` maps the same conventional filenames to
+  their contributed grammar keys (`Makefile` -> `mk`, `BUILD` -> `bazel`,
+  `Dockerfile` -> `dockerfile`, `CMakeLists.txt` -> `cmake`, etc.) and
+  `src/gui.rs` uses it for the editor highlighter.
+- `Studio::ensure_plugin_lsp` checks `project-read` and `spawn`, the
+  performance mode and project availability, and keys the running client by
+  provider identity (plugin, language, command, args), so replacing a
+  provider for the same language restarts the client and resends the active
+  buffer. `Studio::lsp_sent` skips duplicate didChange text.
+- `Studio::lsp_format_active` routes a serving plugin that advertises
+  document formatting through the LSP edit path before the local JSON/XML
+  formatters. When the server advertises no range formatter, a selection
+  still formats the whole document. Edits go through the normal undoable
+  buffer command and never write the file.
+- Duplicate didChange suppression and tab switching preserve unsaved buffers;
+  returning to an unsaved tab resends buffer text, not disk.
 
-[contributes.filetypes] maps suffixes to server IDs. [contributes.grammars.EXT] provides keyword and slash/hash/dash comment tables. `Studio::sync_plugged_grammars` updates `highlight::set_plugged_grammars`. Built-in entries in `highlight::language_spec` take priority. The manifest cannot express all comment forms or full filename rules.
+## MCP exposure
 
-| File | Host behavior with only this plugin |
-|---|---|
-| Every declared suffix, including upper-case variants | Case-insensitive extension matching in pluginlsp::language_matches_with_filetypes. The declared sh → bash mapping wins over the shellscript fallback. |
-| Dockerfile | lsp::language_id matches the basename case-insensitively. |
-| BUILD.bazel, WORKSPACE.bazel, MODULE.bazel | The bazel suffix selects Starlark. |
-| Dockerfile.dev, Makefile, GNUmakefile, CMakeLists.txt, .editorconfig, .bashrc, .bash_profile, BUILD, WORKSPACE | Server recognizes these. Host needs basename routes. Dockerfile with a registered suffix such as Dockerfile.json can reach the wrong provider. |
-| .mk, .sh, .cmake, .editorconfig as a suffix on rules.editorconfig | Reach Make, Bash, CMake and EditorConfig respectively. |
+The MCP server (`rstudio mcp`, `src/mcp/tools_language.rs`) starts a plugin
+language server that matches the requested file's type when Kotlin LSP is not
+applicable. With `rstudio-files` installed:
 
-`Studio::lsp_did_open` handles Kotlin first. For other languages it resolves the registry server and sends didOpen. `lsp_restarts_for` compares language IDs, so changing language drops the previous process even when two IDs share the executable. `lsp_language_for` guards requests against the active ID. The server independently supports multiple buffers and keeps exact URI strings for location and diagnostic identity. The host percent-encodes Windows paths. URI decoding in the server is for file recognition only.
+- `get_hover`, `go_to_definition`, `find_references`, `get_completions`,
+  `get_code_actions`, `apply_code_action` and `rename_symbol` use that server
+  for the native language files.
+- `get_diagnostics` returns native inspections plus server diagnostics.
+- `format_document` dispatches through the plugin for CSV/TSV, JSON, XML,
+  YAML and Markdown (and passes through other supported file types), and
+  updates an open MCP buffer without saving.
 
-The protocol uses Content-Length in bytes, UTF-16 positions, 8 KiB headers and 8 MiB input frames/documents. Supported methods include initialize, initialized, didOpen, didChange, didClose, documentSymbol, hover, completion, definition, references, formatting, shutdown and exit. Sync kind 2 accepts sequential ranged edits and full replacements. Invalid batches and stale versions are discarded. publishDiagnostics follows accepted opens/changes and clears on close. A malformed JSON body yields a parse error. Invalid framing ends the connection.
-
-## Main integrator changes and regressions
-
-* Add a shared basename matcher in `lsp::language_id` and consult it from `pluginlsp::language_matches_with_filetypes` before suffix matching for recognized special names. Cover every gap above, Dockerfile.json, mixed case and Windows paths, ordinary .txt and unrelated dotfiles. Update tests/host/client.rs gap assertions to require the intended IDs when the host changes. Pass equivalent grammar keys into the editor highlighter for extensionless files.
-* In `Studio::lsp_format_active`, route a serving plugin with document formatting support through the existing client edit path before the local JSON/XML early returns. Keep the local fallback when no plugin serves the file. Verify Android string whitespace, duplicate JSON keys, undo and unsaved edits. When a selection exists the host currently requests rangeFormatting. This server offers whole-document formatting only. Test an explicit whole-document command with a selection and preserve selection semantics for range-only commands.
-* In `Studio::ensure_plugin_lsp`, check spawn alongside project-read before launch and test each missing permission. Align `pluginregistry::api_compatible` with the manifest version ceiling and test 304/305/306 and another major. On provider replacement restart the old same-language client and resend the active buffer. Check a disabled marker, duplicate IDs, two competing providers, tab switches and returning to an unsaved buffer.
-* For marketplace installation add a catalog entry and a verified native binary distribution in the host catalog data used by `Studio::install_catalog_plugin`. Keep the manual PATH and managed-tools routes working.
+The language id sent to the shared server is resolved per file from the
+plugin's filetype table, so one `rstudio-files` process can serve JSON, YAML,
+Markdown and CSV in the same workspace.
 
 ## Verification
 
-Run these repository-only checks from the plugin folder after the release build. Check each command's exit code. Use the rstudio rlib produced by the current host build.
+Run from this plugin folder after the release build. Check each exit code.
 
 ```powershell
+cargo test --locked
+cargo build --release --locked
+python -B tests/wire.py target/release/rstudio-files.exe
 rustc --edition 2021 tests/host/check.rs -o target/host.exe
 .\target\host.exe
-cargo test --locked --manifest-path ../../Cargo.toml --test plugins
-$deps = Resolve-Path ../../target/debug/deps
-$lib = Get-ChildItem $deps -Filter 'librstudio-*.rlib' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$windowsLib = Get-Item "$env:USERPROFILE\.cargo\registry\src\*\windows_x86_64_msvc-0.52.6\lib\windows.0.52.0.lib" | Select-Object -First 1
-rustc --edition 2021 tests/host/client.rs --extern "rstudio=$($lib.FullName)" -L "dependency=$deps" -L "native=$($windowsLib.DirectoryName)" -o target/client.exe
-.\target\client.exe
 ```
 
-The parser check loads a temporary plugin folder. The client check uses a process-local PATH, temporary APPDATA and the actual Studio state methods. The GUI smoke test is separate. Open fixtures/app.yaml and hover over defaults, then navigate from *base to &base. Remove a closing bracket in a flow collection, check the diagnostic, then repair it. Open fixtures/guide.md, clear any selection and format. Expect one space after the first # and preserved fenced code. Open app.tsv, format, verify the unquoted name header and embedded tab, then undo. Switch back to YAML and check the hover again. Check the JSON and XML dispatch cases above after the host edits.
+Link `tests/host/client.rs` against the host rlib produced by the current
+host build (from the repository root):
+
+```powershell
+cargo test --locked --test plugins
+$deps = Resolve-Path target/debug/deps
+$lib = Get-ChildItem $deps -Filter 'librstudio-*.rlib' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$windowsLib = Get-Item "$env:USERPROFILE\.cargo\registry\src\*\windows_x86_64_msvc-0.52.6\lib\windows.0.52.0.lib" | Select-Object -First 1
+rustc --edition 2021 native-toolchains/file-plugins/tests/host/client.rs --extern "rstudio=$($lib.FullName)" -L "dependency=$deps" -L "native=$($windowsLib.DirectoryName)" -o native-toolchains/file-plugins/target/client.exe
+.\native-toolchains\file-plugins\target\client.exe
+```
+
+`tests/host/check.rs` covers manifest parsing, API compatibility, duplicate
+IDs, competing providers and disabled markers. `tests/host/client.rs` covers:
+case-insensitive suffix routing for every declared extension; special names
+including `Dockerfile.dev`, `Dockerfile.json`, `Makefile`, `GNUmakefile`,
+`CMakeLists.txt`, `.editorconfig`, `.bashrc`, `.bash_profile`, `BUILD`,
+`WORKSPACE`; unrelated files not routed; the release binary on PATH; a real
+LSP session (open, diagnostics, symbols, change, hover, completion,
+definition, references, formatting with Unicode and CRLF, close, shutdown);
+`Studio` hover for every language fixture including conventional names;
+`Studio` formatting for all five formatters, unsaved buffers, duplicate JSON
+keys, undo, selection, provider/tab switching; and catalog installation of the
+manifest and managed executable followed by a hover through the installed
+binary.
+
+The GUI smoke test is separate. Open `fixtures/app.yaml` and hover over
+`defaults`, navigate from `*base` to `&base`, remove a closing bracket in a
+flow collection, check the diagnostic, then repair it. Open
+`fixtures/guide.md`, clear any selection and format; expect one space after
+the first `#` and preserved fenced code. Open `app.tsv`, format, check the
+unquoted header and embedded tab, then undo. Switch back to YAML and check
+hover again. Check `Dockerfile.json` uses Docker highlighting and the Docker
+server.
+
+## Known limits
+
+- The MCP and host language services are lexical (server declarations, hover,
+  completion, definition, references) and formatting only; they are not full
+  semantic analysis or cross-file indexing.
+- `rstudio-files` is Windows-only in the catalog distribution
+  (`rstudio-files.exe`).
+- The MCP server exposes the plugin features only when the plugin is installed
+  in the default per-user plugin folder and its executable resolves.
+- Real Android device, emulator and JDWP hardware acceptance is manual; see
+  `docs/mcp.md` and the handoff document.

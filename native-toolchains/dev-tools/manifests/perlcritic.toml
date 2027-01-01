@@ -1,0 +1,15 @@
+id = "perlcritic"
+name = "Perl::Critic"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.perlcritic]
+label = "perlcritic"
+command = "rstudio-devtools perlcritic {project}"
+requires = ["project"]
+
+[contributes.run.perlcritic]
+label = "perlcritic"
+command = "rstudio-devtools perlcritic {project}"
+requires = ["project"]

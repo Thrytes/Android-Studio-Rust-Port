@@ -68,17 +68,39 @@ pub struct VirtioGpu {
     #[cfg(any(test, feature = "gpu-lab"))]
     lab_advertise: bool,
     #[cfg(any(test, feature = "gpu-lab"))]
-    lab_two_d: std::collections::HashSet<u32>,
-    #[cfg(any(test, feature = "gpu-lab"))]
     lab_trace: Vec<String>,
     #[cfg(any(test, feature = "gpu-lab"))]
     lab_scanout: Option<(u32, u32, remu_gpu::Rect)>,
     #[cfg(any(test, feature = "gpu-lab"))]
     lab_pixels: Vec<u32>,
     #[cfg(any(test, feature = "gpu-lab"))]
+    lab_requests: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_skipped: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_presented: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_flushes: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_bytes_read: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_readback_us: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_convert_us: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_present_us: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    lab_allocs: u64,
+    #[cfg(any(test, feature = "gpu-lab"))]
     deferred: Option<lab::Deferred>,
+    #[cfg(any(test, feature = "gpu-lab"))]
+    deferred_signal: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    backing_pins: std::collections::BTreeMap<u32, Vec<remu_core::DmaPin>>,
     control: VirtQueue,
     cursor: VirtQueue,
+    scratch_readable: Vec<crate::queue::Descriptor>,
+    scratch_writable: Vec<crate::queue::Descriptor>,
+    scratch_request: Vec<u8>,
     negotiated: u64,
     events_clear: u32,
     control_errors: u64,
@@ -111,17 +133,39 @@ impl VirtioGpu {
             #[cfg(any(test, feature = "gpu-lab"))]
             lab_advertise: false,
             #[cfg(any(test, feature = "gpu-lab"))]
-            lab_two_d: std::collections::HashSet::new(),
-            #[cfg(any(test, feature = "gpu-lab"))]
             lab_trace: Vec::new(),
             #[cfg(any(test, feature = "gpu-lab"))]
             lab_scanout: None,
             #[cfg(any(test, feature = "gpu-lab"))]
             lab_pixels: Vec::new(),
             #[cfg(any(test, feature = "gpu-lab"))]
+            lab_requests: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_skipped: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_presented: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_flushes: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_bytes_read: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_readback_us: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_convert_us: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_present_us: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            lab_allocs: 0,
+            #[cfg(any(test, feature = "gpu-lab"))]
             deferred: None,
+            #[cfg(any(test, feature = "gpu-lab"))]
+            deferred_signal: None,
+            backing_pins: std::collections::BTreeMap::new(),
             control: VirtQueue::new(0, QUEUE_MAX_SIZE),
             cursor: VirtQueue::new(1, QUEUE_MAX_SIZE),
+            scratch_readable: Vec::new(),
+            scratch_writable: Vec::new(),
+            scratch_request: Vec::new(),
             negotiated: 0,
             events_clear: 0,
             control_errors: 0,
@@ -135,9 +179,26 @@ impl VirtioGpu {
         self.gpu.display()
     }
 
+    /// Enable or disable the Android Cuttlefish dumb-buffer RGBA quirk on the
+    /// underlying software 2D device.
+    pub fn set_dumb_buffer_rgba_quirk(&mut self, enabled: bool) {
+        self.gpu.set_dumb_buffer_rgba_quirk(enabled);
+    }
+
     /// Selected graphics backend.
     pub fn backend(&self) -> GpuBackendKind {
         self.gpu.backend()
+    }
+
+    /// Attaches an atomic flag driven `true` while a deferred fence response
+    /// is pending so the host event loop skips idle `host_notify` polls.
+    #[cfg(any(test, feature = "gpu-lab"))]
+    pub fn with_deferred_signal(
+        mut self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.deferred_signal = Some(flag);
+        self
     }
 
     /// Capabilities reported by the selected backend.
@@ -187,7 +248,7 @@ impl VirtioGpu {
     ///
     /// When `advertise` is true (opt-in live VM trial only), the device
     /// advertises `VIRGL | RESOURCE_BLOB | CONTEXT_INIT`, `NUM_CAPSETS = 3`,
-    /// and SHM region 1 `[0xD800_0000, +64 MiB)`. Production `software-2d`
+    /// and SHM region 1 `[0xD800_0000, +96 MiB)`. Production `software-2d`
     /// never calls this method.
     #[cfg(any(test, feature = "gpu-lab"))]
     pub fn install_lab_session(
@@ -198,7 +259,6 @@ impl VirtioGpu {
         session.set_shared_attachments(advertise);
         self.lab = Some(Box::new(session));
         self.lab_advertise = advertise;
-        self.lab_two_d.clear();
         self.lab_trace.clear();
         self.lab_scanout = None;
         self.lab_pixels.clear();
@@ -251,7 +311,7 @@ impl VirtioGpu {
             if op == 0x0103 && request.len() == 48 {
                 let scanout_id = w32_req(40);
                 let sres = w32_req(44);
-                if sres != 0 && !self.lab_two_d.contains(&sres) {
+                if sres != 0 && !session.is_software(sres) {
                     let resp = if scanout_id == 0 && session.texture_size(sres).is_some() {
                         let rect = remu_gpu::Rect {
                             x: w32_req(24),
@@ -259,8 +319,16 @@ impl VirtioGpu {
                             width: w32_req(32),
                             height: w32_req(36),
                         };
+                        if !session.texture_size(sres).is_some_and(|[w, h]| {
+                            rect.width > 0
+                                && rect.height > 0
+                                && rect.x.checked_add(rect.width).is_some_and(|end| end <= w)
+                                && rect.y.checked_add(rect.height).is_some_and(|end| end <= h)
+                        }) {
+                            return lab_resp(0x1205);
+                        }
                         self.lab_scanout = Some((scanout_id, sres, rect));
-                        self.gpu.display_mut().set_scanout(remu_gpu::Scanout {
+                        self.gpu.set_native_scanout(remu_gpu::Scanout {
                             enabled: true,
                             resource_id: sres,
                             rect,
@@ -280,67 +348,68 @@ impl VirtioGpu {
                         ));
                     }
                     return resp;
-                } else if sres == 0 {
-                    self.lab_scanout = None;
                 }
             }
-            if op == 0x0104 && request.len() == 48 && !self.lab_two_d.contains(&w32_req(40)) {
-                let fres = w32_req(40);
-                let resp = if let Some([tw, th]) = session.texture_size(fres) {
-                    match session.read_scanout_pixels(fres, &mut self.lab_pixels) {
-                        Ok([w, h]) => {
-                            let panel = self.gpu.display().panel();
-                            let fw = w.min(panel.width);
-                            let fh = h.min(panel.height);
-                            if fw > 0 && fh > 0 {
-                                self.gpu.display_mut().flush(
-                                    remu_gpu::Rect {
-                                        x: 0,
-                                        y: 0,
-                                        width: w,
-                                        height: h,
-                                    },
-                                    &self.lab_pixels,
-                                );
-                            }
-                            lab_resp(0x1100)
+            if op == 0x104 && !session.is_software(w32_req(40)) {
+                self.lab_requests += 1;
+                let capacity = _writable.iter().map(|d| d.length as usize).sum();
+                let active = self.lab_scanout.map(|(_, id, _)| id);
+                let (resp, timing) =
+                    session.process_flush(request, capacity, active, &mut self.lab_pixels);
+                session.audit_command(request, &resp);
+                if resp.get(..4) == Some(&0x1100u32.to_le_bytes()) {
+                    if let Some(timing) = timing {
+                        let [w, h] = timing.dims;
+                        self.lab_flushes = self.lab_flushes.saturating_add(1);
+                        self.lab_bytes_read = self.lab_bytes_read.saturating_add(timing.bytes_read);
+                        self.lab_readback_us =
+                            self.lab_readback_us.saturating_add(timing.readback_us);
+                        self.lab_convert_us = self.lab_convert_us.saturating_add(timing.convert_us);
+                        if timing.resized_alloc {
+                            self.lab_allocs = self.lab_allocs.saturating_add(1);
                         }
-                        Err(e) => {
-                            if self.lab_trace.len() < 128 {
-                                self.lab_trace.push(format!(
-                                    "op=0x104 id={fres} ({tw}x{th}) readback err: {e}"
-                                ));
-                            }
-                            lab_resp(0x1200)
+                        // Live textures and configured panels are nonempty.
+                        self.lab_presented += 1;
+                        let tp = std::time::Instant::now();
+                        self.gpu.display_mut().flush_owned(
+                            remu_gpu::Rect {
+                                x: 0,
+                                y: 0,
+                                width: w,
+                                height: h,
+                            },
+                            &mut self.lab_pixels,
+                        );
+                        self.lab_present_us = self
+                            .lab_present_us
+                            .saturating_add(tp.elapsed().as_micros() as u64);
+                        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                        if *TRACE.get_or_init(|| {
+                            std::env::var_os("REMU_FRAME_AUDIT").as_deref() == Some("1".as_ref())
+                        }) {
+                            let ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis();
+                            eprintln!(
+                                "[gpu-frame] {ms} {} {} {} {} {}",
+                                timing.bytes_read,
+                                timing.readback_us,
+                                timing.convert_us,
+                                self.lab_present_us,
+                                self.lab_allocs
+                            );
                         }
-                    }
-                } else {
-                    lab_resp(0x1203)
-                };
-                if self.lab_trace.len() < 128 {
-                    let rc = u32::from_le_bytes([resp[0], resp[1], resp[2], resp[3]]);
-                    let flushes = self
-                        .lab_trace
-                        .iter()
-                        .filter(|l| l.starts_with("op=0x104"))
-                        .count();
-                    if rc != 0x1100 || flushes < 5 {
-                        self.lab_trace
-                            .push(format!("op=0x104 id={fres} -> {rc:#x}"));
+                    } else {
+                        self.lab_skipped += 1;
                     }
                 }
                 return resp;
             }
             let route_2d = matches!(op, 0x0100 | 0x0101 | 0x0103 | 0x0104 | 0x0105)
-                || (matches!(op, 0x0102 | 0x0106 | 0x0107) && self.lab_two_d.contains(&res_id));
+                || (matches!(op, 0x0102 | 0x0106 | 0x0107) && session.is_software(res_id));
             let result = if route_2d {
-                let resp = self.gpu.process(request, &QueueMemory(memory));
-                if op == 0x0101 && resp.get(0..4) == Some(&0x1100u32.to_le_bytes()) {
-                    self.lab_two_d.insert(res_id);
-                } else if op == 0x0102 {
-                    self.lab_two_d.remove(&res_id);
-                }
-                resp
+                session.process_software(&mut self.gpu, request, &QueueMemory(memory))
             } else {
                 struct AnyRam<'a>(&'a dyn GuestMemory);
                 impl remu_gpu::experimental::Dma for AnyRam<'_> {
@@ -366,6 +435,59 @@ impl VirtioGpu {
                 }
                 resp
             };
+            if result.get(..4) == Some(&0x1100u32.to_le_bytes()) {
+                if op == 0x103 {
+                    self.lab_scanout = None;
+                } else if op == 0x102 && self.lab_scanout.is_some_and(|(_, id, _)| id == res_id) {
+                    self.lab_scanout = None;
+                    self.gpu
+                        .display_mut()
+                        .set_scanout(remu_gpu::Scanout::disabled());
+                }
+            }
+            if matches!(op, 0x102 | 0x201) && session.live() == (0, 0) {
+                self.lab_pixels = Vec::new();
+            }
+            session.audit_command(request, &result);
+            if !route_2d {
+                let rcode = result
+                    .get(0..4)
+                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .unwrap_or(0);
+                // Always log rejected CREATE_3D (0x204) requests even after lab_trace fills.
+                if op == 0x0204 && rcode != 0x1100 && request.len() >= 72 {
+                    eprintln!(
+                        "[gpu-lab] CREATE_3D_ERR ctx={ctx_id} id={} target={} fmt={} bind={:#x} {}x{}x{} arr={} lvl={} smp={} flags={:#x} -> {rcode:#x}",
+                        w32_req(24),
+                        w32_req(28),
+                        w32_req(32),
+                        w32_req(36),
+                        w32_req(40),
+                        w32_req(44),
+                        w32_req(48),
+                        w32_req(52),
+                        w32_req(56),
+                        w32_req(60),
+                        w32_req(64),
+                    );
+                }
+                if op == 0x0206 && rcode != 0x1100 && request.len() >= 72 {
+                    eprintln!(
+                        "[gpu-lab] FROM_HOST_ERR ctx={ctx_id} id={} box={}x{}@{},{} z={} d={} off={} lvl={} stride={} layer={} -> {rcode:#x}",
+                        w32_req(56),
+                        w32_req(36),
+                        w32_req(40),
+                        w32_req(24),
+                        w32_req(28),
+                        w32_req(32),
+                        w32_req(44),
+                        u64::from(w32_req(48)) | (u64::from(w32_req(52)) << 32),
+                        w32_req(60),
+                        w32_req(64),
+                        w32_req(68),
+                    );
+                }
+            }
             if self.lab_trace.len() < 128 && !route_2d {
                 let rcode = result
                     .get(0..4)
@@ -468,7 +590,60 @@ impl VirtioGpu {
             }
             return result;
         }
-        self.gpu.process(request, &QueueMemory(memory))
+        let resp = self.gpu.process(request, &QueueMemory(memory));
+        if request.len() >= 28
+            && resp.get(..4) == Some(&remu_gpu::protocol_responses::OK_NODATA.to_le_bytes())
+        {
+            let op = u32::from_le_bytes([request[0], request[1], request[2], request[3]]);
+            let res_id = u32::from_le_bytes([request[24], request[25], request[26], request[27]]);
+            match op {
+                remu_gpu::protocol_commands::RESOURCE_ATTACH_BACKING => {
+                    if let Some(ranges) = self.gpu.backing_ranges(res_id) {
+                        let mut pins = Vec::new();
+                        let mut failed = false;
+                        for (gpa, len) in ranges {
+                            if len == 0 {
+                                continue;
+                            }
+                            match memory.pin_guest(GuestAddress::new(gpa), len as usize) {
+                                Ok(Some(pin)) => pins.push(pin),
+                                Ok(None) => {}
+                                Err(_) => {
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if failed {
+                            // Fail closed: detach unpinned backing and return ERR_INVALID_PARAMETER.
+                            let mut detach = [0u8; 28];
+                            detach[0..4].copy_from_slice(
+                                &remu_gpu::protocol_commands::RESOURCE_DETACH_BACKING.to_le_bytes(),
+                            );
+                            detach[24..28].copy_from_slice(&res_id.to_le_bytes());
+                            let _ = self.gpu.process(&detach, &QueueMemory(memory));
+                            self.backing_pins.remove(&res_id);
+                            let mut err = resp;
+                            err[0..4].copy_from_slice(
+                                &remu_gpu::protocol_responses::ERR_INVALID_PARAMETER.to_le_bytes(),
+                            );
+                            return err;
+                        }
+                        if !pins.is_empty() {
+                            self.backing_pins.insert(res_id, pins);
+                        } else {
+                            self.backing_pins.remove(&res_id);
+                        }
+                    }
+                }
+                remu_gpu::protocol_commands::RESOURCE_DETACH_BACKING
+                | remu_gpu::protocol_commands::RESOURCE_UNREF => {
+                    self.backing_pins.remove(&res_id);
+                }
+                _ => {}
+            }
+        }
+        resp
     }
 
     /// Processes every pending control request.
@@ -499,8 +674,10 @@ impl VirtioGpu {
                 }
             };
             let head = chain.head();
-            let mut readable = Vec::new();
-            let mut writable = Vec::new();
+            let mut readable = std::mem::take(&mut self.scratch_readable);
+            readable.clear();
+            let mut writable = std::mem::take(&mut self.scratch_writable);
+            writable.clear();
             let mut readable_bytes = 0usize;
             let mut malformed = false;
             loop {
@@ -544,8 +721,11 @@ impl VirtioGpu {
                 self.control_errors = self.control_errors.saturating_add(1);
                 0
             } else {
-                let mut request = Vec::new();
-                let mut read_ok = request.try_reserve_exact(readable_bytes).is_ok();
+                let mut request = std::mem::take(&mut self.scratch_request);
+                request.clear();
+                let mut read_ok = request
+                    .try_reserve_exact(readable_bytes.saturating_sub(request.capacity()))
+                    .is_ok();
                 if read_ok {
                     let view = QueueMemory(memory);
                     for descriptor in &readable {
@@ -575,16 +755,40 @@ impl VirtioGpu {
                 #[cfg(any(test, feature = "gpu-lab"))]
                 if let Some(s) = self.lab.as_mut() {
                     if !s.ready(std::time::Instant::now()) {
-                        self.needs_reset = s.failure().is_some();
+                        let mut pins = Vec::new();
+                        for desc in &writable {
+                            if desc.length > 0 {
+                                match memory.pin_guest(desc.address, desc.length as usize) {
+                                    Ok(Some(pin)) => pins.push(pin),
+                                    Ok(None) => {}
+                                    Err(_) => {
+                                        self.needs_reset = true;
+                                        self.control_errors = self.control_errors.saturating_add(1);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if !self.needs_reset {
+                            self.needs_reset = s.failure().is_some();
+                        }
                         self.deferred = Some(lab::Deferred {
                             head,
                             writable,
                             response,
+                            _pins: pins,
                         });
+                        if let Some(flag) = &self.deferred_signal {
+                            flag.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                        readable.clear();
+                        self.scratch_readable = readable;
+                        request.clear();
+                        self.scratch_request = request;
                         break;
                     }
                 }
-                if response.is_empty() {
+                let count = if response.is_empty() {
                     0
                 } else {
                     match write_response(memory, &writable, &response) {
@@ -594,8 +798,15 @@ impl VirtioGpu {
                             0
                         }
                     }
-                }
+                };
+                request.clear();
+                self.scratch_request = request;
+                count
             };
+            readable.clear();
+            self.scratch_readable = readable;
+            writable.clear();
+            self.scratch_writable = writable;
             if self.control.add_used(memory, head, written).is_err() {
                 self.control_errors = self.control_errors.saturating_add(1);
                 self.needs_reset = true;
@@ -648,11 +859,40 @@ impl GpuGuestMemory for QueueMemory<'_> {
     }
 }
 
+impl Drop for VirtioGpu {
+    fn drop(&mut self) {
+        #[cfg(any(test, feature = "gpu-lab"))]
+        if self.lab_requests > 0 {
+            eprintln!(
+                "[gpu-lab] native_flush requests={} skipped={} handoffs={} pending={}",
+                self.lab_requests,
+                self.lab_skipped,
+                self.lab_presented,
+                self.lab_pending_fences()
+            );
+            eprintln!(
+                "[gpu-lab] prof flushes={} bytes_read={} readback_ms={:.3} convert_ms={:.3} present_ms={:.3} allocs={}",
+                self.lab_flushes,
+                self.lab_bytes_read,
+                self.lab_readback_us as f64 / 1000.0,
+                self.lab_convert_us as f64 / 1000.0,
+                self.lab_present_us as f64 / 1000.0,
+                self.lab_allocs
+            );
+        }
+    }
+}
+
 impl VirtioDevice for VirtioGpu {
     #[cfg(any(test, feature = "gpu-lab"))]
     fn shared_memory(&self, selector: u32) -> Option<(u64, u64)> {
-        use remu_gpu::experimental::aperture::{BASE, LENGTH};
-        (self.lab.is_some() && selector == 1).then_some((BASE, LENGTH))
+        use remu_gpu::experimental::aperture::{BASE, LENGTH, LIVE_LENGTH};
+        let length = if self.lab_advertise {
+            LIVE_LENGTH
+        } else {
+            LENGTH
+        };
+        (self.lab.is_some() && selector == 1).then_some((BASE, length))
     }
     fn device_id(&self) -> u32 {
         DEVICE_ID
@@ -816,10 +1056,26 @@ impl VirtioDevice for VirtioGpu {
         };
         let stats = self.gpu.stats();
         #[cfg(any(test, feature = "gpu-lab"))]
-        let trace = if self.lab_trace.is_empty() {
-            String::new()
-        } else {
-            format!(" lab_trace=[{}]", self.lab_trace.join(" | "))
+        #[cfg(any(test, feature = "gpu-lab"))]
+        let trace = {
+            let prof = if self.lab_flushes > 0 {
+                format!(
+                    " lab_prof=[flushes={} bytes_read={} readback_ms={:.3} convert_ms={:.3} present_ms={:.3} allocs={}]",
+                    self.lab_flushes,
+                    self.lab_bytes_read,
+                    self.lab_readback_us as f64 / 1000.0,
+                    self.lab_convert_us as f64 / 1000.0,
+                    self.lab_present_us as f64 / 1000.0,
+                    self.lab_allocs
+                )
+            } else {
+                String::new()
+            };
+            if self.lab_trace.is_empty() {
+                prof
+            } else {
+                format!("{prof} lab_trace=[{}]", self.lab_trace.join(" | "))
+            }
         };
         #[cfg(not(any(test, feature = "gpu-lab")))]
         let trace = "";
@@ -857,11 +1113,24 @@ impl VirtioDevice for VirtioGpu {
         #[cfg(any(test, feature = "gpu-lab"))]
         if let Some(session) = self.lab.as_mut() {
             self.deferred = None;
-            self.lab_two_d.clear();
+            if let Some(flag) = &self.deferred_signal {
+                flag.store(false, std::sync::atomic::Ordering::Release);
+            }
+            self.lab_scanout = None;
+            self.lab_pixels = Vec::new();
             session.reset();
             self.needs_reset = session.failure().is_some();
         }
         self.gpu.reset();
+        // Release guest backing pins only after native renderer backing and
+        // 2D resources have been reset/detached.
+        self.backing_pins.clear();
+        self.scratch_readable.clear();
+        self.scratch_readable.shrink_to(32);
+        self.scratch_writable.clear();
+        self.scratch_writable.shrink_to(32);
+        self.scratch_request.clear();
+        self.scratch_request.shrink_to(4096);
     }
 }
 
@@ -883,12 +1152,21 @@ mod tests {
 
     struct VecMemory {
         bytes: RefCell<Vec<u8>>,
+        registry: Option<remu_core::DmaRegistry>,
     }
 
     impl VecMemory {
         fn new(size: usize) -> Self {
             Self {
                 bytes: RefCell::new(vec![0; size]),
+                registry: None,
+            }
+        }
+
+        fn with_registry(size: usize, registry: remu_core::DmaRegistry) -> Self {
+            Self {
+                bytes: RefCell::new(vec![0; size]),
+                registry: Some(registry),
             }
         }
 
@@ -931,6 +1209,82 @@ mod tests {
             target.copy_from_slice(buffer);
             Ok(())
         }
+
+        fn pin_guest(&self, gpa: GuestAddress, len: usize) -> Result<Option<remu_core::DmaPin>> {
+            match &self.registry {
+                Some(reg) => reg.pin(gpa, len).map(Some),
+                None => Ok(None),
+            }
+        }
+    }
+
+    #[test]
+    fn backing_pins_protect_attached_resource_and_fail_closed() {
+        let registry = remu_core::DmaRegistry::default();
+        let mem = VecMemory::with_registry(MEMORY_SIZE, registry.clone());
+        let mut gpu = VirtioGpu::new(Box::new(TestDisplay::default()));
+
+        // RESOURCE_CREATE_2D: 2x2 B8G8R8A8 (16 bytes).
+        let mut create = vec![0u8; 40];
+        create[0..4]
+            .copy_from_slice(&remu_gpu::protocol_commands::RESOURCE_CREATE_2D.to_le_bytes());
+        create[24..28].copy_from_slice(&7u32.to_le_bytes());
+        create[28..32].copy_from_slice(&1u32.to_le_bytes());
+        create[32..36].copy_from_slice(&2u32.to_le_bytes());
+        create[36..40].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            &gpu.dispatch_control(&create, &mem, &[])[0..4],
+            &remu_gpu::protocol_responses::OK_NODATA.to_le_bytes()
+        );
+
+        // RESOURCE_ATTACH_BACKING: 1 segment at 0xA000, len 16.
+        let mut attach = vec![0u8; 48];
+        attach[0..4]
+            .copy_from_slice(&remu_gpu::protocol_commands::RESOURCE_ATTACH_BACKING.to_le_bytes());
+        attach[24..28].copy_from_slice(&7u32.to_le_bytes());
+        attach[28..32].copy_from_slice(&1u32.to_le_bytes());
+        attach[32..40].copy_from_slice(&0xA000u64.to_le_bytes());
+        attach[40..44].copy_from_slice(&16u32.to_le_bytes());
+        assert_eq!(
+            &gpu.dispatch_control(&attach, &mem, &[])[0..4],
+            &remu_gpu::protocol_responses::OK_NODATA.to_le_bytes()
+        );
+        assert_eq!(registry.active_pins(), 1);
+        assert!(registry
+            .try_begin_reclaim(GuestAddress::new(0xA000), 0x1000)
+            .is_err());
+
+        // RESOURCE_DETACH_BACKING releases the pin.
+        let mut detach = vec![0u8; 28];
+        detach[0..4]
+            .copy_from_slice(&remu_gpu::protocol_commands::RESOURCE_DETACH_BACKING.to_le_bytes());
+        detach[24..28].copy_from_slice(&7u32.to_le_bytes());
+        assert_eq!(
+            &gpu.dispatch_control(&detach, &mem, &[])[0..4],
+            &remu_gpu::protocol_responses::OK_NODATA.to_le_bytes()
+        );
+        assert_eq!(registry.active_pins(), 0);
+
+        // Overlapping reclaim causes RESOURCE_ATTACH_BACKING to fail closed.
+        let guard = registry
+            .try_begin_reclaim(GuestAddress::new(0xA000), 0x1000)
+            .unwrap();
+        assert_eq!(
+            &gpu.dispatch_control(&attach, &mem, &[])[0..4],
+            &remu_gpu::protocol_responses::ERR_INVALID_PARAMETER.to_le_bytes()
+        );
+        assert!(gpu.gpu.backing_ranges(7).unwrap().is_empty());
+        assert_eq!(registry.active_pins(), 0);
+        drop(guard);
+
+        // Re-attach then reset clears pins.
+        assert_eq!(
+            &gpu.dispatch_control(&attach, &mem, &[])[0..4],
+            &remu_gpu::protocol_responses::OK_NODATA.to_le_bytes()
+        );
+        assert_eq!(registry.active_pins(), 1);
+        gpu.reset();
+        assert_eq!(registry.active_pins(), 0);
     }
 
     struct Harness {
@@ -978,11 +1332,12 @@ mod tests {
             self.memory.write(REQUEST, request);
             self.descriptor(0, REQUEST, request.len() as u32, false, 1);
             self.descriptor(1, RESPONSE, response_length, true, 0xFFFF);
-            let mut ring = [0u8; 8];
-            ring[0..2].copy_from_slice(&0u16.to_le_bytes()); // flags
-            ring[2..4].copy_from_slice(&(self.avail + 1).to_le_bytes()); // idx
-            ring[4..6].copy_from_slice(&0u16.to_le_bytes()); // ring[0] = head
-            self.memory.write(AVAIL, &ring);
+            self.memory.write(
+                AVAIL + 4 + 2 * u64::from(self.avail % 8),
+                &0u16.to_le_bytes(),
+            );
+            self.memory
+                .write(AVAIL + 2, &self.avail.wrapping_add(1).to_le_bytes());
             self.avail = self.avail.wrapping_add(1);
             assert!(self
                 .gpu
@@ -1009,6 +1364,10 @@ mod tests {
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(payload);
         out
+    }
+
+    fn put_u32(v: &mut [u8], off: usize, val: u32) {
+        v[off..off + 4].copy_from_slice(&val.to_le_bytes());
     }
 
     #[test]
@@ -1203,5 +1562,192 @@ mod tests {
         assert!(diagnostics.contains("guest_gles_accel=no"), "{diagnostics}");
         assert!(diagnostics.contains("virgl_advertised=no"), "{diagnostics}");
         assert!(diagnostics.contains("transfers=0"), "{diagnostics}");
+    }
+
+    #[test]
+    fn scanout_switch_revalidates_damage_and_retired_ids() {
+        let mut h = Harness::new();
+        h.gpu.install_lab_session(live_lab_session(), true);
+        let mut check = |cmd: Vec<u8>, code: u32| {
+            let resp = h.submit(&cmd, 24);
+            assert_eq!(resp[..4], code.to_le_bytes());
+            assert_eq!(h.used_index(), h.avail);
+        };
+        check(ctx_create_cmd(6), 0x1100);
+        check(create_cmd(0, 42), 0x1100);
+        check(create_cmd(0, 43), 0x1100);
+        check(attach_cmd(6, 42), 0x1100);
+        check(attach_cmd(6, 43), 0x1100);
+        check(flush_cmd(0, 42), 0x1100);
+        check(set_scanout_cmd(0, 42), 0x1100);
+        check(flush_cmd(0, 0), 0x1203);
+        check(flush_cmd(0, 99), 0x1203);
+        let mut bad = flush_cmd(0, 43);
+        put_u32(&mut bad, 24, u32::MAX);
+        check(bad, 0x1205);
+        check(flush_cmd(0, 43), 0x1100);
+        check(set_scanout_cmd(0, 43), 0x1100);
+        check(flush_cmd(0, 42), 0x1100);
+        check(flush_cmd(0, 43), 0x1100);
+        check(header(0x102, &43u64.to_le_bytes()), 0x1100);
+        check(flush_cmd(0, 43), 0x1203);
+        assert_eq!((h.gpu.lab_flushes, h.gpu.lab_skipped), (1, 3));
+        h.gpu.reset();
+        assert!(h.gpu.lab_scanout.is_none() && h.gpu.lab_pixels.is_empty());
+    }
+
+    fn attach_cmd(ctx: u32, id: u32) -> Vec<u8> {
+        let mut cmd = header(0x202, &u64::from(id).to_le_bytes());
+        put_u32(&mut cmd, 16, ctx);
+        cmd
+    }
+    fn live_lab_session() -> remu_gpu::experimental::Gpu3d {
+        let mut session = lab::mock_session();
+        session
+            .select_lab_features(
+                remu_gpu::experimental::VIRGL
+                    | remu_gpu::experimental::CONTEXT_INIT
+                    | remu_gpu::experimental::RESOURCE_BLOB,
+            )
+            .unwrap();
+        session
+    }
+
+    fn ctx_create_cmd(ctx: u32) -> Vec<u8> {
+        let mut cmd = header(0x200, &[0; 72]);
+        put_u32(&mut cmd, 16, ctx);
+        cmd[32..36].copy_from_slice(b"remu");
+        put_u32(&mut cmd, 24, 4); // nlen
+        put_u32(&mut cmd, 28, 3); // context_init
+        cmd
+    }
+
+    fn create_cmd(ctx: u32, res_id: u32) -> Vec<u8> {
+        let mut cmd = header(0x204, &[0; 48]);
+        put_u32(&mut cmd, 16, ctx);
+        put_u32(&mut cmd, 24, res_id); // resource_id
+        put_u32(&mut cmd, 28, 2); // PIPE_TEXTURE_2D
+        put_u32(&mut cmd, 32, 67); // R8G8B8A8_UNORM
+        put_u32(&mut cmd, 36, 0x5014_000A); // bind
+        put_u32(&mut cmd, 40, 2); // width
+        put_u32(&mut cmd, 44, 2); // height
+        put_u32(&mut cmd, 48, 1); // depth
+        put_u32(&mut cmd, 52, 1); // array_size
+        put_u32(&mut cmd, 56, 0); // last_level
+        put_u32(&mut cmd, 60, 0); // nr_samples
+        put_u32(&mut cmd, 64, 0); // flags
+        put_u32(&mut cmd, 68, 0); // padding
+        cmd
+    }
+
+    fn set_scanout_cmd(scanout_id: u32, res_id: u32) -> Vec<u8> {
+        let mut cmd = header(0x103, &[0; 24]);
+        put_u32(&mut cmd, 24, 0); // rect.x
+        put_u32(&mut cmd, 28, 0); // rect.y
+        put_u32(&mut cmd, 32, 2); // rect.width
+        put_u32(&mut cmd, 36, 2); // rect.height
+        put_u32(&mut cmd, 40, scanout_id);
+        put_u32(&mut cmd, 44, res_id);
+        cmd
+    }
+
+    fn flush_cmd(ctx: u32, res_id: u32) -> Vec<u8> {
+        let mut cmd = header(0x104, &[0; 24]);
+        put_u32(&mut cmd, 16, ctx);
+        put_u32(&mut cmd, 24, 0); // rect.x
+        put_u32(&mut cmd, 28, 0); // rect.y
+        put_u32(&mut cmd, 32, 2); // rect.width
+        put_u32(&mut cmd, 36, 2); // rect.height
+        put_u32(&mut cmd, 40, res_id); // resource_id
+        put_u32(&mut cmd, 44, 0); // padding
+        cmd
+    }
+
+    #[test]
+    fn flush_to_non_scanout_resource_is_skipped() {
+        let mut harness = Harness::new();
+        harness.gpu.install_lab_session(live_lab_session(), true);
+        // Create context 6 → host ID allocated from 0x1_0000
+        let resp = harness.submit(&ctx_create_cmd(6), 96);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+
+        // Create texture resource 42 as guest ID (used directly as host ID in live mode)
+        let resp = harness.submit(&create_cmd(0, 42), 72);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+
+        assert_eq!(
+            harness.submit(&attach_cmd(6, 42), 24)[..4],
+            0x1100u32.to_le_bytes()
+        );
+        // Bind resource 42 to scanout 0
+        let resp = harness.submit(&set_scanout_cmd(0, 42), 48);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+
+        assert_eq!(
+            harness.submit(&create_cmd(0, 99), 24)[..4],
+            0x1100_u32.to_le_bytes()
+        );
+        // Flush a non-scanout resource (99) — should skip readback, return OK_NODATA
+        let before_flushes = harness.gpu.lab_flushes;
+        let resp = harness.submit(&flush_cmd(0, 99), 48);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+        assert_eq!(
+            harness.gpu.lab_flushes, before_flushes,
+            "non-scanout flush should not increment flush count"
+        );
+    }
+
+    #[test]
+    fn flush_to_active_scanout_is_read_back() {
+        let mut harness = Harness::new();
+        harness.gpu.install_lab_session(live_lab_session(), true);
+        // Create context 6 → host ID allocated from 0x1_0000
+        let resp = harness.submit(&ctx_create_cmd(6), 96);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+
+        // Create texture resource 42 as guest ID
+        let resp = harness.submit(&create_cmd(0, 42), 72);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+
+        assert_eq!(
+            harness.submit(&attach_cmd(6, 42), 24)[..4],
+            0x1100u32.to_le_bytes()
+        );
+        // Bind resource 42 to scanout 0
+        let resp = harness.submit(&set_scanout_cmd(0, 42), 48);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+
+        // Flush the active scanout resource — should proceed with readback
+        let before_flushes = harness.gpu.lab_flushes;
+        let resp = harness.submit(&flush_cmd(0, 42), 48);
+        assert_eq!(
+            u32::from_le_bytes(resp[0..4].try_into().unwrap()),
+            0x1100u32
+        );
+        assert!(
+            harness.gpu.lab_flushes > before_flushes,
+            "scanout flush should increment flush count"
+        );
     }
 }

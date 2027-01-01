@@ -1,0 +1,15 @@
+id = "d2"
+name = "D2 (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.d2]
+label = "D2 SVG"
+command = "rstudio-devtools d2 {project}"
+requires = ["project"]
+
+[contributes.run.d2]
+label = "D2 SVG"
+command = "rstudio-devtools d2 {project}"
+requires = ["project"]

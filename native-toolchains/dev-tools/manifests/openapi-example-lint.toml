@@ -1,0 +1,15 @@
+id = "openapi-example-lint"
+name = "OpenAPI Examples Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.openapi-example-lint]
+label = "OpenAPI Examples"
+command = "rstudio-devtools openapi-example-lint {project}"
+requires = ["project"]
+
+[contributes.run.openapi-example-lint]
+label = "OpenAPI Examples"
+command = "rstudio-devtools openapi-example-lint {project}"
+requires = ["project"]

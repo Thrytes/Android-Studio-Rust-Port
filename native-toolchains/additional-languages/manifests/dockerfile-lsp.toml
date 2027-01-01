@@ -1,0 +1,16 @@
+id = "dockerfile-lsp"
+name = "Dockerfile"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+dockerfile = "dockerfile"
+
+[contributes.lsp.dockerfile]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.dockerfile]
+keywords = ["FROM", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL", "AS"]
+comment = "hash"

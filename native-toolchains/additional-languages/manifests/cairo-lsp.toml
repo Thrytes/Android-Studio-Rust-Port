@@ -1,0 +1,16 @@
+id = "cairo-lsp"
+name = "Cairo"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+cairo = "cairo"
+
+[contributes.lsp.cairo]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.cairo]
+keywords = ["mod", "use", "fn", "struct", "enum", "trait", "impl", "const", "let", "mut", "pub", "return", "if", "else", "match", "for", "while", "loop", "in", "as", "ref", "felt252", "u32", "u64", "u128", "bool"]
+comment = "slash"

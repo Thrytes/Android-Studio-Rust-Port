@@ -1,0 +1,15 @@
+id = "chktex"
+name = "ChkTeX"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.chktex]
+label = "ChkTeX"
+command = "rstudio-devtools chktex {project}"
+requires = ["project"]
+
+[contributes.run.chktex]
+label = "ChkTeX"
+command = "rstudio-devtools chktex {project}"
+requires = ["project"]

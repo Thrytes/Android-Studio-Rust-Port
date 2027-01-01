@@ -1,0 +1,15 @@
+id = "adaptive-icon-lint"
+name = "Adaptive Icon Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.adaptive-icon-lint]
+label = "Adaptive Icon"
+command = "rstudio-devtools adaptive-icon-lint {project}"
+requires = ["project"]
+
+[contributes.run.adaptive-icon-lint]
+label = "Adaptive Icon"
+command = "rstudio-devtools adaptive-icon-lint {project}"
+requires = ["project"]

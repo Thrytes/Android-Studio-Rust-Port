@@ -1,0 +1,16 @@
+id = "odin-lsp"
+name = "Odin"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+odin = "odin"
+
+[contributes.lsp.odin]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.odin]
+keywords = ["package", "import", "foreign", "proc", "struct", "enum", "union", "bit_set", "const", "var", "when", "if", "else", "for", "switch", "case", "return", "defer", "using", "distinct", "cast", "true", "false", "nil"]
+comment = "slash"

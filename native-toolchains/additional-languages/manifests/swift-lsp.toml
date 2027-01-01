@@ -1,0 +1,16 @@
+id = "swift-lsp"
+name = "Swift"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+swift = "swift"
+
+[contributes.lsp.swift]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.swift]
+keywords = ["import", "struct", "class", "enum", "protocol", "extension", "func", "init", "deinit", "var", "let", "typealias", "actor", "guard", "if", "else", "switch", "case", "for", "in", "while", "repeat", "return", "throws", "async", "await", "public", "private", "internal", "fileprivate", "static", "final", "override", "mutating", "true", "false", "nil"]
+comment = "slash"

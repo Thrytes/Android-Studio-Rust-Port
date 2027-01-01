@@ -18,5 +18,9 @@ remu-virtio.workspace = true
 remu-gpu.workspace = true
 remu-boot.workspace = true
 
+[dev-dependencies]
+# Boot layout assertions compare the private aperture and machine constants.
+remu-gpu = { workspace = true, features = ["gpu-lab"] }
+
 [lints]
 workspace = true

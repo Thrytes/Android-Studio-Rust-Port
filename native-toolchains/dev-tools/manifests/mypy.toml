@@ -1,0 +1,15 @@
+id = "mypy"
+name = "mypy"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.mypy]
+label = "mypy"
+command = "rstudio-devtools mypy {project}"
+requires = ["project"]
+
+[contributes.run.mypy]
+label = "mypy"
+command = "rstudio-devtools mypy {project}"
+requires = ["project"]

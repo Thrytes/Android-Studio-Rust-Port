@@ -1,0 +1,15 @@
+id = "luacheck"
+name = "Luacheck"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.luacheck]
+label = "Luacheck"
+command = "rstudio-devtools luacheck {project}"
+requires = ["project"]
+
+[contributes.run.luacheck]
+label = "Luacheck"
+command = "rstudio-devtools luacheck {project}"
+requires = ["project"]

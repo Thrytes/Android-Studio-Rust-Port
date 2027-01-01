@@ -1,0 +1,15 @@
+id = "alex"
+name = "Alex"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.alex]
+label = "Alex"
+command = "rstudio-devtools alex {project}"
+requires = ["project"]
+
+[contributes.run.alex]
+label = "Alex"
+command = "rstudio-devtools alex {project}"
+requires = ["project"]

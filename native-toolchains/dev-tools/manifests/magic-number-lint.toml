@@ -1,0 +1,15 @@
+id = "magic-number-lint"
+name = "Magic Number Finder"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.magic-number-lint]
+label = "Magic Numbers"
+command = "rstudio-devtools magic-number-lint {project}"
+requires = ["project"]
+
+[contributes.run.magic-number-lint]
+label = "Magic Numbers"
+command = "rstudio-devtools magic-number-lint {project}"
+requires = ["project"]

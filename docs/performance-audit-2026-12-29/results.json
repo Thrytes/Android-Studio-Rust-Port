@@ -1,0 +1,6155 @@
+{
+ "started": "2026-12-29 21:49:14",
+ "sections": {
+  "env": {
+   "os": "Windows-11-10.0.26300-SP0",
+   "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+   "logical_cpus": 12,
+   "ram_gb": 15.3,
+   "mem_load_pct": 70,
+   "binaries": {
+    "rust-studio": {
+     "path": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\target\\release\\rust-studio.exe",
+     "bytes": 26644480,
+     "mtime": "2026-12-29 21:23:04",
+     "sha256_16": "6e1306f56b687a58"
+    },
+    "rstudio": {
+     "path": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\target\\release\\rstudio.exe",
+     "bytes": 6561792,
+     "mtime": "2026-12-29 21:38:33",
+     "sha256_16": "b730c893b6ce47fb"
+    },
+    "remu": {
+     "path": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\remu\\target\\release\\remu.exe",
+     "bytes": 2110976,
+     "mtime": "2026-12-29 21:06:48",
+     "sha256_16": "3b5cff5fb196f1da"
+    },
+    "android-studio": {
+     "path": "D:\\MISC INSTALLS\\Android Studio\\bin\\studio64.exe",
+     "bytes": 710296,
+     "mtime": "2026-11-20 15:26:08",
+     "sha256_16": "f62b29418d9fbebb"
+    }
+   },
+   "newest_src": [
+    {
+     "path": "src\\mcp\\tools_plugin.rs",
+     "mtime": "2026-12-29 21:26:28"
+    },
+    {
+     "path": "src\\mcp\\tools_language.rs",
+     "mtime": "2026-12-29 21:21:45"
+    },
+    {
+     "path": "src\\mcp\\state.rs",
+     "mtime": "2026-12-29 21:21:45"
+    }
+   ],
+   "android_studio_exists": true,
+   "which_kotlin-language-server": null,
+   "which_jdtls": null,
+   "which_clangd": null,
+   "which_gradle": null,
+   "which_java": "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot\\bin\\java.EXE",
+   "which_node": "C:\\Program Files\\nodejs\\node.EXE",
+   "which_vscode-json-language-server": null,
+   "which_yaml-language-server": null,
+   "build_prop": [
+    "ro.build.id=CE2A.260420.051.A2",
+    "ro.build.version.release=17",
+    "ro.build.version.release_or_codename=17",
+    "ro.build.version.release_or_preview_display=17",
+    "ro.build.type=user"
+   ],
+   "emulator_version": [
+    " CPU emulator (www.qemu.org)."
+   ],
+   "avds": "Pixel_10a\nPixel_API\n",
+   "avd_Pixel_API": [
+    "abi.type = x86_64",
+    "hw.device.name = pixel_10a",
+    "hw.ramSize = 3300",
+    "image.sysdir.1 = C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\system-images\\android-37.0\\google_apis_playstore\\x86_64"
+   ],
+   "avd_Pixel_10a": [
+    "PlayStore.enabled=true",
+    "abi.type=x86_64",
+    "hw.device.name=pixel_10a",
+    "hw.ramSize=2048",
+    "image.sysdir.1=system-images\\android-37.0\\google_apis_playstore\\x86_64\\"
+   ],
+   "_secs": 0.45
+  },
+  "gui": {
+   "runs": [
+    {
+     "label": "cold1",
+     "pid": 25168,
+     "window_ms": 52.3,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 92.13,
+      "ws_mb": 92.86,
+      "peak_ws_mb": 92.86,
+      "tree": {
+       "priv_mb": 92.13,
+       "ws_mb": 92.86,
+       "procs": [
+        {
+         "pid": 25168,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 92.13,
+         "ws_mb": 92.86,
+         "peak_ws_mb": 98.17,
+         "cpu_s": 0.5
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "cold2",
+     "pid": 4636,
+     "window_ms": 52.0,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 98.92,
+      "ws_mb": 90.52,
+      "peak_ws_mb": 90.52,
+      "tree": {
+       "priv_mb": 98.92,
+       "ws_mb": 90.52,
+       "procs": [
+        {
+         "pid": 4636,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 98.92,
+         "ws_mb": 90.52,
+         "peak_ws_mb": 95.67,
+         "cpu_s": 0.359
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "cold3",
+     "pid": 10908,
+     "window_ms": 51.8,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 99.02,
+      "ws_mb": 90.87,
+      "peak_ws_mb": 90.87,
+      "tree": {
+       "priv_mb": 99.02,
+       "ws_mb": 90.87,
+       "procs": [
+        {
+         "pid": 10908,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 99.02,
+         "ws_mb": 90.87,
+         "peak_ws_mb": 95.75,
+         "cpu_s": 0.297
+        }
+       ]
+      }
+     },
+     "exited": true
+    },
+    {
+     "label": "with_project_arg",
+     "pid": 23396,
+     "window_ms": 51.2,
+     "alive": true,
+     "idle": {
+      "idle_cpu_pct_total_capacity": 0.0,
+      "idle_cpu_pct_one_core": 0.0,
+      "priv_mb": 100.67,
+      "ws_mb": 92.27,
+      "peak_ws_mb": 92.27,
+      "tree": {
+       "priv_mb": 100.67,
+       "ws_mb": 92.27,
+       "procs": [
+        {
+         "pid": 23396,
+         "name": "rust-studio.exe",
+         "threads": 14,
+         "priv_mb": 100.67,
+         "ws_mb": 92.27,
+         "peak_ws_mb": 97.23,
+         "cpu_s": 0.359
+        }
+       ]
+      }
+     },
+     "exited": true
+    }
+   ],
+   "_secs": 32.78
+  },
+  "mcp": {
+   "startup_ms": 5.9,
+   "calls": {
+    "workspace_open": {
+     "samples_ms": [
+      5.9,
+      0.6,
+      0.5
+     ],
+     "last": {
+      "ms": 0.5,
+      "resp": {
+       "id": 5,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "workspace ws1 opened: C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project (android-gradle)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "created": false,
+         "document_count": 0,
+         "documents": [],
+         "kind": "android-gradle",
+         "live_session": false,
+         "project": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+         "root": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "workspace_status": {
+     "samples_ms": [
+      0.4,
+      0.4,
+      0.5
+     ],
+     "last": {
+      "ms": 0.5,
+      "resp": {
+       "id": 8,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "workspace ws1: C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project (android-gradle)\ndocuments: 0 open, 0 unsaved, 0 live\ngradle model: not synced\njobs: 0 listed, 0 running\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "dirty_documents": 0,
+         "document_count": 0,
+         "documents": [],
+         "file_cache_entries": null,
+         "jobs": [],
+         "kind": "android-gradle",
+         "live_session": null,
+         "opened_ms": 1798561193933,
+         "project": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+         "root": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+         "running_jobs": 0,
+         "sync_ms": null,
+         "synced": false,
+         "variants": null,
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "read_source": {
+     "samples_ms": [
+      5.4,
+      0.5,
+      0.6
+     ],
+     "last": {
+      "ms": 0.6,
+      "resp": {
+       "id": 11,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Widget.kt:4 (lines 3-5 of 5)\n3: class Widget {\n4:     fun render() = \"hi\"\n5: }\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "end_line": 5,
+         "line": 4,
+         "lines": [
+          {
+           "line": 3,
+           "text": "class Widget {"
+          },
+          {
+           "line": 4,
+           "text": "    fun render() = \"hi\""
+          },
+          {
+           "line": 5,
+           "text": "}"
+          }
+         ],
+         "path": "app/src/main/java/demo/Widget.kt",
+         "source": "disk-or-buffer",
+         "start_line": 3,
+         "total_lines": 5
+        }
+       }
+      }
+     }
+    },
+    "document_symbols": {
+     "samples_ms": [
+      0.7,
+      0.6,
+      0.6
+     ],
+     "last": {
+      "ms": 0.6,
+      "resp": {
+       "id": 14,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "C Widget (line 3)\n  M render() (line 4)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "count": 2,
+         "path": "app/src/main/java/demo/Widget.kt",
+         "source": "structure",
+         "symbols": [
+          {
+           "depth": 0,
+           "kind": "class",
+           "line": 3,
+           "name": "Widget"
+          },
+          {
+           "depth": 1,
+           "kind": "method",
+           "line": 4,
+           "name": "render()"
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    "find_symbol": {
+     "samples_ms": [
+      13.4,
+      1.3,
+      1.0
+     ],
+     "last": {
+      "ms": 1.0,
+      "resp": {
+       "id": 17,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "Widget [class] C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt:3\nrender [fun] C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt:4\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "matches": [
+          {
+           "kind": "class",
+           "line": 3,
+           "name": "Widget",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt"
+          },
+          {
+           "kind": "fun",
+           "line": 4,
+           "name": "render",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt"
+          }
+         ],
+         "query": "Widget",
+         "source": "project_index",
+         "total": 2,
+         "truncated": false
+        }
+       }
+      }
+     }
+    },
+    "workspace_symbols": {
+     "samples_ms": [
+      1.1,
+      1.0,
+      1.0
+     ],
+     "last": {
+      "ms": 1.0,
+      "resp": {
+       "id": 20,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "Widget [class] C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt:3\nrender [fun] C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt:4\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "query": "Widget",
+         "source": "project_index",
+         "symbols": [
+          {
+           "kind": "class",
+           "line": 3,
+           "name": "Widget",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt"
+          },
+          {
+           "kind": "fun",
+           "line": 4,
+           "name": "render",
+           "path": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt"
+          }
+         ],
+         "total": 2,
+         "truncated": false
+        }
+       }
+      }
+     }
+    },
+    "find_in_files": {
+     "samples_ms": [
+      11.1,
+      2.3,
+      2.3
+     ],
+     "last": {
+      "ms": 2.3,
+      "resp": {
+       "id": 23,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Widget.kt:3:7: class Widget {\n1 match(es) in 1 file(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "case_sensitive": false,
+         "files": [
+          {
+           "matches": [
+            {
+             "column": 7,
+             "length": 6,
+             "line": 3,
+             "preview": "class Widget {"
+            }
+           ],
+           "path": "app/src/main/java/demo/Widget.kt"
+          }
+         ],
+         "query": "Widget",
+         "total_matches": 1,
+         "truncated": false,
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "search_files": {
+     "samples_ms": [
+      1.0,
+      0.2,
+      0.2
+     ],
+     "last": {
+      "ms": 0.2,
+      "resp": {
+       "id": 26,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Widget.kt\n1 file(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "count": 1,
+         "files": [
+          "app/src/main/java/demo/Widget.kt"
+         ],
+         "truncated": false,
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "get_diagnostics": {
+     "samples_ms": [
+      6.0,
+      5.2,
+      6.6
+     ],
+     "last": {
+      "ms": 6.6,
+      "resp": {
+       "id": 29,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "app/src/main/java/demo/Smelly.kt:1:1: info [inspection:trailing-whitespace] Trailing whitespace\napp/src/main/java/demo/Smelly.kt:1:1: info [rstudio-inspection] Trailing whitespace\napp/src/main/java/demo/Smelly.kt:2:1: hint [inspection:todo-comment] TODO marker\napp/src/main/java/demo/Smelly.kt:2:1: hint [rstudio-inspection] TODO marker\n4 diagnostic(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "approximate": true,
+         "available": true,
+         "count": 4,
+         "diagnostics": [
+          {
+           "column": 1,
+           "end_column": 18,
+           "end_line": 1,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 1,
+           "message": "Trailing whitespace",
+           "severity": "info",
+           "source": "inspection:trailing-whitespace"
+          },
+          {
+           "column": 1,
+           "end_column": 18,
+           "end_line": 1,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 1,
+           "message": "Trailing whitespace",
+           "severity": "info",
+           "source": "rstudio-inspection"
+          },
+          {
+           "column": 1,
+           "end_column": 19,
+           "end_line": 2,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 2,
+           "message": "TODO marker",
+           "severity": "hint",
+           "source": "inspection:todo-comment"
+          },
+          {
+           "column": 1,
+           "end_column": 19,
+           "end_line": 2,
+           "file": "app/src/main/java/demo/Smelly.kt",
+           "line": 2,
+           "message": "TODO marker",
+           "severity": "hint",
+           "source": "rstudio-inspection"
+          }
+         ],
+         "lsp": {
+          "available": false,
+          "diagnostic_count": 0,
+          "language": null,
+          "published": false,
+          "reason": "kotlin-lsp not found; set RUSTUDIO_KOTLIN_LSP to the server binary or install directory"
+         },
+         "path": "app/src/main/java/demo/Smelly.kt"
+        }
+       }
+      }
+     }
+    },
+    "format_document_json": {
+     "samples_ms": [
+      2.9,
+      6.8,
+      1.8
+     ],
+     "last": {
+      "ms": 1.8,
+      "resp": {
+       "id": 32,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "data.json is already formatted (jsonformat)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "available": true,
+         "bytes_after": 64,
+         "bytes_before": 64,
+         "changed": false,
+         "formatter": "jsonformat",
+         "lsp_note": null,
+         "path": "data.json",
+         "source": "builtin",
+         "updated_document": null,
+         "written_file": false
+        }
+       }
+      }
+     }
+    },
+    "editor_open": {
+     "samples_ms": [
+      1.0,
+      0.6,
+      0.6
+     ],
+     "last": {
+      "ms": 0.6,
+      "resp": {
+       "id": 35,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "opened document doc1 (app/src/main/java/demo/Widget.kt), version 0, 5 line(s)\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "created": true,
+         "document": {
+          "absolute_path": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project/app/src/main/java/demo/Widget.kt",
+          "dirty": false,
+          "document_id": "doc1",
+          "encoding": "UTF-8",
+          "language": "kotlin",
+          "line_count": 5,
+          "live": false,
+          "path": "app/src/main/java/demo/Widget.kt",
+          "version": 0
+         },
+         "workspace": "ws1"
+        }
+       }
+      }
+     }
+    },
+    "device_list": {
+     "samples_ms": [
+      52.1,
+      40.5,
+      40.5
+     ],
+     "last": {
+      "ms": 40.5,
+      "resp": {
+       "id": 38,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "0 device(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "adb": "C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+         "available": true,
+         "awaiting_approval": [],
+         "count": 0,
+         "devices": []
+        }
+       }
+      }
+     }
+    },
+    "emulator_list": {
+     "samples_ms": [
+      100.4,
+      91.6,
+      96.9
+     ],
+     "last": {
+      "ms": 96.9,
+      "resp": {
+       "id": 41,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "2 AVD(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe (home C:/Users/ADMIN/.android/avd)\nPixel_10a\nPixel_API\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "available": true,
+         "avd_home": "C:/Users/ADMIN/.android/avd",
+         "avds": [
+          {
+           "abi": "x86_64",
+           "device": "pixel_10a",
+           "name": "Pixel_10a",
+           "path": "C:/Users/ADMIN/.android/avd/Pixel_10a.avd",
+           "ram_mb": 2048,
+           "running": false,
+           "running_serial": null,
+           "target": "android-37.0"
+          },
+          {
+           "abi": "x86_64",
+           "device": "pixel_10a",
+           "name": "Pixel_API",
+           "path": "C:/Users/ADMIN/.android/avd/Pixel_API.avd",
+           "ram_mb": 3300,
+           "running": false,
+           "running_serial": null,
+           "target": ""
+          }
+         ],
+         "count": 2,
+         "emulator": "C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe"
+        }
+       }
+      }
+     }
+    },
+    "job_list": {
+     "samples_ms": [
+      0.3,
+      0.2,
+      0.2
+     ],
+     "last": {
+      "ms": 0.2,
+      "resp": {
+       "id": 44,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "no jobs\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "count": 0,
+         "jobs": [],
+         "running": 0
+        }
+       }
+      }
+     }
+    },
+    "list_plugins": {
+     "samples_ms": [
+      1.2,
+      1.0,
+      1.3
+     ],
+     "last": {
+      "ms": 1.3,
+      "resp": {
+       "id": 47,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "plugin directory: C:\\Users\\ADMIN\\AppData\\Roaming\\RustStudio\\plugins\ninstalled: 1 plugin(s): 1 enabled, 0 disabled\ndart-flutter 0.1.0 enabled\nregistry: 1 plugin(s), 1 server(s), 0 error(s)\nplugin dart-flutter - Dart & Flutter 0.1.0 (enabled):\n  lsp dart: dart language-server --protocol=lsp\n  dap dart: flutter debug-adapter\n  run flutter (\"Flutter Run\") requires [device]: flutter run -d {device}\n  template flutter_app (\"Flutter App\"): flutter create --org {org} {name}\n  toolwindow devtools (\"Flutter DevTools\") requires [vm_service]: dart devtools --no-launch-browser --machine {vm_service}\n  toolwindow pub_get (\"Flutter Pub Get\") requires [project]: flutter pub get\n  toolwindow pub_upgrade (\"Flutter Pub Upgrade\") requires [project]: flutter pub upgrade\n  toolwindow analyze (\"Flutter Analyze\") requires [project]: flutter analyze\n  toolwindow doctor (\"Flutter Doctor\"): flutter doctor\n  filetype .dart -> dart\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "installed": [
+          {
+           "api": 305,
+           "capabilities": [
+            "spawn",
+            "project-read",
+            "project-write"
+           ],
+           "contributions": {
+            "commands": 0,
+            "dap": [
+             {
+              "command": "flutter debug-adapter",
+              "language": "dart"
+             }
+            ],
+            "filetypes": 1,
+            "lsp": [
+             {
+              "command": "dart language-server --protocol=lsp",
+              "language": "dart"
+             }
+            ],
+            "runs": [
+             {
+              "command": "flutter run -d {device}",
+              "key": "flutter",
+              "label": "Flutter Run",
+              "requires": [
+               "device"
+              ]
+             }
+            ],
+            "templates": 1,
+            "toolwindows": 5
+           },
+           "dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins/dart-flutter",
+           "enabled": true,
+           "id": "dart-flutter",
+           "name": "Dart & Flutter",
+           "version": "0.1.0"
+          }
+         ],
+         "installed_count": 1,
+         "plugins_dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins",
+         "registry": "1 plugin(s), 1 server(s), 0 error(s)",
+         "registry_errors": []
+        }
+       }
+      }
+     }
+    },
+    "get_capabilities": {
+     "samples_ms": [
+      3.4,
+      3.2,
+      3.0
+     ],
+     "last": {
+      "ms": 3.0,
+      "resp": {
+       "id": 50,
+       "jsonrpc": "2.0",
+       "result": {
+        "content": [
+         {
+          "text": "mode: headless\nlive IDE editing: unavailable (read-only snapshot support)\ntools: 87 (7 categories)\nprotocol versions: 2025-06-18, 2025-03-26, 2024-11-05\nadb: available\nemulator: available\n",
+          "type": "text"
+         }
+        ],
+        "isError": false,
+        "structuredContent": {
+         "categories": {
+          "build_jobs": {
+           "available": true,
+           "background_jobs": true,
+           "requires": "a project with gradlew.bat / gradlew and a working JDK for real builds",
+           "tools": [
+            "gradle_list_tasks",
+            "gradle_get_model",
+            "gradle_sync",
+            "gradle_run_task",
+            "build_project",
+            "clean_project",
+            "run_tests",
+            "get_test_results",
+            "get_build_diagnostics",
+            "job_get_status",
+            "job_get_output",
+            "job_cancel",
+            "job_list"
+           ]
+          },
+          "debugger": {
+           "available": true,
+           "requires": "adb, a debuggable app on a device/emulator, or an explicit JDWP TCP address",
+           "tools": [
+            "debug_start",
+            "debug_attach",
+            "debug_status",
+            "debug_stop",
+            "debug_set_breakpoint",
+            "debug_remove_breakpoint",
+            "debug_continue",
+            "debug_pause",
+            "debug_step_over",
+            "debug_step_into",
+            "debug_step_out",
+            "debug_get_stack",
+            "debug_get_variables"
+           ],
+           "unavailable_reason": null
+          },
+          "devices_emulator": {
+           "adb_found": "C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+           "adb_unavailable_reason": null,
+           "available": true,
+           "emulator_available": true,
+           "emulator_unavailable_reason": null,
+           "tools": [
+            "device_list",
+            "device_get_info",
+            "emulator_list",
+            "emulator_start",
+            "emulator_stop",
+            "app_install",
+            "app_launch",
+            "app_stop",
+            "logcat_start",
+            "logcat_read",
+            "logcat_stop"
+           ]
+          },
+          "files_editor": {
+           "available": true,
+           "mode": "headless and live-session aware (live buffers are read-only unless force is used for matching disk edits)",
+           "tools": [
+            "read_source",
+            "write_source",
+            "create_file",
+            "apply_text_edits",
+            "rename_file",
+            "delete_file",
+            "search_files",
+            "find_in_files",
+            "inspect_problems",
+            "editor_list_documents",
+            "editor_open_document",
+            "editor_get_document",
+            "editor_save_document",
+            "editor_close_document",
+            "editor_get_selection",
+            "editor_apply_edit",
+            "run_command"
+           ]
+          },
+          "language": {
+           "available": true,
+           "lsp_backed": "get_hover, go_to_definition, find_references, get_completions, get_code_actions, apply_code_action, rename_symbol, format_document start a language server lazily; if unavailable they return available:false or an explicit approximate fallback",
+           "native_analysis": "project index, structure parser, inspections and type hierarchy are always available (marked approximate where applicable)",
+           "tools": [
+            "find_symbol",
+            "document_symbols",
+            "workspace_symbols",
+            "get_diagnostics",
+            "get_hover",
+            "go_to_definition",
+            "find_references",
+            "get_completions",
+            "get_code_actions",
+            "apply_code_action",
+            "rename_symbol",
+            "format_document",
+            "type_hierarchy",
+            "change_impact"
+           ]
+          },
+          "plugins": {
+           "available": true,
+           "tools": [
+            "list_plugins",
+            "plugin_catalog",
+            "search_plugins",
+            "install_plugin",
+            "set_plugin_enabled",
+            "plugin_get_status",
+            "plugin_verify",
+            "plugin_reload",
+            "plugin_list_commands",
+            "run_plugin"
+           ]
+          },
+          "workspace": {
+           "available": true,
+           "mode": "headless and live-session aware",
+           "tools": [
+            "workspace_open",
+            "workspace_close",
+            "workspace_status",
+            "workspace_sync",
+            "workspace_list_modules",
+            "workspace_list_files",
+            "workspace_refresh",
+            "workspace_get_configuration"
+           ]
+          }
+         },
+         "environment": {
+          "adb": true,
+          "android_sdk": "C:/Users/ADMIN/AppData/Local/Android/Sdk",
+          "default_plugins_dir": "C:/Users/ADMIN/AppData/Roaming/RustStudio/plugins",
+          "emulator": true
+         },
+         "limitations": [
+          "live IDE editing is not implemented: the server reads the live session snapshot (open buffers and workspace) and writes only to disk",
+          "gradle_sync cancellation is cooperative; the underlying Gradle sync process keeps its own timeout",
+          "conditional breakpoints are rejected; MCP breakpoints support file/line only",
+          "plugin_verify performs a real LSP initialize or --version probe and can take a few seconds"
+         ],
+         "live_editing": false,
+         "live_session": {
+          "configured": false,
+          "editing": "live IDE buffers are loaded read-only for reading, navigation and inspection; write_source/apply_text_edits refuse to overwrite disk while an unsaved live buffer differs unless force:true",
+          "snapshot": {
+           "available": false,
+           "configured": false,
+           "note": "start with `rstudio mcp --session <dir> --token <token>` to read a live IDE session snapshot"
+          }
+         },
+         "mode": "headless",
+         "protocol": {
+          "default_version": "2024-11-05",
+          "stderr": "logs",
+          "stdio_only": true,
+          "stdout": "JSON-RPC only",
+          "structured_content": "available for protocol 2025-06-18",
+          "supported_versions": [
+           "2025-06-18",
+           "2025-03-26",
+           "2024-11-05"
+          ]
+         },
+         "server": {
+          "name": "rstudio",
+          "version": "0.2.0"
+         },
+         "tool_count": 87,
+         "tool_names": [
+          "get_capabilities",
+          "workspace_open",
+          "workspace_close",
+          "workspace_status",
+          "workspace_sync",
+          "workspace_list_modules",
+          "workspace_list_files",
+          "workspace_refresh",
+          "workspace_get_configuration",
+          "inspect_problems",
+          "read_source",
+          "write_source",
+          "create_file",
+          "apply_text_edits",
+          "rename_file",
+          "delete_file",
+          "search_files",
+          "find_in_files",
+          "editor_list_documents",
+          "editor_open_document",
+          "editor_get_document",
+          "editor_save_document",
+          "editor_close_document",
+          "editor_get_selection",
+          "editor_apply_edit",
+          "run_command",
+          "find_symbol",
+          "document_symbols",
+          "workspace_symbols",
+          "get_diagnostics",
+          "get_hover",
+          "go_to_definition",
+          "find_references",
+          "get_completions",
+          "get_code_actions",
+          "apply_code_action",
+          "rename_symbol",
+          "format_document",
+          "type_hierarchy",
+          "change_impact",
+          "gradle_list_tasks",
+          "gradle_get_model",
+          "gradle_sync",
+          "gradle_run_task",
+          "build_project",
+          "clean_project",
+          "run_tests",
+          "get_test_results",
+          "get_build_diagnostics",
+          "job_get_status",
+          "job_get_output",
+          "job_cancel",
+          "job_list",
+          "device_list",
+          "device_get_info",
+          "emulator_list",
+          "emulator_start",
+          "emulator_stop",
+          "app_install",
+          "app_launch",
+          "app_stop",
+          "logcat_start",
+          "logcat_read",
+          "logcat_stop",
+          "debug_start",
+          "debug_attach",
+          "debug_status",
+          "debug_stop",
+          "debug_set_breakpoint",
+          "debug_remove_breakpoint",
+          "debug_continue",
+          "debug_pause",
+          "debug_step_over",
+          "debug_step_into",
+          "debug_step_out",
+          "debug_get_stack",
+          "debug_get_variables",
+          "list_plugins",
+          "plugin_catalog",
+          "search_plugins",
+          "install_plugin",
+          "set_plugin_enabled",
+          "plugin_get_status",
+          "plugin_verify",
+          "plugin_reload",
+          "plugin_list_commands",
+          "run_plugin"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "tools": null,
+   "initialize": {
+    "ms": 3.4,
+    "resp": {
+     "id": 1,
+     "jsonrpc": "2.0",
+     "result": {
+      "capabilities": {
+       "resources": {
+        "listChanged": false,
+        "subscribe": false
+       },
+       "tools": {
+        "listChanged": false
+       }
+      },
+      "instructions": "Rust Studio MCP server. Use workspace_open/workspace_status to inspect a project, read_source/write_source/apply_text_edits and the editor_* tools to edit, the language tools for symbols/diagnostics/navigation, the gradle_*/build_project/run_tests/job_* tools for background builds and tests, device_*/emulator_*/app_*/logcat_* for Android devices, debug_* for JDWP sessions, and list_plugins/plugin_* for plugins. Call get_capabilities to see what is available in the current mode. No GUI, mouse or keyboard input is needed.",
+      "protocolVersion": "2025-06-18",
+      "serverInfo": {
+       "name": "rstudio",
+       "version": "0.2.0"
+      }
+     }
+    }
+   },
+   "tools_list_ms": 4.4,
+   "tool_count": 87,
+   "tool_names": [
+    "get_capabilities",
+    "workspace_open",
+    "workspace_close",
+    "workspace_status",
+    "workspace_sync",
+    "workspace_list_modules",
+    "workspace_list_files",
+    "workspace_refresh",
+    "workspace_get_configuration",
+    "inspect_problems",
+    "read_source",
+    "write_source",
+    "create_file",
+    "apply_text_edits",
+    "rename_file",
+    "delete_file",
+    "search_files",
+    "find_in_files",
+    "editor_list_documents",
+    "editor_open_document",
+    "editor_get_document",
+    "editor_save_document",
+    "editor_close_document",
+    "editor_get_selection",
+    "editor_apply_edit",
+    "run_command",
+    "find_symbol",
+    "document_symbols",
+    "workspace_symbols",
+    "get_diagnostics",
+    "get_hover",
+    "go_to_definition",
+    "find_references",
+    "get_completions",
+    "get_code_actions",
+    "apply_code_action",
+    "rename_symbol",
+    "format_document",
+    "type_hierarchy",
+    "change_impact",
+    "gradle_list_tasks",
+    "gradle_get_model",
+    "gradle_sync",
+    "gradle_run_task",
+    "build_project",
+    "clean_project",
+    "run_tests",
+    "get_test_results",
+    "get_build_diagnostics",
+    "job_get_status",
+    "job_get_output",
+    "job_cancel",
+    "job_list",
+    "device_list",
+    "device_get_info",
+    "emulator_list",
+    "emulator_start",
+    "emulator_stop",
+    "app_install",
+    "app_launch",
+    "app_stop",
+    "logcat_start",
+    "logcat_read",
+    "logcat_stop",
+    "debug_start",
+    "debug_attach",
+    "debug_status",
+    "debug_stop",
+    "debug_set_breakpoint",
+    "debug_remove_breakpoint",
+    "debug_continue",
+    "debug_pause",
+    "debug_step_over",
+    "debug_step_into",
+    "debug_step_out",
+    "debug_get_stack",
+    "debug_get_variables",
+    "list_plugins",
+    "plugin_catalog",
+    "search_plugins",
+    "install_plugin",
+    "set_plugin_enabled",
+    "plugin_get_status",
+    "plugin_verify",
+    "plugin_reload",
+    "plugin_list_commands",
+    "run_plugin"
+   ],
+   "schemas": {
+    "get_capabilities": {
+     "additionalProperties": true,
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "workspace_open": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "session": {
+       "description": "Live session directory override.",
+       "type": "string"
+      },
+      "token": {
+       "description": "Live session token override.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "workspace_close": {
+     "additionalProperties": true,
+     "properties": {
+      "force": {
+       "description": "Close even with unsaved documents.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "workspace"
+     ],
+     "type": "object"
+    },
+    "workspace_status": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "workspace_sync": {
+     "additionalProperties": true,
+     "properties": {
+      "offline": {
+       "description": "Pass --offline to Gradle.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "refresh": {
+       "description": "Force a fresh sync.",
+       "type": "boolean"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "workspace_list_modules": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "workspace_list_files": {
+     "additionalProperties": true,
+     "properties": {
+      "mask": {
+       "description": "Glob mask such as *.kt or **/*.java.",
+       "type": "string"
+      },
+      "max": {
+       "description": "Maximum entries to return.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "workspace_refresh": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "reload_live": {
+       "description": "Reload open documents from the live session.",
+       "type": "boolean"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "workspace_get_configuration": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "inspect_problems": {
+     "additionalProperties": true,
+     "properties": {
+      "path": {
+       "description": "Restrict to a file or directory.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "read_source": {
+     "additionalProperties": true,
+     "properties": {
+      "context": {
+       "description": "Lines before and after (default 3).",
+       "type": "integer"
+      },
+      "end_line": {
+       "description": "Optional range end line.",
+       "type": "integer"
+      },
+      "line": {
+       "description": "1-based line number.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "File path inside the project root.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "start_line": {
+       "description": "Optional range start line.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "write_source": {
+     "additionalProperties": true,
+     "properties": {
+      "content": {
+       "description": "Full file content.",
+       "type": "string"
+      },
+      "force": {
+       "description": "Overwrite even when a newer unsaved buffer exists.",
+       "type": "boolean"
+      },
+      "path": {
+       "description": "File path inside the project root.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "content"
+     ],
+     "type": "object"
+    },
+    "create_file": {
+     "additionalProperties": true,
+     "properties": {
+      "content": {
+       "description": "Initial content (default empty).",
+       "type": "string"
+      },
+      "overwrite": {
+       "description": "Overwrite an existing file (default false).",
+       "type": "boolean"
+      },
+      "path": {
+       "description": "New file path inside the project root.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path"
+     ],
+     "type": "object"
+    },
+    "apply_text_edits": {
+     "additionalProperties": true,
+     "properties": {
+      "edits": {
+       "description": "Edit objects: {start_line, start_col, end_line, end_col, new_text} with 0-based lines and UTF-16 columns.",
+       "items": {
+        "properties": {
+         "end_col": {
+          "type": "integer"
+         },
+         "end_line": {
+          "type": "integer"
+         },
+         "new_text": {
+          "type": "string"
+         },
+         "start_col": {
+          "type": "integer"
+         },
+         "start_line": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "start_line",
+         "start_col",
+         "end_line",
+         "end_col",
+         "new_text"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "expected_version": {
+       "description": "Open document version the caller expects; mismatch is a conflict error.",
+       "type": "integer"
+      },
+      "force": {
+       "description": "Apply even if an unsaved live IDE buffer differs.",
+       "type": "boolean"
+      },
+      "path": {
+       "description": "File path inside the project root.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "edits"
+     ],
+     "type": "object"
+    },
+    "rename_file": {
+     "additionalProperties": true,
+     "properties": {
+      "from": {
+       "description": "Existing path.",
+       "type": "string"
+      },
+      "from_path": {
+       "description": "Alias for from.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "to": {
+       "description": "New path.",
+       "type": "string"
+      },
+      "to_path": {
+       "description": "Alias for to.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "from",
+      "to"
+     ],
+     "type": "object"
+    },
+    "delete_file": {
+     "additionalProperties": true,
+     "properties": {
+      "path": {
+       "description": "File path inside the project root.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path"
+     ],
+     "type": "object"
+    },
+    "search_files": {
+     "additionalProperties": true,
+     "properties": {
+      "mask": {
+       "description": "Glob mask.",
+       "type": "string"
+      },
+      "max": {
+       "description": "Alias for max_results.",
+       "type": "integer"
+      },
+      "max_results": {
+       "description": "Maximum results.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "query": {
+       "description": "Name or text query.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "find_in_files": {
+     "additionalProperties": true,
+     "properties": {
+      "case_sensitive": {
+       "description": "Case-sensitive search.",
+       "type": "boolean"
+      },
+      "mask": {
+       "description": "Glob mask.",
+       "type": "string"
+      },
+      "max": {
+       "description": "Alias for max_results.",
+       "type": "integer"
+      },
+      "max_results": {
+       "description": "Maximum matches.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "query": {
+       "description": "Text or regex to find.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ],
+     "type": "object"
+    },
+    "editor_list_documents": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "editor_open_document": {
+     "additionalProperties": true,
+     "properties": {
+      "language": {
+       "description": "Optional language override.",
+       "type": "string"
+      },
+      "path": {
+       "description": "File path to open.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path"
+     ],
+     "type": "object"
+    },
+    "editor_get_document": {
+     "additionalProperties": true,
+     "properties": {
+      "document_id": {
+       "description": "Document id from editor_open_document or editor_list_documents.",
+       "type": "string"
+      },
+      "end_line": {
+       "description": "Optional 1-based last line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "File path relative to the project root (or absolute inside it).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "start_line": {
+       "description": "Optional 1-based first line.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "editor_save_document": {
+     "additionalProperties": true,
+     "properties": {
+      "document_id": {
+       "description": "Open document id.",
+       "type": "string"
+      },
+      "expected_version": {
+       "description": "Optional document version for optimistic concurrency checks.",
+       "type": "integer"
+      },
+      "force": {
+       "description": "Save despite a differing live IDE buffer.",
+       "type": "boolean"
+      },
+      "path": {
+       "description": "File path; used when document_id is omitted.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "editor_close_document": {
+     "additionalProperties": true,
+     "properties": {
+      "document_id": {
+       "description": "Open document id.",
+       "type": "string"
+      },
+      "expected_version": {
+       "description": "Optional document version for optimistic concurrency checks.",
+       "type": "integer"
+      },
+      "force": {
+       "description": "Discard unsaved changes.",
+       "type": "boolean"
+      },
+      "path": {
+       "description": "File path; used when document_id is omitted.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "editor_get_selection": {
+     "additionalProperties": true,
+     "properties": {
+      "document_id": {
+       "description": "Open document id.",
+       "type": "string"
+      },
+      "expected_version": {
+       "description": "Optional document version for optimistic concurrency checks.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "File path; used when document_id is omitted.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "editor_apply_edit": {
+     "additionalProperties": true,
+     "properties": {
+      "document_id": {
+       "description": "Open document id.",
+       "type": "string"
+      },
+      "edits": {
+       "description": "Edit objects: {start_line, start_col, end_line, end_col, new_text} with 0-based lines and UTF-16 columns.",
+       "items": {
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "expected_version": {
+       "description": "Optional document version for optimistic concurrency checks.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "File path; used when document_id is omitted.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "selection": {
+       "description": "Selection to set after the edit: {start:{line,character}, end:{line,character}}.",
+       "type": "object"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "run_command": {
+     "additionalProperties": true,
+     "properties": {
+      "argv": {
+       "description": "Program and arguments (preferred, no shell).",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "command": {
+       "description": "Shell command line (mutually exclusive with argv).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Timeout 1..600 seconds (default 60).",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "find_symbol": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "query": {
+       "description": "Symbol name or partial name; empty lists the index.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "query"
+     ],
+     "type": "object"
+    },
+    "document_symbols": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line number.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "workspace_symbols": {
+     "additionalProperties": true,
+     "properties": {
+      "max": {
+       "description": "Maximum symbols.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "query": {
+       "description": "Symbol query; empty lists all.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "get_diagnostics": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line number.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Restrict diagnostics to this file.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "timeout_ms": {
+       "description": "Time to wait for LSP diagnostics.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "get_hover": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "go_to_definition": {
+     "additionalProperties": true,
+     "properties": {
+      "allow_approximate": {
+       "description": "Allow the clearly marked text-scanner fallback.",
+       "type": "boolean"
+      },
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "find_references": {
+     "additionalProperties": true,
+     "properties": {
+      "allow_approximate": {
+       "description": "Allow a clearly marked approximate fallback.",
+       "type": "boolean"
+      },
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "include_declaration": {
+       "description": "Include the declaration.",
+       "type": "boolean"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "get_completions": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "get_code_actions": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "apply_code_action": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "index": {
+       "description": "Index of the action from get_code_actions.",
+       "type": "integer"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "title": {
+       "description": "Title of the action from get_code_actions.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path"
+     ],
+     "type": "object"
+    },
+    "rename_symbol": {
+     "additionalProperties": true,
+     "properties": {
+      "character": {
+       "description": "Alias for column.",
+       "type": "integer"
+      },
+      "column": {
+       "description": "1-based UTF-16 column (alias: character).",
+       "type": "integer"
+      },
+      "document_id": {
+       "description": "Open document id (overrides path when given).",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based line.",
+       "type": "integer"
+      },
+      "new_name": {
+       "description": "New symbol name.",
+       "type": "string"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "path",
+      "new_name"
+     ],
+     "type": "object"
+    },
+    "format_document": {
+     "additionalProperties": true,
+     "properties": {
+      "document_id": {
+       "description": "Open document id.",
+       "type": "string"
+      },
+      "path": {
+       "description": "File to format.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "type_hierarchy": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "type": {
+       "description": "Declared type name.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "type"
+     ],
+     "type": "object"
+    },
+    "change_impact": {
+     "additionalProperties": true,
+     "properties": {
+      "builtin_only": {
+       "description": "Restrict to built-in analysis.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "symbol": {
+       "description": "Symbol name.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "symbol"
+     ],
+     "type": "object"
+    },
+    "gradle_list_tasks": {
+     "additionalProperties": true,
+     "properties": {
+      "info": {
+       "description": "Also include descriptions/groups.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "query": {
+       "description": "Optional task name filter.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Timeout in seconds.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "gradle_get_model": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "refresh": {
+       "description": "Run a sync first if no model is cached.",
+       "type": "boolean"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "gradle_sync": {
+     "additionalProperties": true,
+     "properties": {
+      "offline": {
+       "description": "Pass --offline.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Gradle sync timeout.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "gradle_run_task": {
+     "additionalProperties": true,
+     "properties": {
+      "args": {
+       "description": "Extra Gradle arguments.",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "extra_args": {
+       "description": "Alias for args.",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "offline": {
+       "description": "Pass --offline.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "rerun": {
+       "description": "Pass --rerun-tasks.",
+       "type": "boolean"
+      },
+      "task": {
+       "description": "Gradle task such as :app:assembleDebug.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Job timeout in seconds.",
+       "type": "integer"
+      },
+      "wait_ms": {
+       "description": "Optional initial wait in milliseconds for quick tasks.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "task"
+     ],
+     "type": "object"
+    },
+    "build_project": {
+     "additionalProperties": true,
+     "properties": {
+      "module": {
+       "description": "Module path such as :app.",
+       "type": "string"
+      },
+      "offline": {
+       "description": "Pass --offline.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "rerun": {
+       "description": "Pass --rerun-tasks.",
+       "type": "boolean"
+      },
+      "task": {
+       "description": "Explicit assemble task; otherwise resolved from variant.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Job timeout.",
+       "type": "integer"
+      },
+      "variant": {
+       "description": "Variant name such as debug or freeDebug.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "clean_project": {
+     "additionalProperties": true,
+     "properties": {
+      "module": {
+       "description": "Optional module path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Job timeout.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "run_tests": {
+     "additionalProperties": true,
+     "properties": {
+      "filter": {
+       "description": "Test class/method filter.",
+       "type": "string"
+      },
+      "module": {
+       "description": "Module path.",
+       "type": "string"
+      },
+      "offline": {
+       "description": "Pass --offline.",
+       "type": "boolean"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "rerun": {
+       "description": "Pass --rerun-tasks.",
+       "type": "boolean"
+      },
+      "task": {
+       "description": "Explicit test task.",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Job timeout.",
+       "type": "integer"
+      },
+      "variant": {
+       "description": "Variant name.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "get_test_results": {
+     "additionalProperties": true,
+     "properties": {
+      "job_id": {
+       "description": "Optionally use the variant/test dirs of a test job.",
+       "type": "string"
+      },
+      "max": {
+       "description": "Maximum cases returned.",
+       "type": "integer"
+      },
+      "module": {
+       "description": "Module path.",
+       "type": "string"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "variant": {
+       "description": "Variant name.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    },
+    "get_build_diagnostics": {
+     "additionalProperties": true,
+     "properties": {
+      "job_id": {
+       "description": "Build job whose output to parse.",
+       "type": "string"
+      },
+      "max": {
+       "description": "Maximum diagnostics.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "text": {
+       "description": "Explicit build output text.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "job_get_status": {
+     "additionalProperties": true,
+     "properties": {
+      "job_id": {
+       "description": "Job id returned by a build/test/sync/plugin job.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "job_id"
+     ],
+     "type": "object"
+    },
+    "job_get_output": {
+     "additionalProperties": true,
+     "properties": {
+      "cursor": {
+       "description": "Cursor from the previous read (omit for the start).",
+       "type": "integer"
+      },
+      "job_id": {
+       "description": "Job id.",
+       "type": "string"
+      },
+      "max_bytes": {
+       "description": "Maximum UTF-8 bytes to return.",
+       "type": "integer"
+      },
+      "max_lines": {
+       "description": "Maximum lines to return.",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "job_id"
+     ],
+     "type": "object"
+    },
+    "job_cancel": {
+     "additionalProperties": true,
+     "properties": {
+      "job_id": {
+       "description": "Job id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "job_id"
+     ],
+     "type": "object"
+    },
+    "job_list": {
+     "additionalProperties": true,
+     "properties": {
+      "project": {
+       "description": "Path to the project root.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id returned by workspace_open.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "device_list": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "details": {
+       "description": "Also run adb devices -l for extra details.",
+       "type": "boolean"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "device_get_info": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial; selected automatically when only one device is attached.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "emulator_list": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "emulator_start": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "avd": {
+       "description": "AVD name from emulator_list.",
+       "type": "string"
+      },
+      "cold_boot": {
+       "description": "Cold boot instead of snapshot.",
+       "type": "boolean"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "name": {
+       "description": "Alias for avd.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Time to wait for boot.",
+       "type": "integer"
+      },
+      "window": {
+       "description": "Show the emulator window (default false = headless).",
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "avd"
+     ],
+     "type": "object"
+    },
+    "emulator_stop": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "avd": {
+       "description": "AVD name.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Emulator executable.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Emulator serial.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "app_install": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "apk": {
+       "description": "APK path.",
+       "type": "string"
+      },
+      "application_id": {
+       "description": "Alias for package.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "module": {
+       "description": "Module path such as :app.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Android application id (package name).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "variant": {
+       "description": "Build variant such as debug or freeDebug.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Install wait in milliseconds.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "app_launch": {
+     "additionalProperties": true,
+     "properties": {
+      "activity": {
+       "description": "Explicit activity component.",
+       "type": "string"
+      },
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "apk": {
+       "description": "Explicit APK path.",
+       "type": "string"
+      },
+      "application_id": {
+       "description": "Alias for package.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "module": {
+       "description": "Module path such as :app.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Android application id (package name).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "variant": {
+       "description": "Build variant such as debug or freeDebug.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Wait after launch.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "app_stop": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "apk": {
+       "description": "Explicit APK path.",
+       "type": "string"
+      },
+      "application_id": {
+       "description": "Alias for package.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "module": {
+       "description": "Module path such as :app.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Android application id (package name).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "variant": {
+       "description": "Build variant such as debug or freeDebug.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "logcat_start": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "apk": {
+       "description": "Explicit APK path.",
+       "type": "string"
+      },
+      "application_id": {
+       "description": "Alias for package.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "job_id": {
+       "description": "Associate the stream with a job.",
+       "type": "string"
+      },
+      "level": {
+       "description": "Minimum level: verbose/debug/info/warn/error/fatal.",
+       "type": "string"
+      },
+      "module": {
+       "description": "Module path such as :app.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Android application id (package name).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root.",
+       "type": "string"
+      },
+      "query": {
+       "description": "Logcat filter query.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "variant": {
+       "description": "Build variant such as debug or freeDebug.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "logcat_read": {
+     "additionalProperties": true,
+     "properties": {
+      "cursor": {
+       "description": "Cursor from the previous read.",
+       "type": "integer"
+      },
+      "logcat_id": {
+       "description": "Logcat stream id.",
+       "type": "string"
+      },
+      "max_lines": {
+       "description": "Maximum lines.",
+       "type": "integer"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "logcat_stop": {
+     "additionalProperties": true,
+     "properties": {
+      "logcat_id": {
+       "description": "Logcat stream id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "logcat_id"
+     ],
+     "type": "object"
+    },
+    "debug_start": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "timeout_ms": {
+       "description": "Time to wait for the app pid.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "package"
+     ],
+     "type": "object"
+    },
+    "debug_attach": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_status": {
+     "additionalProperties": true,
+     "properties": {
+      "debug_id": {
+       "description": "Debug session id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_stop": {
+     "additionalProperties": true,
+     "properties": {
+      "debug_id": {
+       "description": "Debug session id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_set_breakpoint": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "condition": {
+       "description": "Not supported yet; non-empty values return an error.",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based source line.",
+       "type": "integer"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "path",
+      "line"
+     ],
+     "type": "object"
+    },
+    "debug_remove_breakpoint": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "line": {
+       "description": "1-based source line.",
+       "type": "integer"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "path": {
+       "description": "Source file path.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "request_id": {
+       "description": "Breakpoint request id.",
+       "type": "integer"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_continue": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Time to wait for breakpoint/step events.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_pause": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_step_over": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Time to wait for the step event.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_step_into": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Time to wait for the step event.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_step_out": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "wait_ms": {
+       "description": "Time to wait for the step event.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_get_stack": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "max_frames": {
+       "description": "Maximum frames.",
+       "type": "integer"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "thread": {
+       "description": "Thread name or numeric id.",
+       "type": "string"
+      },
+      "thread_id": {
+       "description": "Thread id.",
+       "type": "integer"
+      },
+      "wait_ms": {
+       "description": "Time to pump events before reading.",
+       "type": "integer"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "debug_get_variables": {
+     "additionalProperties": true,
+     "properties": {
+      "adb": {
+       "description": "Path to adb (overrides SDK discovery and RSTUDIO_MCP_ADB).",
+       "type": "string"
+      },
+      "address": {
+       "description": "Direct JDWP TCP address host:port (debug_attach).",
+       "type": "string"
+      },
+      "debug_id": {
+       "description": "Debug session id from debug_attach/debug_start.",
+       "type": "string"
+      },
+      "emulator": {
+       "description": "Path to the emulator executable.",
+       "type": "string"
+      },
+      "frame": {
+       "description": "0-based stack frame index.",
+       "type": "integer"
+      },
+      "package": {
+       "description": "Application package id.",
+       "type": "string"
+      },
+      "pid": {
+       "description": "Target pid when attaching directly.",
+       "type": "integer"
+      },
+      "port": {
+       "description": "Local JDWP port for debug_attach.",
+       "type": "integer"
+      },
+      "project": {
+       "description": "Project used to resolve breakpoint paths.",
+       "type": "string"
+      },
+      "refresh": {
+       "description": "Read values again instead of using the cache.",
+       "type": "boolean"
+      },
+      "sdk": {
+       "description": "Android SDK root.",
+       "type": "string"
+      },
+      "serial": {
+       "description": "Device serial from device_list.",
+       "type": "string"
+      },
+      "session_id": {
+       "description": "Alias for debug_id.",
+       "type": "string"
+      },
+      "workspace": {
+       "description": "Workspace id.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "list_plugins": {
+     "additionalProperties": true,
+     "properties": {
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "plugin_catalog": {
+     "additionalProperties": true,
+     "properties": {
+      "plugins_dir": {
+       "description": "Plugin directory.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "search_plugins": {
+     "additionalProperties": true,
+     "properties": {
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      },
+      "query": {
+       "description": "Search text; empty lists everything.",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "install_plugin": {
+     "additionalProperties": true,
+     "properties": {
+      "id": {
+       "description": "Catalog plugin id.",
+       "type": "string"
+      },
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "set_plugin_enabled": {
+     "additionalProperties": true,
+     "properties": {
+      "enabled": {
+       "description": "True to enable, false to disable.",
+       "type": "boolean"
+      },
+      "id": {
+       "description": "Installed plugin id.",
+       "type": "string"
+      },
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "enabled"
+     ],
+     "type": "object"
+    },
+    "plugin_get_status": {
+     "additionalProperties": true,
+     "properties": {
+      "id": {
+       "description": "Optional plugin id.",
+       "type": "string"
+      },
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "plugin_verify": {
+     "additionalProperties": true,
+     "properties": {
+      "id": {
+       "description": "Catalog plugin id.",
+       "type": "string"
+      },
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "plugin_reload": {
+     "additionalProperties": true,
+     "properties": {
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "plugin_list_commands": {
+     "additionalProperties": true,
+     "properties": {
+      "plugin": {
+       "description": "Optional plugin id filter.",
+       "type": "string"
+      },
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "run_plugin": {
+     "additionalProperties": true,
+     "properties": {
+      "key": {
+       "description": "Run configuration key from list_plugins.",
+       "type": "string"
+      },
+      "plugin": {
+       "description": "Optional plugin id when two plugins use the same key.",
+       "type": "string"
+      },
+      "plugins_dir": {
+       "description": "Plugin directory (defaults to the per-user Rust Studio plugins folder).",
+       "type": "string"
+      },
+      "project": {
+       "description": "Project root (run_plugin).",
+       "type": "string"
+      },
+      "timeout_secs": {
+       "description": "Timeout 1..600 seconds.",
+       "type": "integer"
+      },
+      "values": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      }
+     },
+     "required": [
+      "project",
+      "key"
+     ],
+     "type": "object"
+    }
+   },
+   "proc_metric_end": {
+    "priv_mb": 1.03,
+    "ws_mb": 6.18,
+    "peak_ws_mb": 7.41,
+    "cpu_s": 0.078
+   },
+   "tree_end": {
+    "priv_mb": 1.03,
+    "ws_mb": 6.18,
+    "procs": [
+     {
+      "pid": 4148,
+      "name": "rstudio.exe",
+      "threads": 5,
+      "priv_mb": 1.03,
+      "ws_mb": 6.18,
+      "peak_ws_mb": 7.41,
+      "cpu_s": 0.078
+     }
+    ]
+   },
+   "background_job": {
+    "start": {
+     "ms": 9.5,
+     "resp": {
+      "id": 51,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "started job job1 (gradlew.bat --console=plain slowtask)\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "command": "gradlew.bat --console=plain slowtask",
+        "done": false,
+        "dropped_lines": 0,
+        "ended_ms": null,
+        "error": null,
+        "exit_code": null,
+        "job_id": "job1",
+        "kind": "gradle",
+        "label": "Gradle task slowtask",
+        "line_count": 0,
+        "pid": 25384,
+        "project": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+        "result": null,
+        "started_ms": 1798561194472,
+        "status": "running",
+        "task": "slowtask",
+        "tool": "gradle_run_task",
+        "workspace": "ws1"
+       }
+      }
+     }
+    },
+    "ms": 9.5,
+    "job_id": "job1",
+    "status_during": {
+     "ms": 0.2,
+     "resp": {
+      "id": 52,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "job job1 (gradle) status: running, pid: 25384\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "command": "gradlew.bat --console=plain slowtask",
+        "done": false,
+        "dropped_lines": 0,
+        "ended_ms": null,
+        "error": null,
+        "exit_code": null,
+        "job_id": "job1",
+        "kind": "gradle",
+        "label": "Gradle task slowtask",
+        "line_count": 0,
+        "pid": 25384,
+        "project": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+        "result": null,
+        "started_ms": 1798561194472,
+        "status": "running",
+        "workspace": "ws1"
+       }
+      }
+     }
+    },
+    "ping_during": {
+     "ms": 0.1,
+     "resp": {
+      "id": 53,
+      "jsonrpc": "2.0",
+      "result": {}
+     }
+    },
+    "cancel": {
+     "ms": 0.1,
+     "resp": {
+      "id": 54,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "cancel requested for job job1\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "already_done": false,
+        "cancel_requested": true,
+        "job": {
+         "command": "gradlew.bat --console=plain slowtask",
+         "done": false,
+         "dropped_lines": 0,
+         "ended_ms": null,
+         "error": null,
+         "exit_code": null,
+         "job_id": "job1",
+         "kind": "gradle",
+         "label": "Gradle task slowtask",
+         "line_count": 0,
+         "pid": 25384,
+         "project": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+         "result": null,
+         "started_ms": 1798561194472,
+         "status": "running",
+         "workspace": "ws1"
+        },
+        "job_id": "job1"
+       }
+      }
+     }
+    },
+    "status_after_cancel": {
+     "ms": 0.3,
+     "resp": {
+      "id": 55,
+      "jsonrpc": "2.0",
+      "result": {
+       "content": [
+        {
+         "text": "job job1 (gradle) status: cancelled, error: cancelled, pid: 25384\n",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "command": "gradlew.bat --console=plain slowtask",
+        "done": true,
+        "dropped_lines": 0,
+        "ended_ms": 1798561194645,
+        "error": "cancelled",
+        "exit_code": null,
+        "job_id": "job1",
+        "kind": "gradle",
+        "label": "Gradle task slowtask",
+        "line_count": 1,
+        "pid": 25384,
+        "project": "C:/Users/ADMIN/AppData/Local/Temp/opencode/rust-audit-20261229/sample-project",
+        "result": {
+         "build_diagnostics": [],
+         "kind": "gradle"
+        },
+        "started_ms": 1798561194472,
+        "status": "cancelled",
+        "workspace": "ws1"
+       }
+      }
+     }
+    }
+   },
+   "shutdown": {
+    "ms": 1.5,
+    "rc": 0
+   },
+   "tree_after_shutdown": [],
+   "stderr_tail": "",
+   "_secs": 2.57
+  },
+  "native_lsp": {
+   "cpp-release": {
+    "exe": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\cpp-ndk\\target\\release\\rstudio-cpp-lsp.exe",
+    "init_ms": 51.8,
+    "capability_keys": [
+     "codeLensProvider",
+     "completionProvider",
+     "definitionProvider",
+     "documentSymbolProvider",
+     "hoverProvider",
+     "referencesProvider",
+     "textDocumentSync"
+    ],
+    "version_runs": [
+     9.9,
+     8.2
+    ]
+   },
+   "file-plugins-dist": {
+    "exe": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\file-plugins\\dist\\rstudio-files.exe",
+    "init_ms": 80.7,
+    "capability_keys": [
+     "completionProvider",
+     "definitionProvider",
+     "documentFormattingProvider",
+     "documentSymbolProvider",
+     "hoverProvider",
+     "referencesProvider",
+     "textDocumentSync"
+    ],
+    "version_runs": [
+     9.8,
+     8.2
+    ]
+   },
+   "file-plugins-debug": {
+    "exe": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\file-plugins\\target\\debug\\rstudio-files.exe",
+    "init_ms": 235.6,
+    "capability_keys": [
+     "completionProvider",
+     "definitionProvider",
+     "documentFormattingProvider",
+     "documentSymbolProvider",
+     "hoverProvider",
+     "referencesProvider",
+     "textDocumentSync"
+    ],
+    "version_runs": [
+     10.5,
+     8.3
+    ]
+   },
+   "kotlin-native": {
+    "exe": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\kotlin\\target\\release\\rstudio-kotlin-lsp.exe",
+    "init_ms": 39.1,
+    "capability_keys": [
+     "codeLensProvider",
+     "completionProvider",
+     "definitionProvider",
+     "documentSymbolProvider",
+     "hoverProvider",
+     "referencesProvider",
+     "textDocumentSync"
+    ],
+    "version_runs": [
+     9.7,
+     8.2
+    ]
+   },
+   "java-native": {
+    "exe": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\java\\target\\release\\rstudio-java-lsp.exe",
+    "init_ms": 36.0,
+    "capability_keys": [
+     "codeLensProvider",
+     "completionProvider",
+     "definitionProvider",
+     "documentSymbolProvider",
+     "hoverProvider",
+     "referencesProvider",
+     "textDocumentSync"
+    ],
+    "version_runs": [
+     9.7,
+     7.4
+    ]
+   },
+   "_secs": 1.28
+  },
+  "remu_probe": {
+   "version": [
+    {
+     "ms": 21.7,
+     "rc": 0,
+     "stdout_tail": "remu 0.1.0\n",
+     "stderr_tail": ""
+    }
+   ],
+   "info": [
+    {
+     "ms": 23.5,
+     "rc": 0,
+     "stdout_tail": "visor\n  SLAT              unknown (not exposed to user mode)\n\nHypervisor backend: whpx\n  Available         yes\n  Details           Windows Hypervisor Platform is present and usable\n  Processor vendor  AMD\n  CL flush size     8 (raw WHPX value)\n  Feature bits      0x06037fcb67f39fbf\n  Extended exits    0x0000000000007fff\n\nGraphics backend\n  Selected          software-2d\n  Host present      yes\n  Virtio-gpu 2D     yes\n  Guest GLES accel  no\n  Guest Vulkan accel no\n  VIRGL advert      no\n  Capsets advert    no\n  Accelerated       opt-in only after renderer validation\n  Gfxstream probe   disabled\n",
+     "stderr_tail": ""
+    }
+   ],
+   "capabilities": [
+    {
+     "ms": 20.2,
+     "rc": 0,
+     "stdout_tail": "st/android/images/cuttlefish-17174557/work\\\\ramdisk-adb.cpio\",\"super_gpt.img: guest/android/images/cuttlefish-17174557/work\\\\super_gpt.img\",\"metadata.img: guest/android/images/cuttlefish-17174557/work\\\\metadata.img\",\"aux_gpt.img: guest/android/images/cuttlefish-17174557/work\\\\aux_gpt.img\",\"userdata.img: guest/android/images/cuttlefish-17174557/work\\\\userdata.img\"],\"vcpus\":[1,2,4],\"default_ram_mib\":2048,\"default_renderer\":\"software-2d\",\"recommended\":{\"profile\":\"standard\",\"vcpus\":1,\"ram_mib\":2048,\"display\":\"720x1600\",\"renderer\":\"software-2d\",\"low_ram_warning\":false,\"reason\":\"software-default\"}}\n",
+     "stderr_tail": ""
+    },
+    {
+     "ms": 17.7,
+     "rc": 0,
+     "stdout_tail": "st/android/images/cuttlefish-17174557/work\\\\ramdisk-adb.cpio\",\"super_gpt.img: guest/android/images/cuttlefish-17174557/work\\\\super_gpt.img\",\"metadata.img: guest/android/images/cuttlefish-17174557/work\\\\metadata.img\",\"aux_gpt.img: guest/android/images/cuttlefish-17174557/work\\\\aux_gpt.img\",\"userdata.img: guest/android/images/cuttlefish-17174557/work\\\\userdata.img\"],\"vcpus\":[1,2,4],\"default_ram_mib\":2048,\"default_renderer\":\"software-2d\",\"recommended\":{\"profile\":\"standard\",\"vcpus\":1,\"ram_mib\":2048,\"display\":\"720x1600\",\"renderer\":\"software-2d\",\"low_ram_warning\":false,\"reason\":\"software-default\"}}\n",
+     "stderr_tail": ""
+    }
+   ],
+   "instances_list": [
+    {
+     "ms": 20.5,
+     "rc": 0,
+     "stdout_tail": "no instances (root: C:\\Users\\ADMIN\\AppData\\Local\\remu\\instances)\n",
+     "stderr_tail": ""
+    }
+   ],
+   "_secs": 0.1
+  },
+  "official_emu": {
+   "devices_before": {
+    "ms": 23.2,
+    "rc": 0,
+    "stdout_tail": "List of devices attached\n\n",
+    "stderr_tail": ""
+   },
+   "avds": {
+    "ms": 29.6,
+    "rc": 0,
+    "stdout_tail": "Pixel_10a\nPixel_API\n",
+    "stderr_tail": ""
+   },
+   "launcher_pid": 19576,
+   "serial": null,
+   "discovery_s": null,
+   "boot_completed_s": null,
+   "stop_s": 30.01,
+   "launcher_exited": false,
+   "qemu_leftover": {
+    "ms": 132.8,
+    "rc": 0,
+    "stdout_tail": "INFO: No tasks are running which match the specified criteria.\n",
+    "stderr_tail": ""
+   },
+   "_secs": 121.69
+  },
+  "android_studio": {
+   "pid": 25008,
+   "window_ms": 9155.4,
+   "alive": true,
+   "idle": {
+    "idle_cpu_pct_total_capacity": 39.777,
+    "idle_cpu_pct_one_core": 477.32,
+    "priv_mb": 1394.02,
+    "ws_mb": 1675.5,
+    "peak_ws_mb": 1675.5,
+    "tree": {
+     "priv_mb": 1395.99,
+     "ws_mb": 1686.76,
+     "procs": [
+      {
+       "pid": 25008,
+       "name": "studio64.exe",
+       "threads": 191,
+       "priv_mb": 1394.14,
+       "ws_mb": 1675.75,
+       "peak_ws_mb": 1675.77,
+       "cpu_s": 60.438
+      },
+      {
+       "pid": 18292,
+       "name": "conhost.exe",
+       "threads": 3,
+       "priv_mb": 1.21,
+       "ws_mb": 7.52,
+       "peak_ws_mb": 7.52,
+       "cpu_s": 0.016
+      },
+      {
+       "pid": 25296,
+       "name": "fsnotifier.exe",
+       "threads": 3,
+       "priv_mb": 0.64,
+       "ws_mb": 3.49,
+       "peak_ws_mb": 3.49,
+       "cpu_s": 0.312
+      }
+     ]
+    }
+   },
+   "launcher_tree_pre_kill": [
+    [
+     25008,
+     "studio64.exe",
+     191
+    ],
+    [
+     18292,
+     "conhost.exe",
+     3
+    ],
+    [
+     25296,
+     "fsnotifier.exe",
+     3
+    ]
+   ],
+   "_secs": 19.85
+  },
+  "gui_responsive": {
+   "method": "Win32 SendMessageTimeoutW(WM_NULL) event-loop round trip on main window; n=25 after 1s idle; launch with fixture",
+   "runs": [
+    {
+     "run": 1,
+     "first_window_ms": 52.4,
+     "hwnd": 3999570,
+     "pings": [
+      {
+       "ok": true,
+       "ms": 0.118
+      },
+      {
+       "ok": true,
+       "ms": 0.036
+      },
+      {
+       "ok": true,
+       "ms": 0.028
+      },
+      {
+       "ok": true,
+       "ms": 0.031
+      },
+      {
+       "ok": true,
+       "ms": 0.026
+      },
+      {
+       "ok": true,
+       "ms": 0.026
+      },
+      {
+       "ok": true,
+       "ms": 0.021
+      },
+      {
+       "ok": true,
+       "ms": 0.02
+      },
+      {
+       "ok": true,
+       "ms": 0.02
+      },
+      {
+       "ok": true,
+       "ms": 0.02
+      },
+      {
+       "ok": true,
+       "ms": 0.019
+      },
+      {
+       "ok": true,
+       "ms": 0.025
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.022
+      },
+      {
+       "ok": true,
+       "ms": 0.02
+      },
+      {
+       "ok": true,
+       "ms": 0.02
+      },
+      {
+       "ok": true,
+       "ms": 0.019
+      },
+      {
+       "ok": true,
+       "ms": 0.019
+      },
+      {
+       "ok": true,
+       "ms": 0.019
+      },
+      {
+       "ok": true,
+       "ms": 0.027
+      },
+      {
+       "ok": true,
+       "ms": 0.029
+      },
+      {
+       "ok": true,
+       "ms": 0.021
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.029
+      },
+      {
+       "ok": true,
+       "ms": 0.028
+      }
+     ],
+     "ping_n": 25,
+     "ping_ok": 25,
+     "median_ms": 0.023,
+     "p95_ms": 0.036,
+     "max_ms": 0.118,
+     "proc": {
+      "priv_mb": 100.45,
+      "ws_mb": 98.67,
+      "peak_ws_mb": 98.67,
+      "cpu_s": 0.516
+     },
+     "close_ms": 200.6,
+     "close_exit_code": 0,
+     "closed_gracefully": true
+    },
+    {
+     "run": 2,
+     "first_window_ms": 51.9,
+     "hwnd": 3017482,
+     "pings": [
+      {
+       "ok": true,
+       "ms": 0.078
+      },
+      {
+       "ok": true,
+       "ms": 0.034
+      },
+      {
+       "ok": true,
+       "ms": 0.035
+      },
+      {
+       "ok": true,
+       "ms": 0.032
+      },
+      {
+       "ok": true,
+       "ms": 0.035
+      },
+      {
+       "ok": true,
+       "ms": 0.032
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.029
+      },
+      {
+       "ok": true,
+       "ms": 0.048
+      },
+      {
+       "ok": true,
+       "ms": 0.044
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.019
+      },
+      {
+       "ok": true,
+       "ms": 0.046
+      },
+      {
+       "ok": true,
+       "ms": 0.02
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.052
+      },
+      {
+       "ok": true,
+       "ms": 0.044
+      },
+      {
+       "ok": true,
+       "ms": 0.027
+      },
+      {
+       "ok": true,
+       "ms": 0.024
+      },
+      {
+       "ok": true,
+       "ms": 0.035
+      }
+     ],
+     "ping_n": 25,
+     "ping_ok": 25,
+     "median_ms": 0.03,
+     "p95_ms": 0.052,
+     "max_ms": 0.078,
+     "proc": {
+      "priv_mb": 100.47,
+      "ws_mb": 92.0,
+      "peak_ws_mb": 92.0,
+      "cpu_s": 0.391
+     },
+     "close_ms": 100.6,
+     "close_exit_code": 0,
+     "closed_gracefully": true
+    },
+    {
+     "run": 3,
+     "first_window_ms": 51.5,
+     "hwnd": 4261496,
+     "pings": [
+      {
+       "ok": true,
+       "ms": 0.094
+      },
+      {
+       "ok": true,
+       "ms": 0.048
+      },
+      {
+       "ok": true,
+       "ms": 0.041
+      },
+      {
+       "ok": true,
+       "ms": 0.038
+      },
+      {
+       "ok": true,
+       "ms": 0.038
+      },
+      {
+       "ok": true,
+       "ms": 0.037
+      },
+      {
+       "ok": true,
+       "ms": 0.034
+      },
+      {
+       "ok": true,
+       "ms": 0.025
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.047
+      },
+      {
+       "ok": true,
+       "ms": 0.066
+      },
+      {
+       "ok": true,
+       "ms": 0.056
+      },
+      {
+       "ok": true,
+       "ms": 0.042
+      },
+      {
+       "ok": true,
+       "ms": 0.03
+      },
+      {
+       "ok": true,
+       "ms": 0.024
+      },
+      {
+       "ok": true,
+       "ms": 0.024
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      },
+      {
+       "ok": true,
+       "ms": 0.022
+      },
+      {
+       "ok": true,
+       "ms": 0.022
+      },
+      {
+       "ok": true,
+       "ms": 0.022
+      },
+      {
+       "ok": true,
+       "ms": 0.022
+      },
+      {
+       "ok": true,
+       "ms": 0.022
+      },
+      {
+       "ok": true,
+       "ms": 0.023
+      }
+     ],
+     "ping_n": 25,
+     "ping_ok": 25,
+     "median_ms": 0.025,
+     "p95_ms": 0.066,
+     "max_ms": 0.094,
+     "proc": {
+      "priv_mb": 100.28,
+      "ws_mb": 91.35,
+      "peak_ws_mb": 91.35,
+      "cpu_s": 0.359
+     },
+     "close_ms": 100.1,
+     "close_exit_code": 0,
+     "closed_gracefully": true
+    }
+   ],
+   "_secs": 3.9
+  },
+  "lsp_compare": {
+   "workspace": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app",
+   "note": "Single warm-up-free session per server; all servers cold-started by this script. documentSymbol/completion/hover sent right after didOpen (no index wait).",
+   "servers": {
+    "native-kotlin": {
+     "label": "native-kotlin",
+     "argv": [
+      "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\kotlin\\target\\release\\rstudio-kotlin-lsp.exe"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\Widget.kt",
+     "language_id": "kotlin",
+     "initialize": {
+      "ms": 0.3,
+      "error": null,
+      "cap_keys": [
+       "codeLensProvider",
+       "completionProvider",
+       "definitionProvider",
+       "documentSymbolProvider",
+       "hoverProvider",
+       "referencesProvider",
+       "textDocumentSync"
+      ],
+      "server_info": {
+       "name": "rust-studio-native-lsp",
+       "version": "0.1.0"
+      }
+     },
+     "startup_to_init_ms": 62.3,
+     "documentSymbol": {
+      "ms": 0.2,
+      "error": null,
+      "items": 1,
+      "sample": [
+       "Widget"
+      ]
+     },
+     "completion": {
+      "ms": 0.2,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 0.1,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents",
+       "range"
+      ]
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 0.66,
+      "ws_mb_median": 3.97,
+      "peak_ws_mb": 3.97,
+      "peak_priv_mb": 0.66,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 15492,
+        "name": "rstudio-kotlin-lsp.exe",
+        "threads": 4,
+        "priv_mb": 0.66,
+        "ws_mb": 3.97
+       }
+      ]
+     }
+    },
+    "native-java": {
+     "label": "native-java",
+     "argv": [
+      "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\java\\target\\release\\rstudio-java-lsp.exe"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\Widget.java",
+     "language_id": "java",
+     "initialize": {
+      "ms": 2.9,
+      "error": null,
+      "cap_keys": [
+       "codeLensProvider",
+       "completionProvider",
+       "definitionProvider",
+       "documentSymbolProvider",
+       "hoverProvider",
+       "referencesProvider",
+       "textDocumentSync"
+      ],
+      "server_info": {
+       "name": "rust-studio-native-lsp",
+       "version": "0.1.0"
+      }
+     },
+     "startup_to_init_ms": 8.7,
+     "documentSymbol": {
+      "ms": 0.2,
+      "error": null,
+      "items": 1,
+      "sample": [
+       "Widget"
+      ]
+     },
+     "completion": {
+      "ms": 0.2,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 0.1,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents",
+       "range"
+      ]
+     },
+     "memory": {
+      "seconds": 1.04,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 0.67,
+      "ws_mb_median": 3.97,
+      "peak_ws_mb": 3.97,
+      "peak_priv_mb": 0.67,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 25368,
+        "name": "rstudio-java-lsp.exe",
+        "threads": 4,
+        "priv_mb": 0.67,
+        "ws_mb": 3.97
+       }
+      ]
+     }
+    },
+    "native-cpp": {
+     "label": "native-cpp",
+     "argv": [
+      "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\cpp-ndk\\target\\release\\rstudio-cpp-lsp.exe"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\widget.cpp",
+     "language_id": "cpp",
+     "initialize": {
+      "ms": 2.1,
+      "error": null,
+      "cap_keys": [
+       "codeLensProvider",
+       "completionProvider",
+       "definitionProvider",
+       "documentSymbolProvider",
+       "hoverProvider",
+       "referencesProvider",
+       "textDocumentSync"
+      ],
+      "server_info": {
+       "name": "rust-studio-native-lsp",
+       "version": "0.1.0"
+      }
+     },
+     "startup_to_init_ms": 7.4,
+     "documentSymbol": {
+      "ms": 0.2,
+      "error": null,
+      "items": 3,
+      "sample": [
+       "string",
+       "Widget",
+       "WidgetId"
+      ]
+     },
+     "completion": {
+      "ms": 0.2,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 0.1,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents",
+       "range"
+      ]
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 0.7,
+      "ws_mb_median": 3.99,
+      "peak_ws_mb": 3.99,
+      "peak_priv_mb": 0.7,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 23204,
+        "name": "rstudio-cpp-lsp.exe",
+        "threads": 4,
+        "priv_mb": 0.7,
+        "ws_mb": 3.99
+       }
+      ]
+     }
+    },
+    "native-files-json": {
+     "label": "native-files-json",
+     "argv": [
+      "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\file-plugins\\dist\\rstudio-files.exe"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\data.json",
+     "language_id": "json",
+     "initialize": {
+      "ms": 2.7,
+      "error": null,
+      "cap_keys": [
+       "completionProvider",
+       "definitionProvider",
+       "documentFormattingProvider",
+       "documentSymbolProvider",
+       "hoverProvider",
+       "referencesProvider",
+       "textDocumentSync"
+      ],
+      "server_info": null
+     },
+     "startup_to_init_ms": 8.7,
+     "documentSymbol": {
+      "ms": 29.8,
+      "error": null,
+      "items": 2,
+      "sample": [
+       "name",
+       "items"
+      ]
+     },
+     "completion": {
+      "ms": 0.1,
+      "error": null,
+      "items": 0,
+      "sample": []
+     },
+     "hover": {
+      "ms": 0.7,
+      "error": null
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 6.21,
+      "ws_mb_median": 9.96,
+      "peak_ws_mb": 9.96,
+      "peak_priv_mb": 6.21,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 12716,
+        "name": "rstudio-files.exe",
+        "threads": 4,
+        "priv_mb": 6.21,
+        "ws_mb": 9.96
+       }
+      ]
+     }
+    },
+    "native-files-yaml": {
+     "label": "native-files-yaml",
+     "argv": [
+      "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\native-toolchains\\file-plugins\\dist\\rstudio-files.exe"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\config.yaml",
+     "language_id": "yaml",
+     "initialize": {
+      "ms": 2.7,
+      "error": null,
+      "cap_keys": [
+       "completionProvider",
+       "definitionProvider",
+       "documentFormattingProvider",
+       "documentSymbolProvider",
+       "hoverProvider",
+       "referencesProvider",
+       "textDocumentSync"
+      ],
+      "server_info": null
+     },
+     "startup_to_init_ms": 6.4,
+     "documentSymbol": {
+      "ms": 31.7,
+      "error": null,
+      "items": 3,
+      "sample": [
+       "name",
+       "items",
+       "enabled"
+      ]
+     },
+     "completion": {
+      "ms": 0.1,
+      "error": null,
+      "items": 0,
+      "sample": []
+     },
+     "hover": {
+      "ms": 0.9,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents"
+      ]
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 6.31,
+      "ws_mb_median": 10.19,
+      "peak_ws_mb": 10.19,
+      "peak_priv_mb": 6.31,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 12948,
+        "name": "rstudio-files.exe",
+        "threads": 4,
+        "priv_mb": 6.31,
+        "ws_mb": 10.19
+       }
+      ]
+     }
+    },
+    "kotlin-language-server": {
+     "label": "kotlin-language-server",
+     "argv": [
+      "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot\\bin\\java.EXE",
+      "-cp",
+      "C:\\Users\\ADMIN\\.local\\ls-tools\\server\\lib\\*",
+      "org.javacs.kt.MainKt"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\Widget.kt",
+     "language_id": "kotlin",
+     "initialize": {
+      "ms": 2066.2,
+      "error": null,
+      "cap_keys": [
+       "codeActionProvider",
+       "completionProvider",
+       "definitionProvider",
+       "documentFormattingProvider",
+       "documentHighlightProvider",
+       "documentRangeFormattingProvider",
+       "documentSymbolProvider",
+       "executeCommandProvider",
+       "hoverProvider",
+       "inlayHintProvider",
+       "referencesProvider",
+       "renameProvider",
+       "semanticTokensProvider",
+       "signatureHelpProvider",
+       "textDocumentSync",
+       "workspace",
+       "workspaceSymbolProvider"
+      ],
+      "server_info": {
+       "name": "Kotlin Language Server"
+      }
+     },
+     "startup_to_init_ms": 2071.1,
+     "documentSymbol": {
+      "ms": 182.3,
+      "error": null,
+      "items": 1,
+      "sample": [
+       "Widget"
+      ]
+     },
+     "completion": {
+      "ms": 1129.8,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 366.8,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents",
+       "range"
+      ]
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 360.58,
+      "cpu_pct_total_capacity": 30.049,
+      "priv_mb_median": 396.11,
+      "ws_mb_median": 379.56,
+      "peak_ws_mb": 434.43,
+      "peak_priv_mb": 472.29,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 15748,
+        "name": "java.exe",
+        "threads": 42,
+        "priv_mb": 477.11,
+        "ws_mb": 479.75
+       }
+      ]
+     }
+    },
+    "jdtls": {
+     "label": "jdtls",
+     "argv": [
+      "C:\\Users\\ADMIN\\AppData\\Local\\Programs\\Python\\Python315\\python.EXE",
+      "C:\\Users\\ADMIN\\.local\\ls-tools\\jdtls\\bin\\jdtls",
+      "--java-executable",
+      "D:\\MISC INSTALLS\\Android Studio\\jbr\\bin\\java.exe",
+      "-data",
+      "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\jdtls-audit-data"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\Widget.java",
+     "language_id": "java",
+     "initialize": {
+      "ms": 8924.9,
+      "error": null,
+      "cap_keys": [
+       "callHierarchyProvider",
+       "codeActionProvider",
+       "codeLensProvider",
+       "completionProvider",
+       "declarationProvider",
+       "definitionProvider",
+       "documentFormattingProvider",
+       "documentHighlightProvider",
+       "documentOnTypeFormattingProvider",
+       "documentRangeFormattingProvider",
+       "documentSymbolProvider",
+       "executeCommandProvider",
+       "foldingRangeProvider",
+       "hoverProvider",
+       "implementationProvider",
+       "inlayHintProvider",
+       "referencesProvider",
+       "renameProvider",
+       "selectionRangeProvider",
+       "semanticTokensProvider",
+       "signatureHelpProvider",
+       "textDocumentSync",
+       "typeDefinitionProvider",
+       "typeHierarchyProvider",
+       "workspace",
+       "workspaceSymbolProvider"
+      ],
+      "server_info": {
+       "name": "JDT Language Server (Standard)",
+       "version": "1.65.0-SNAPSHOT"
+      }
+     },
+     "startup_to_init_ms": 8985.3,
+     "documentSymbol": {
+      "ms": 1247.6,
+      "error": null,
+      "items": 2,
+      "sample": [
+       "render()",
+       "Widget"
+      ]
+     },
+     "completion": {
+      "ms": 237.3,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 18.0,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents"
+      ]
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 171.16,
+      "cpu_pct_total_capacity": 14.264,
+      "priv_mb_median": 1297.64,
+      "ws_mb_median": 962.35,
+      "peak_ws_mb": 979.81,
+      "peak_priv_mb": 1299.93,
+      "peak_proc_count": 2,
+      "end_procs": [
+       {
+        "pid": 17056,
+        "name": "java.exe",
+        "threads": 71,
+        "priv_mb": 1285.7,
+        "ws_mb": 959.68
+       },
+       {
+        "pid": 22628,
+        "name": "python.exe",
+        "threads": 7,
+        "priv_mb": 11.81,
+        "ws_mb": 23.79
+       }
+      ]
+     }
+    },
+    "clangd": {
+     "label": "clangd",
+     "argv": [
+      "C:\\Users\\ADMIN\\.local\\ls-tools\\clangd_23.1.0\\bin\\clangd.exe",
+      "--log=error"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\widget.cpp",
+     "language_id": "cpp",
+     "initialize": {
+      "ms": 68.3,
+      "error": null,
+      "cap_keys": [
+       "astProvider",
+       "callHierarchyProvider",
+       "clangdInlayHintsProvider",
+       "codeActionProvider",
+       "compilationDatabase",
+       "completionProvider",
+       "declarationProvider",
+       "definitionProvider",
+       "documentFormattingProvider",
+       "documentHighlightProvider",
+       "documentLinkProvider",
+       "documentOnTypeFormattingProvider",
+       "documentRangeFormattingProvider",
+       "documentSymbolProvider",
+       "executeCommandProvider",
+       "foldingRangeProvider",
+       "hoverProvider",
+       "implementationProvider",
+       "inactiveRegionsProvider",
+       "inlayHintProvider",
+       "memoryUsageProvider",
+       "referencesProvider",
+       "renameProvider",
+       "selectionRangeProvider",
+       "semanticTokensProvider",
+       "signatureHelpProvider",
+       "standardTypeHierarchyProvider",
+       "textDocumentSync",
+       "typeDefinitionProvider",
+       "typeHierarchyProvider",
+       "workspaceSymbolProvider"
+      ],
+      "server_info": {
+       "name": "clangd",
+       "version": "clangd version 23.1.0 (https://github.com/llvm/llvm-project ea7d852a70e8bdfaf601d6626a760f9771b2c4b4) windows+grpc x86_64-pc-windows-msvc"
+      }
+     },
+     "startup_to_init_ms": 73.8,
+     "documentSymbol": {
+      "ms": 71.5,
+      "error": null,
+      "items": 3,
+      "sample": [
+       "Widget",
+       "render",
+       "WidgetId"
+      ]
+     },
+     "completion": {
+      "ms": 37.0,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 3.1,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "contents",
+       "range"
+      ]
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 69.41,
+      "ws_mb_median": 26.35,
+      "peak_ws_mb": 26.35,
+      "peak_priv_mb": 69.41,
+      "peak_proc_count": 1,
+      "end_procs": [
+       {
+        "pid": 20788,
+        "name": "clangd.exe",
+        "threads": 13,
+        "priv_mb": 69.41,
+        "ws_mb": 26.35
+       }
+      ]
+     }
+    },
+    "vscode-json-language-server": {
+     "label": "vscode-json-language-server",
+     "argv": [
+      "D:\\npm-global\\vscode-json-language-server.CMD",
+      "--stdio"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\data.json",
+     "language_id": "json",
+     "initialize": {
+      "ms": 548.7,
+      "error": null,
+      "cap_keys": [
+       "codeActionProvider",
+       "colorProvider",
+       "diagnosticProvider",
+       "documentFormattingProvider",
+       "documentLinkProvider",
+       "documentRangeFormattingProvider",
+       "documentSymbolProvider",
+       "foldingRangeProvider",
+       "hoverProvider",
+       "selectionRangeProvider",
+       "textDocumentSync"
+      ],
+      "server_info": null
+     },
+     "startup_to_init_ms": 561.9,
+     "documentSymbol": {
+      "ms": 4.7,
+      "error": null,
+      "items": 2,
+      "sample": [
+       "name",
+       "items"
+      ]
+     },
+     "completion": {
+      "ms": 2.1,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 1.1,
+      "error": null
+     },
+     "memory": {
+      "seconds": 1.04,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 43.21,
+      "ws_mb_median": 74.49,
+      "peak_ws_mb": 74.49,
+      "peak_priv_mb": 43.21,
+      "peak_proc_count": 2,
+      "end_procs": [
+       {
+        "pid": 2440,
+        "name": "node.exe",
+        "threads": 13,
+        "priv_mb": 35.78,
+        "ws_mb": 65.79
+       },
+       {
+        "pid": 4716,
+        "name": "cmd.exe",
+        "threads": 4,
+        "priv_mb": 7.43,
+        "ws_mb": 8.7
+       }
+      ]
+     }
+    },
+    "yaml-language-server": {
+     "label": "yaml-language-server",
+     "argv": [
+      "D:\\npm-global\\yaml-language-server.CMD",
+      "--stdio"
+     ],
+     "file": "C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-ls-audit\\app\\config.yaml",
+     "language_id": "yaml",
+     "initialize": {
+      "ms": 812.6,
+      "error": null,
+      "cap_keys": [
+       "codeActionProvider",
+       "codeLensProvider",
+       "completionProvider",
+       "definitionProvider",
+       "documentFormattingProvider",
+       "documentLinkProvider",
+       "documentOnTypeFormattingProvider",
+       "documentRangeFormattingProvider",
+       "documentSymbolProvider",
+       "executeCommandProvider",
+       "foldingRangeProvider",
+       "hoverProvider",
+       "renameProvider",
+       "selectionRangeProvider",
+       "textDocumentSync",
+       "workspace"
+      ],
+      "server_info": {
+       "name": "yaml-language-server",
+       "version": "2.0.0"
+      }
+     },
+     "startup_to_init_ms": 821.9,
+     "documentSymbol": {
+      "ms": 9.5,
+      "error": null,
+      "items": 3,
+      "sample": [
+       "name",
+       "items",
+       "enabled"
+      ]
+     },
+     "completion": {
+      "ms": 3.4,
+      "error": null,
+      "cap_keys": null,
+      "result_keys": [
+       "isIncomplete",
+       "items"
+      ]
+     },
+     "hover": {
+      "ms": 1.0,
+      "error": null
+     },
+     "memory": {
+      "seconds": 1.05,
+      "samples": 4,
+      "cpu_pct_one_core": 0.0,
+      "cpu_pct_total_capacity": 0.0,
+      "priv_mb_median": 91.7,
+      "ws_mb_median": 88.91,
+      "peak_ws_mb": 88.91,
+      "peak_priv_mb": 91.7,
+      "peak_proc_count": 2,
+      "end_procs": [
+       {
+        "pid": 20736,
+        "name": "node.exe",
+        "threads": 17,
+        "priv_mb": 83.96,
+        "ws_mb": 80.04
+       },
+       {
+        "pid": 23676,
+        "name": "cmd.exe",
+        "threads": 4,
+        "priv_mb": 7.74,
+        "ws_mb": 8.87
+       }
+      ]
+     }
+    }
+   },
+   "_secs": 148.4
+  },
+  "official_emu_v2": {
+   "command": "emulator -avd Pixel_API -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -skip-adb-auth [-wipe-data first run | -no-snapshot later runs]",
+   "apk": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\fixtures\\demo-app\\app\\build\\outputs\\apk\\free\\debug\\app-free-debug.apk",
+   "runs": [
+    {
+     "run": 1,
+     "wipe_data": true,
+     "log": "emulator_run1.log",
+     "launcher_pid": 6372,
+     "serial": "emulator-5554",
+     "discovery_s": 92.64,
+     "boot_completed_s": 92.88,
+     "props": {
+      "ro.build.version.release": "17",
+      "ro.build.id": "CE2A.260420.051.A2",
+      "ro.product.model": "sdk_gphone64_x86_64",
+      "ro.hardware": "ranchu",
+      "ro.adb.secure": "1",
+      "ro.build.version.sdk": "37"
+     },
+     "idle": {
+      "seconds": 10.18,
+      "samples": 37,
+      "cpu_pct_one_core": 740.76,
+      "cpu_pct_total_capacity": 61.73,
+      "priv_mb_median": 1531.39,
+      "ws_mb_median": 5168.54,
+      "peak_ws_mb": 5210.85,
+      "peak_priv_mb": 1635.3,
+      "peak_proc_count": 14,
+      "end_procs": [
+       {
+        "pid": 6372,
+        "name": "emulator.exe",
+        "threads": 2,
+        "priv_mb": 10.59,
+        "ws_mb": 11.74
+       },
+       {
+        "pid": 22628,
+        "name": "cmd.exe",
+        "threads": 3,
+        "priv_mb": 6.43,
+        "ws_mb": 8.01
+       },
+       {
+        "pid": 1992,
+        "name": "qemu-system-x86_64-headless.exe",
+        "threads": 191,
+        "priv_mb": 1602.04,
+        "ws_mb": 5148.43
+       },
+       {
+        "pid": 10672,
+        "name": "crashpad_handler.exe",
+        "threads": 6,
+        "priv_mb": 1.42,
+        "ws_mb": 7.91
+       },
+       {
+        "pid": 24272,
+        "name": "netsimd.exe",
+        "threads": 34,
+        "priv_mb": 11.45,
+        "ws_mb": 24.0
+       },
+       {
+        "pid": 26364,
+        "name": "adb.exe",
+        "threads": 4,
+        "priv_mb": 3.37,
+        "ws_mb": 10.76
+       }
+      ]
+     },
+     "install": {
+      "ms": 5329.6,
+      "rc": 0,
+      "stdout_tail": "Performing Streamed Install\nSuccess\n",
+      "stderr_tail": ""
+     },
+     "launch": {
+      "ms": 2628.1,
+      "rc": 0,
+      "stdout_tail": "Starting: Intent { cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity }\nStatus: ok\nLaunchState: COLD\nActivity: dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity\nTotalTime: 2529\nWaitTime: 2533\nComplete\n",
+      "stderr_tail": ""
+     },
+     "logcat_dump": {
+      "ms": 87.5,
+      "rc": 0,
+      "tail": " connect type: 0\n12-29 22:36:13.287  1209  1450 D TelephonyConfigUpdateInstallReceiver: getConfigParser: domain=satellite\n12-29 22:36:13.287  1209  1450 V SatelliteController: satelliteConfigParser is not ready\n12-29 22:36:13.287  1209  1450 D SatelliteController: isSatelliteAttachSupportedViaConfigupdater: return null (satelliteConfig is null)\n12-29 22:36:13.293  1770  1770 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color:export ANDROID_LOG_TAGS=''; exec logcat '-d' '-t' '300''\n"
+     },
+     "pid": "2437",
+     "mcp_device": {
+      "initialize_ms": 28.6,
+      "calls": {
+       "device_list": {
+        "ms": 442.1,
+        "isError": false,
+        "structured": {
+         "adb": "C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+         "available": true,
+         "awaiting_approval": [],
+         "count": 1,
+         "devices": [
+          {
+           "android_version": "17",
+           "api_level": 37,
+           "avd": "Pixel_API",
+           "kind": "emulator",
+           "model": "sdk gphone64 x86 64",
+           "serial": "emulator-5554",
+           "state": "online"
+          }
+         ]
+        },
+        "text": "1 device(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe\nemulator-5554\tonline\temulator\tsdk gphone64 x86 64\tavd: Pixel_API\n"
+       },
+       "device_get_info": {
+        "ms": 133.3,
+        "isError": false,
+        "structured": {
+         "abi": "x86_64",
+         "android_version": "17",
+         "api_level": 37,
+         "available": true,
+         "avd": "Pixel_API",
+         "boot_completed": true,
+         "brand": "google",
+         "device": "emu64xa",
+         "kind": "emulator",
+         "manufacturer": "Google",
+         "model": "sdk_gphone64_x86_64",
+         "properties": {
+          "ro.build.version.release": "17",
+          "ro.build.version.sdk": "37",
+          "ro.product.cpu.abi": "x86_64",
+          "ro.product.manufacturer": "Google",
+          "ro.product.model": "sdk_gphone64_x86_64",
+          "sys.boot_completed": "1"
+         },
+         "serial": "emulator-5554"
+        },
+        "text": "device emulator-5554\nmodel: sdk_gphone64_x86_64\nandroid: 17 (API 37)\nabi: x86_64\nbooted: true\navd: Pixel_API\n"
+       },
+       "app_launch": {
+        "ms": 397.8,
+        "isError": false,
+        "structured": {
+         "component": "dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity",
+         "launched": true,
+         "package": "dev.rstudio.fixture.free",
+         "serial": "emulator-5554"
+        },
+        "text": "launched dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity on emulator-5554\n"
+       },
+       "logcat_start": {
+        "ms": 47.5,
+        "isError": false,
+        "structured": {
+         "available": true,
+         "cursor": 0,
+         "logcat_id": "logcat1",
+         "note": "long-running stream; read incrementally with logcat_read and close with logcat_stop",
+         "query": {
+          "minimum": "verbose",
+          "packages": [],
+          "pids": [],
+          "processes": [],
+          "tags": [],
+          "text": null
+         },
+         "running": true,
+         "serial": "emulator-5554"
+        },
+        "text": "started logcat logcat1 on emulator-5554\n"
+       },
+       "logcat_read": {
+        "ms": 0.4,
+        "isError": false,
+        "structured": {
+         "available": true,
+         "count": 20,
+         "cursor": 0,
+         "dropped_lines": 0,
+         "lines": [
+          "--------- beginning of main",
+          "12-29 22:36:09.556  1329  1329 D BoundBrokerSvc: onBind: Intent { act=com.android.trust.provider.SignificantPlaceProvider.BIND xflg=0x4 cmp=com.google.android.gms/.chimera.PersistentInternalBoundBrokerService }",
+          "12-29 22:36:09.556  1329  1329 D BoundBrokerSvc: Loading bound service for intent: Intent { act=com.android.trust.provider.SignificantPlaceProvider.BIND xflg=0x4 cmp=com.google.android.gms/.chimera.PersistentInternalBoundBrokerService }",
+          "--------- beginning of system",
+          "12-29 22:36:09.577   632   632 W Looper  : Slow dispatch took 113ms main app=system_server main=true group=FOREGROUND h=android.app.ActivityThread$H c=android.app.LoadedApk$ReceiverDispatcher$Args$$ExternalSyntheticLambda0@938af m=0",
+          "12-29 22:36:09.578  1051  1067 I PermissionControllerServiceImpl: Updating user sensitive for uid 10172",
+          "12-29 22:36:09.618  1971  2266 W chbox:googleapp: Verification of m2.cu com.google.android.gms.dynamiteloader.DynamiteLoaderV2.b(android.database.Cursor) took 254.480ms (227.92 bytecodes/s) (0B arena alloc)",
+          "12-29 22:36:09.621  1313  1353 I Surface : Creating surface for consumer unnamed-1313-28 with slotExpansion=1 for 64 slots",
+          "12-29 22:36:09.629  1041  1041 I NoBackGesture: Config changed: newConfig={1.0 ?mcc0mnc [en_US] ldltr sw411dp w411dp h923dp 420dpi nrml long compactNeeded port finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2424) mAppBounds=Rect(0, 0 - 1080, 2424) mMaxBounds=Rect(0, 0 - 1080, 2424) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} as.4 s.58 fontWeightAdjustment=0} lastReportedConfig={1.0 ?mcc0mnc [en_US] ldltr sw411dp w411dp h923dp 420dpi nrml long compactNeeded port finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2424) mAppBounds=Rect(0, 0 - 1080, 2424) mMaxBounds=Rect(0, 0 - 1080, 2424) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} s.6 fontWeightAdjustment=0}",
+          "12-29 22:36:09.630  1041  1041 I NoBackGesture: NavbarController: newConfig={1.0 ?mcc0mnc [en_US] ldltr sw411dp w411dp h923dp 420dpi nrml long compactNeeded port finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2424) mAppBounds=Rect(0, 0 - 1080, 2424) mMaxBounds=Rect(0, 0 - 1080, 2424) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} as.4 s.58 fontWeightAdjustment=0} mTaskbarDelegate initialized=false willApplyConfigToNavbars=false navBarCount=0",
+          "12-29 22:36:09.637  1554  1833 I SP      : Sync for emoticon_content_description succeeded in 1839 ms: {added: [7a635888cb828dfa2fc744b7b9b50f04], metadata: false",
+          "12-29 22:36:09.638  1313  1353 E ConsumerBase: [ImageReader-173x173f1u2816m2-1313-23] abandonLocked: ConsumerBase is abandoned!",
+          "12-29 22:36:09.647  1770  1770 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:am start -W -n dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity'",
+          "12-29 22:36:09.651  1554  1833 I SP      : GC for 'emoticon_content_description' (10) with ttl of 0 ms took 0 ms (0/0/0)",
+          "12-29 22:36:09.653   632  1149 E RoleControllerServiceImpl: Default/fallback role holder package doesn't qualify for the role, package: com.google.android.gms, role: android.app.role.WALLET, user: 0",
+          "12-29 22:36:09.656  1041  1041 D NavigationModeController: onOverlayChanged",
+          "12-29 22:36:09.656  1041  1041 D NavigationModeController: getCurrentUserContext: contextUser=0 currentUser=0",
+          "12-29 22:36:09.656  1041  1041 D NavigationModeController: getCurrentInteractionMode: mode=2 contextUser=0",
+          "12-29 22:36:09.656  1041  1041 D NavigationModeController: updateCurrentInteractionMode: mode=2",
+          "12-29 22:36:09.656  1041  1041 D NavigationModeController:   contextUser=0"
+         ],
+         "logcat_id": "logcat1",
+         "next_cursor": 20,
+         "running": true,
+         "scanned_lines": 20,
+         "serial": "emulator-5554"
+        },
+        "text": "logcat logcat1 on emulator-5554 [running] cursor 0 -> 20\n--------- beginning of main\n12-29 22:36:09.556  1329  1329 D BoundBrokerSvc: onBind: Intent { act=com.android.trust.provider.SignificantPlaceProvider.BIND xflg=0x4 cmp=com.google.android.gms/.chimera.PersistentInternalBoundBrokerService }\n12-29 22:36:09.556  1329  1329 D BoundBrokerSvc: Loading bound service for intent: Intent { act=com.android.trust.provider.SignificantPlaceProvider.BIND xflg=0x4 cmp=com.google.android.gms/.chimera.Persis"
+       },
+       "logcat_stop": {
+        "ms": 20.1,
+        "isError": false,
+        "structured": {
+         "available": true,
+         "logcat_id": "logcat1",
+         "running": false,
+         "serial": "emulator-5554",
+         "stopped": true,
+         "was_running": true
+        },
+        "text": "stopped logcat logcat1\n"
+       },
+       "emulator_list": {
+        "ms": 195.4,
+        "isError": false,
+        "structured": {
+         "available": true,
+         "avd_home": "C:/Users/ADMIN/.android/avd",
+         "avds": [
+          {
+           "abi": "x86_64",
+           "device": "pixel_10a",
+           "name": "Pixel_10a",
+           "path": "C:/Users/ADMIN/.android/avd/Pixel_10a.avd",
+           "ram_mb": 2048,
+           "running": false,
+           "running_serial": null,
+           "target": "android-37.0"
+          },
+          {
+           "abi": "x86_64",
+           "device": "pixel_10a",
+           "name": "Pixel_API",
+           "path": "C:/Users/ADMIN/.android/avd/Pixel_API.avd",
+           "ram_mb": 3300,
+           "running": true,
+           "running_serial": "emulator-5554",
+           "target": ""
+          }
+         ],
+         "count": 2,
+         "emulator": "C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe"
+        },
+        "text": "2 AVD(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe (home C:/Users/ADMIN/.android/avd)\nPixel_10a\nPixel_API (running on emulator-5554)\n"
+       }
+      },
+      "logcat_id": "logcat1",
+      "shutdown": {
+       "ms": 1.4,
+       "rc": 0
+      }
+     },
+     "stop_s": 2.54,
+     "launcher_exited": true,
+     "qemu_leftover": false
+    },
+    {
+     "run": 2,
+     "wipe_data": false,
+     "log": "emulator_run2.log",
+     "launcher_pid": 896,
+     "serial": "emulator-5554",
+     "discovery_s": 13.72,
+     "boot_completed_s": 32.02,
+     "props": {
+      "ro.build.version.release": "17",
+      "ro.build.id": "CE2A.260420.051.A2",
+      "ro.product.model": "sdk_gphone64_x86_64",
+      "ro.hardware": "ranchu",
+      "ro.adb.secure": "1",
+      "ro.build.version.sdk": "37"
+     },
+     "idle": {
+      "seconds": 10.16,
+      "samples": 38,
+      "cpu_pct_one_core": 819.78,
+      "cpu_pct_total_capacity": 68.315,
+      "priv_mb_median": 5621.05,
+      "ws_mb_median": 3308.3,
+      "peak_ws_mb": 3426.75,
+      "peak_priv_mb": 5667.18,
+      "peak_proc_count": 14,
+      "end_procs": [
+       {
+        "pid": 896,
+        "name": "emulator.exe",
+        "threads": 2,
+        "priv_mb": 10.59,
+        "ws_mb": 11.75
+       },
+       {
+        "pid": 24464,
+        "name": "netsimd.exe",
+        "threads": 33,
+        "priv_mb": 9.86,
+        "ws_mb": 22.6
+       },
+       {
+        "pid": 8040,
+        "name": "qemu-system-x86_64-headless.exe",
+        "threads": 169,
+        "priv_mb": 5599.19,
+        "ws_mb": 3392.85
+       },
+       {
+        "pid": 7280,
+        "name": "crashpad_handler.exe",
+        "threads": 6,
+        "priv_mb": 1.41,
+        "ws_mb": 7.92
+       }
+      ]
+     },
+     "install": {
+      "ms": 15240.7,
+      "rc": 0,
+      "stdout_tail": "Performing Streamed Install\nSuccess\n",
+      "stderr_tail": ""
+     },
+     "launch": {
+      "ms": 4505.6,
+      "rc": 0,
+      "stdout_tail": "Starting: Intent { cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity }\nStatus: ok\nLaunchState: COLD\nActivity: dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity\nTotalTime: 4279\nWaitTime: 4283\nComplete\n",
+      "stderr_tail": ""
+     },
+     "logcat_dump": {
+      "ms": 93.9,
+      "rc": 0,
+      "tail": "egistry: \tat android.os.Handler.dispatchMessageImpl(Handler.java:135)\n12-29 22:37:30.711   997  1028 E SystemServiceRegistry: \tat android.os.Handler.dispatchMessage(Handler.java:125)\n12-29 22:37:30.711   997  1028 E SystemServiceRegistry: \tat android.os.Looper.loopOnce(Looper.java:296)\n12-29 22:37:30.711   997  1028 E SystemServiceRegistry: \tat android.os.Looper.loop(Looper.java:397)\n12-29 22:37:30.711   997  1028 E SystemServiceRegistry: \tat android.os.HandlerThread.run(HandlerThread.java:139)\n"
+     },
+     "pid": "2100",
+     "stop_s": 2.54,
+     "launcher_exited": true,
+     "qemu_leftover": false
+    },
+    {
+     "run": 3,
+     "wipe_data": false,
+     "log": "emulator_run3.log",
+     "launcher_pid": 5980,
+     "serial": "emulator-5554",
+     "discovery_s": 14.79,
+     "boot_completed_s": 34.4,
+     "props": {
+      "ro.build.version.release": "17",
+      "ro.build.id": "CE2A.260420.051.A2",
+      "ro.product.model": "sdk_gphone64_x86_64",
+      "ro.hardware": "ranchu",
+      "ro.adb.secure": "1",
+      "ro.build.version.sdk": "37"
+     },
+     "idle": {
+      "seconds": 10.04,
+      "samples": 36,
+      "cpu_pct_one_core": 745.07,
+      "cpu_pct_total_capacity": 62.09,
+      "priv_mb_median": 5619.11,
+      "ws_mb_median": 3260.36,
+      "peak_ws_mb": 3412.87,
+      "peak_priv_mb": 5652.86,
+      "peak_proc_count": 14,
+      "end_procs": [
+       {
+        "pid": 7920,
+        "name": "netsimd.exe",
+        "threads": 33,
+        "priv_mb": 9.81,
+        "ws_mb": 22.6
+       },
+       {
+        "pid": 14252,
+        "name": "qemu-system-x86_64-headless.exe",
+        "threads": 192,
+        "priv_mb": 5606.64,
+        "ws_mb": 3378.7
+       },
+       {
+        "pid": 5980,
+        "name": "emulator.exe",
+        "threads": 2,
+        "priv_mb": 10.73,
+        "ws_mb": 11.76
+       },
+       {
+        "pid": 25412,
+        "name": "crashpad_handler.exe",
+        "threads": 6,
+        "priv_mb": 1.44,
+        "ws_mb": 7.94
+       }
+      ]
+     },
+     "install": {
+      "ms": 15789.5,
+      "rc": 0,
+      "stdout_tail": "Performing Streamed Install\nSuccess\n",
+      "stderr_tail": ""
+     },
+     "launch": {
+      "ms": 4982.4,
+      "rc": 0,
+      "stdout_tail": "Starting: Intent { cmp=dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity }\nStatus: ok\nLaunchState: COLD\nActivity: dev.rstudio.fixture.free/dev.rstudio.fixture.MainActivity\nTotalTime: 4390\nWaitTime: 4560\nComplete\n",
+      "stderr_tail": ""
+     },
+     "logcat_dump": {
+      "ms": 126.5,
+      "rc": 0,
+      "tail": "gEnabled=true flags=0x6\n12-29 22:38:51.634   491   491 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color:export ANDROID_LOG_TAGS=''; exec logcat '-d' '-t' '300''\n12-29 22:38:51.643   914   956 I ndroid.systemui: Waiting for a blocking GC ProfileSaver\n12-29 22:38:51.658  1536  1560 I ggtn    : (REDACTED) Shared storage file not found for %s\n12-29 22:38:51.694  1067  1120 D WorkspaceItemProcessor: valid target true, marking restored: com.google.android.gm, itemType=0, restoreFlag=0\n"
+     },
+     "pid": "2054",
+     "stop_s": 2.04,
+     "launcher_exited": true,
+     "qemu_leftover": false
+    }
+   ],
+   "_secs": 279.7
+  }
+ }
+}

@@ -1,0 +1,15 @@
+id = "room-schema-lint"
+name = "Room Schema Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.room-schema-lint]
+label = "Room Schema"
+command = "rstudio-devtools room-schema-lint {project}"
+requires = ["project"]
+
+[contributes.run.room-schema-lint]
+label = "Room Schema"
+command = "rstudio-devtools room-schema-lint {project}"
+requires = ["project"]

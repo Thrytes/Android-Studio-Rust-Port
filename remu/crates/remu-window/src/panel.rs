@@ -28,9 +28,10 @@ use remu_control::{
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetStockObject, InvalidateRect,
-    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, COLOR_BTNFACE, DEFAULT_GUI_FONT,
-    DIB_RGB_COLORS, HBRUSH, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
+    SetBkColor, SetBkMode, SetStretchBltMode, SetTextColor, StretchDIBits,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, COLORONCOLOR, COLOR_BTNFACE, DIB_RGB_COLORS, HBRUSH, HDC,
+    PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
@@ -39,19 +40,21 @@ use windows::Win32::UI::Controls::Dialogs::{
 use windows::Win32::UI::Controls::BST_CHECKED;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetDlgItem,
-    GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, KillTimer, LoadCursorW, MessageBoxW,
-    MoveWindow, PostMessageW, RegisterClassW, SendMessageW, SetTimer, SetWindowLongPtrW,
-    SetWindowTextW, SystemParametersInfoW, BM_GETCHECK, BM_SETCHECK, CB_ADDSTRING, CB_GETCURSEL,
-    CB_RESETCONTENT, CB_SETCURSEL, CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, HMENU, IDC_ARROW,
-    IDYES, LBN_DBLCLK, LB_ADDSTRING, LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_RESETCONTENT,
-    LB_SETCURSEL, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, SPI_GETWORKAREA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CREATE, WM_DESTROY, WM_GETMINMAXINFO, WM_PAINT, WM_SETFONT, WM_SIZE, WM_TIMER,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetDlgCtrlID,
+    GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, KillTimer, LoadCursorW,
+    MessageBoxW, MoveWindow, PostMessageW, RegisterClassW, SendMessageW, SetTimer,
+    SetWindowLongPtrW, SetWindowTextW, SystemParametersInfoW, BM_GETCHECK, BM_SETCHECK,
+    CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CREATESTRUCTW, CW_USEDEFAULT,
+    GWLP_USERDATA, HMENU, IDC_ARROW, IDYES, LBN_DBLCLK, LB_ADDSTRING, LB_GETCURSEL, LB_GETTEXT,
+    LB_GETTEXTLEN, LB_RESETCONTENT, LB_SETCURSEL, MB_ICONQUESTION, MB_YESNO, MINMAXINFO,
+    SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_PAINT, WM_SETFONT, WM_SIZE,
+    WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
-use crate::win32::{CMD_FULLSCREEN, WM_APP_PANEL_CLOSED};
+use crate::theme::{apply_window_chrome, ThemePalette, UiFonts};
+use crate::win32::{CMD_FULLSCREEN, WM_APP_PANEL_CLOSED, WM_APP_THEME_CHANGED};
 
 const WM_APP_PANEL_DONE: u32 = WM_APP + 5;
 const TIMER_ID: usize = 1;
@@ -197,7 +200,8 @@ const ID_DL_HINT: i32 = 2337;
 
 // Raw Win32 style bits used by the static control table below.
 const S_CHILD_VISIBLE: u32 = 0x1000_0000 | 0x4000_0000;
-const S_STATIC: u32 = S_CHILD_VISIBLE;
+const SS_NOPREFIX: u32 = 0x0000_0080;
+const S_STATIC: u32 = S_CHILD_VISIBLE | SS_NOPREFIX;
 const S_TABSTOP: u32 = 0x0001_0000;
 const S_BORDER: u32 = 0x0080_0000;
 const S_VSCROLL: u32 = 0x0020_0000;
@@ -321,7 +325,7 @@ const CONTROLS: &[CtlSpec] = &[
         0,
         84,
         fill(0),
-        30,
+        36,
     ),
     spec(
         ID_DEVICE_STATUS,
@@ -330,9 +334,9 @@ const CONTROLS: &[CtlSpec] = &[
         S_STATIC,
         L,
         0,
-        118,
+        122,
         fill(0),
-        34,
+        32,
     ),
     spec(
         ID_SEC_BATTERY,
@@ -353,19 +357,19 @@ const CONTROLS: &[CtlSpec] = &[
         L,
         0,
         182,
-        fixed(26),
+        fixed(38),
         18,
     ),
-    spec(ID_BATT_LEVEL, EDIT, "", S_EDIT, L, 28, 180, fixed(40), 22),
+    spec(ID_BATT_LEVEL, EDIT, "", S_EDIT, L, 40, 180, fixed(40), 22),
     spec(
         ID_LABEL_BATT_STATUS,
         STATIC,
         "Status",
         S_STATIC,
         L,
-        74,
+        86,
         182,
-        fixed(40),
+        fixed(42),
         18,
     ),
     spec(
@@ -374,7 +378,7 @@ const CONTROLS: &[CtlSpec] = &[
         "",
         S_COMBO,
         L,
-        116,
+        130,
         180,
         fixed(112),
         200,
@@ -385,32 +389,32 @@ const CONTROLS: &[CtlSpec] = &[
         "Temp",
         S_STATIC,
         L,
-        234,
+        248,
         182,
-        fixed(32),
+        fixed(36),
         18,
     ),
-    spec(ID_BATT_TEMP, EDIT, "", S_EDIT, L, 268, 180, fixed(92), 22),
+    spec(ID_BATT_TEMP, EDIT, "", S_EDIT, L, 286, 180, fixed(76), 22),
     spec(
         ID_BATT_AC,
         BUTTON,
-        "AC powered",
+        "AC power",
         S_CHECKBOX,
         L,
         0,
         208,
-        fixed(86),
+        fixed(84),
         22,
     ),
     spec(
         ID_BATT_USB,
         BUTTON,
-        "USB powered",
+        "USB power",
         S_CHECKBOX,
         L,
-        92,
+        88,
         208,
-        fixed(92),
+        fixed(90),
         22,
     ),
     spec(
@@ -419,9 +423,9 @@ const CONTROLS: &[CtlSpec] = &[
         "Apply",
         S_BUTTON,
         L,
-        192,
+        186,
         207,
-        fixed(54),
+        fixed(56),
         24,
     ),
     spec(
@@ -430,9 +434,9 @@ const CONTROLS: &[CtlSpec] = &[
         "Reset",
         S_BUTTON,
         L,
-        250,
+        246,
         207,
-        fixed(54),
+        fixed(56),
         24,
     ),
     spec(
@@ -441,9 +445,9 @@ const CONTROLS: &[CtlSpec] = &[
         "Refresh",
         S_BUTTON,
         L,
-        308,
+        306,
         207,
-        fixed(54),
+        fixed(62),
         24,
     ),
     spec(
@@ -460,7 +464,7 @@ const CONTROLS: &[CtlSpec] = &[
     spec(
         ID_SEC_GPS,
         STATIC,
-        "Location (mock GPS: latitude/longitude/accuracy only; SIMULATED)",
+        "Location (mock GPS; SIMULATED)",
         S_STATIC,
         L,
         0,
@@ -992,7 +996,7 @@ const CONTROLS: &[CtlSpec] = &[
     spec(
         ID_SEC_WEBCAM,
         STATIC,
-        "Webcam preview (local host preview; Android HAL stays synthetic)",
+        "Webcam preview (local opt-in; HAL read-only)",
         S_STATIC,
         R,
         0,
@@ -1003,12 +1007,12 @@ const CONTROLS: &[CtlSpec] = &[
     spec(
         ID_CAM_OPTIN,
         BUTTON,
-        "Enable host webcam (explicit opt-in)",
+        "Enable host webcam (opt-in)",
         S_CHECKBOX,
         R,
         0,
         105,
-        fixed(202),
+        fixed(206),
         22,
     ),
     spec(
@@ -1017,9 +1021,9 @@ const CONTROLS: &[CtlSpec] = &[
         "Enumerate cameras",
         S_BUTTON,
         R,
-        208,
+        214,
         104,
-        fixed(116),
+        fixed(138),
         24,
     ),
     spec(
@@ -1141,9 +1145,9 @@ const CONTROLS: &[CtlSpec] = &[
         S_STATIC,
         R,
         0,
-        366,
+        352,
         fill(0),
-        104,
+        120,
     ),
     spec(
         ID_SEC_APPS,
@@ -1242,7 +1246,7 @@ const CONTROLS: &[CtlSpec] = &[
         R,
         0,
         614,
-        fixed(64),
+        fixed(74),
         18,
     ),
     spec(
@@ -1251,9 +1255,9 @@ const CONTROLS: &[CtlSpec] = &[
         "com.android.settings/.Settings",
         S_EDIT,
         R,
-        66,
+        76,
         612,
-        fixed(176),
+        fixed(216),
         22,
     ),
     spec(
@@ -1262,9 +1266,9 @@ const CONTROLS: &[CtlSpec] = &[
         "Launch",
         S_BUTTON,
         R,
-        248,
+        298,
         611,
-        fixed(66),
+        fixed(68),
         24,
     ),
     spec(
@@ -1445,10 +1449,33 @@ const CONTROLS: &[CtlSpec] = &[
     ),
 ];
 
-const PANEL_CLIENT_W: i32 = 820;
-const PANEL_CLIENT_H: i32 = 812;
-const PREVIEW_Y: i32 = 220;
-const PREVIEW_H: i32 = 140;
+const PANEL_CLIENT_W: i32 = 864;
+const PANEL_CLIENT_H: i32 = 824;
+const PREVIEW_Y: i32 = 218;
+const PREVIEW_H: i32 = 126;
+
+#[link(name = "uxtheme")]
+extern "system" {
+    fn SetWindowTheme(hwnd: HWND, psz_sub_app_name: PCWSTR, psz_sub_id_list: PCWSTR) -> i32;
+}
+
+fn apply_child_theme(hwnd: HWND, is_dark: bool) {
+    let theme_name = to_wide(if is_dark { "DarkMode_Explorer" } else { "Explorer" });
+    for spec in CONTROLS {
+        if let Some(child) = ctl(hwnd, spec.id) {
+            if matches!(spec.class, BUTTON | EDIT | COMBO | LISTBOX) {
+                // SAFETY: applying standard uxtheme visual style name to live child controls.
+                unsafe {
+                    let _ = SetWindowTheme(
+                        child,
+                        PCWSTR(theme_name.as_ptr()),
+                        PCWSTR::null(),
+                    );
+                }
+            }
+        }
+    }
+}
 
 fn px(value: i32, scale: f32) -> i32 {
     (value as f32 * scale).round() as i32
@@ -1479,6 +1506,63 @@ struct PanelState {
     tick: Cell<u64>,
     scale: f32,
     battery_prefilled: Cell<bool>,
+    palette: Cell<ThemePalette>,
+    bg_brush: Cell<HBRUSH>,
+    input_brush: Cell<HBRUSH>,
+    fonts: UiFonts,
+}
+
+impl PanelState {
+    fn set_palette(&self, hwnd: HWND, palette: ThemePalette) {
+        self.palette.set(palette);
+        let old_bg = self.bg_brush.replace(unsafe { CreateSolidBrush(palette.panel_bg.colorref()) });
+        if !old_bg.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(old_bg.into());
+            }
+        }
+        let old_in = self.input_brush.replace(unsafe { CreateSolidBrush(palette.input_bg.colorref()) });
+        if !old_in.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(old_in.into());
+            }
+        }
+        apply_window_chrome(hwnd, palette);
+        apply_child_theme(hwnd, palette.is_dark);
+        let _ = unsafe { InvalidateRect(Some(hwnd), None, true) };
+    }
+}
+
+impl Drop for PanelState {
+    fn drop(&mut self) {
+        for b in [self.bg_brush.get(), self.input_brush.get()] {
+            if !b.is_invalid() {
+                unsafe {
+                    let _ = DeleteObject(b.into());
+                }
+            }
+        }
+    }
+}
+
+const fn is_section_header(id: i32) -> bool {
+    matches!(id, ID_SEC_DEVICE..=ID_SEC_STATUS)
+}
+
+const fn is_hint_label(id: i32) -> bool {
+    matches!(
+        id,
+        ID_RESTART_NOTE
+            | ID_APPS_HINT
+            | ID_DL_HINT
+            | ID_CAM_BLOCKER
+            | ID_BATT_LIVE
+            | ID_GPS_LIVE
+            | ID_ROUTE_LIVE
+            | ID_SENSORS_LIVE
+            | ID_AUDIO_LIVE
+            | ID_CAM_LIVE
+    )
 }
 
 fn to_wide(text: &str) -> Vec<u16> {
@@ -1898,9 +1982,7 @@ fn layout_panel(hwnd: HWND, state: &PanelState, cw: i32, _ch: i32) {
     state.preview_rect.set(preview);
 }
 
-fn create_controls(hwnd: HWND, hinstance: HINSTANCE, scale: f32) {
-    // SAFETY: stock GDI font object; never deleted by the caller.
-    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+fn create_controls(hwnd: HWND, hinstance: HINSTANCE, scale: f32, fonts: &UiFonts) {
     let initial_col_w = px((PANEL_CLIENT_W - 24 - 12) / 2, scale);
     for spec in CONTROLS {
         let class = to_wide(spec.class);
@@ -1927,7 +2009,12 @@ fn create_controls(hwnd: HWND, hinstance: HINSTANCE, scale: f32) {
             )
         };
         if let Ok(child) = child {
-            // SAFETY: applying the stock GUI font to a live child control.
+            let font = if is_section_header(spec.id) {
+                fonts.body_semibold
+            } else {
+                fonts.body
+            };
+            // SAFETY: applying DPI-scaled Segoe UI font to a live child control.
             unsafe {
                 SendMessageW(
                     child,
@@ -2048,9 +2135,10 @@ pub(crate) fn open(
     main_hwnd: HWND,
     hinstance: HINSTANCE,
     device: Arc<DeviceControl>,
+    palette: ThemePalette,
 ) -> Result<HWND, String> {
     let class_name = to_wide("RemuControlPanelClass");
-    let title = to_wide("REMU - Settings / Device Controls");
+    let title = to_wide("REMU \u{2014} Settings & Device Controls");
     // SAFETY: loading a standard system cursor never transfers ownership.
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default();
     let sys_brush = (COLOR_BTNFACE.0 + 1) as usize as *mut c_void;
@@ -2069,7 +2157,10 @@ pub(crate) fn open(
         .map_err(|e| format!("could not start device-control worker: {e}"))?;
     // SAFETY: querying DPI of the live owner window; 0 falls back to 96 DPI.
     let dpi = unsafe { GetDpiForWindow(main_hwnd) };
-    let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    let eff_dpi = if dpi == 0 { 96 } else { dpi };
+    let scale = eff_dpi as f32 / 96.0;
+    let bg_brush = unsafe { CreateSolidBrush(palette.panel_bg.colorref()) };
+    let input_brush = unsafe { CreateSolidBrush(palette.input_bg.colorref()) };
     let state = Box::new(PanelState {
         main_hwnd,
         device,
@@ -2084,6 +2175,10 @@ pub(crate) fn open(
         tick: Cell::new(0),
         scale,
         battery_prefilled: Cell::new(false),
+        palette: Cell::new(palette),
+        bg_brush: Cell::new(bg_brush),
+        input_brush: Cell::new(input_brush),
+        fonts: UiFonts::new(eff_dpi),
     });
     let state_ptr = Box::into_raw(state);
 
@@ -2157,7 +2252,9 @@ pub(crate) fn open(
     state_ref
         .hwnd_slot
         .store(hwnd.0 as isize, Ordering::Release);
-    create_controls(hwnd, hinstance, state_ref.scale);
+    apply_window_chrome(hwnd, state_ref.palette.get());
+    create_controls(hwnd, hinstance, state_ref.scale, &state_ref.fonts);
+    apply_child_theme(hwnd, state_ref.palette.get().is_dark);
     prefill_controls(hwnd, state_ref);
     let mut client = RECT::default();
     // SAFETY: querying the live panel client rectangle.
@@ -2985,6 +3082,49 @@ unsafe extern "system" fn panel_proc(
     }
     let state = unsafe { &*state_ptr };
     match msg {
+        WM_APP_THEME_CHANGED => {
+            let palette = if wparam.0 != 0 {
+                ThemePalette::dark()
+            } else {
+                ThemePalette::light()
+            };
+            state.set_palette(hwnd, palette);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let mut cr = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut cr) };
+            unsafe { FillRect(hdc, &cr, state.bg_brush.get()) };
+            LRESULT(1)
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let child = HWND(lparam.0 as *mut c_void);
+            let id = unsafe { GetDlgCtrlID(child) };
+            let palette = state.palette.get();
+            unsafe {
+                SetBkMode(hdc, TRANSPARENT);
+                SetBkColor(hdc, palette.panel_bg.colorref());
+                if is_section_header(id) {
+                    SetTextColor(hdc, palette.accent.colorref());
+                } else if is_hint_label(id) {
+                    SetTextColor(hdc, palette.text_secondary.colorref());
+                } else {
+                    SetTextColor(hdc, palette.text_primary.colorref());
+                }
+            }
+            LRESULT(state.bg_brush.get().0 as isize)
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let palette = state.palette.get();
+            unsafe {
+                SetBkColor(hdc, palette.input_bg.colorref());
+                SetTextColor(hdc, palette.text_primary.colorref());
+            }
+            LRESULT(state.input_brush.get().0 as isize)
+        }
         WM_COMMAND => {
             // WM_COMMAND packs the control id in LOWORD(wParam) and the
             // notification code (BN_CLICKED, CBN_SELCHANGE, LBN_DBLCLK, ...)
@@ -3031,13 +3171,57 @@ unsafe extern "system" fn panel_proc(
             let mut ps = PAINTSTRUCT::default();
             // SAFETY: BeginPaint/EndPaint bracket the WM_PAINT handler.
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let palette = state.palette.get();
+            let scale = state.scale;
+            let mut cr = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut cr) };
+            let cw = (cr.right - cr.left).max(0);
+            let margin = px(12, scale);
+            let gap = px(12, scale);
+            let col_w = ((cw - 2 * margin - gap) / 2).max(px(300, scale));
+            let origins = [margin, margin + col_w + gap];
+
+            // Subtle hairline divider lines above secondary sections + vertical column divider.
+            unsafe {
+                let sep = CreateSolidBrush(palette.separator.colorref());
+                let mid_x = origins[0] + col_w + gap / 2;
+                let ch = (cr.bottom - cr.top).max(0);
+                FillRect(
+                    hdc,
+                    &RECT {
+                        left: mid_x,
+                        top: margin,
+                        right: mid_x + 1,
+                        bottom: (ch - margin).max(margin),
+                    },
+                    sep,
+                );
+                for spec in CONTROLS {
+                    if is_section_header(spec.id) && spec.y > 0 {
+                        let ox = origins[spec.col as usize];
+                        let dy = margin + px(spec.y - 4, scale);
+                        FillRect(
+                            hdc,
+                            &RECT {
+                                left: ox,
+                                top: dy,
+                                right: ox + col_w,
+                                bottom: dy + 1,
+                            },
+                            sep,
+                        );
+                    }
+                }
+                let _ = DeleteObject(sep.into());
+            }
+
             let rect = state.preview_rect.get();
             let pw = (rect.right - rect.left).max(0);
             let ph = (rect.bottom - rect.top).max(0);
             if pw > 0 && ph > 0 {
                 // SAFETY: local GDI brush created and deleted inside WM_PAINT.
                 unsafe {
-                    let black = CreateSolidBrush(COLORREF(0));
+                    let black = CreateSolidBrush(COLORREF(0x000E_0E10));
                     FillRect(hdc, &rect, black);
                     let _ = DeleteObject(black.into());
                 }
@@ -3072,6 +3256,7 @@ unsafe extern "system" fn panel_proc(
                         };
                         // SAFETY: `dib` stays alive for the synchronous StretchDIBits call.
                         unsafe {
+                            SetStretchBltMode(hdc, COLORONCOLOR);
                             StretchDIBits(
                                 hdc,
                                 rect.left + dst.x,

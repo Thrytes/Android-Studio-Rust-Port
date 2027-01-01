@@ -1,0 +1,15 @@
+id = "focused-test-guard"
+name = "Focused Test Guard"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.focused-test-guard]
+label = "Focused Tests"
+command = "rstudio-devtools focused-test-guard {project}"
+requires = ["project"]
+
+[contributes.run.focused-test-guard]
+label = "Focused Tests"
+command = "rstudio-devtools focused-test-guard {project}"
+requires = ["project"]

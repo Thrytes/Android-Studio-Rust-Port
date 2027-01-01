@@ -1,0 +1,13 @@
+.card {
+  --accent-color: #3366ff;
+  color: red;
+}
+
+#header {
+  margin: 0;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

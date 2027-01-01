@@ -1,0 +1,15 @@
+id = "poetry-cli"
+name = "Poetry"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.poetry-cli]
+label = "Poetry Check"
+command = "rstudio-devtools poetry {project}"
+requires = ["project"]
+
+[contributes.run.poetry-cli]
+label = "Poetry Check"
+command = "rstudio-devtools poetry {project}"
+requires = ["project"]

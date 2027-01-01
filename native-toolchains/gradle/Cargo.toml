@@ -1,0 +1,13 @@
+[package]
+name = "rstudio-gradle-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Rust Studio native Gradle integration: wrapper resolution, Kotlin DSL + Groovy script analysis, module/task discovery, JDK/toolchain selection, build-output parsing, DSL completion."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rstudio_gradle_plugin"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1.0.154"

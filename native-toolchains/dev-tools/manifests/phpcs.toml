@@ -1,0 +1,15 @@
+id = "phpcs"
+name = "PHP_CodeSniffer"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.phpcs]
+label = "PHP_CodeSniffer"
+command = "rstudio-devtools phpcs {project}"
+requires = ["project"]
+
+[contributes.run.phpcs]
+label = "PHP_CodeSniffer"
+command = "rstudio-devtools phpcs {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "ktlint"
+name = "ktlint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.ktlint]
+label = "ktlint"
+command = "rstudio-devtools ktlint {project}"
+requires = ["project"]
+
+[contributes.run.ktlint]
+label = "ktlint"
+command = "rstudio-devtools ktlint {project}"
+requires = ["project"]

@@ -1,0 +1,15 @@
+id = "typst-cli"
+name = "Typst Compiler"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.typst-cli]
+label = "Typst"
+command = "rstudio-devtools typst {project}"
+requires = ["project"]
+
+[contributes.run.typst-cli]
+label = "Typst"
+command = "rstudio-devtools typst {project}"
+requires = ["project"]

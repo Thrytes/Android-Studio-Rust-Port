@@ -1,0 +1,16 @@
+id = "luau-lsp"
+name = "Luau"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+luau = "luau"
+
+[contributes.lsp.luau]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.luau]
+keywords = ["local", "function", "end", "if", "then", "else", "elseif", "for", "in", "do", "while", "repeat", "until", "return", "break", "and", "or", "not", "nil", "true", "false", "type", "export", "continue", "typeof"]
+comment = "dash"

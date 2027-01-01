@@ -1,0 +1,15 @@
+id = "tflint"
+name = "TFLint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.tflint]
+label = "TFLint"
+command = "rstudio-devtools tflint {project}"
+requires = ["project"]
+
+[contributes.run.tflint]
+label = "TFLint"
+command = "rstudio-devtools tflint {project}"
+requires = ["project"]

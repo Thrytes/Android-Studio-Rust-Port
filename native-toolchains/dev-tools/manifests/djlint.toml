@@ -1,0 +1,15 @@
+id = "djlint"
+name = "djLint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.djlint]
+label = "djLint"
+command = "rstudio-devtools djlint {project}"
+requires = ["project"]
+
+[contributes.run.djlint]
+label = "djLint"
+command = "rstudio-devtools djlint {project}"
+requires = ["project"]

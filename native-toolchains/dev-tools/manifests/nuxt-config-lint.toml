@@ -1,0 +1,15 @@
+id = "nuxt-config-lint"
+name = "Nuxt Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.nuxt-config-lint]
+label = "Nuxt Config"
+command = "rstudio-devtools nuxt-config-lint {project}"
+requires = ["project"]
+
+[contributes.run.nuxt-config-lint]
+label = "Nuxt Config"
+command = "rstudio-devtools nuxt-config-lint {project}"
+requires = ["project"]

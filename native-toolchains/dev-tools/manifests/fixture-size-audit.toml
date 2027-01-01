@@ -1,0 +1,15 @@
+id = "fixture-size-audit"
+name = "Test Fixture Size Audit"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.fixture-size-audit]
+label = "Fixture Size"
+command = "rstudio-devtools fixture-size-audit {project}"
+requires = ["project"]
+
+[contributes.run.fixture-size-audit]
+label = "Fixture Size"
+command = "rstudio-devtools fixture-size-audit {project}"
+requires = ["project"]

@@ -1,0 +1,8 @@
+[package]
+name = "flutter-render"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust Flutter-compatible widget framework, element reconciliation, constraint-based layout engine, and CPU software pixel rasterizer."
+license = "MIT OR Apache-2.0"
+
+[dependencies]

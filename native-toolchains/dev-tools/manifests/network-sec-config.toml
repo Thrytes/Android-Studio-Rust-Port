@@ -1,0 +1,15 @@
+id = "network-sec-config"
+name = "Network Security Config Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.network-sec-config]
+label = "Network Sec Config"
+command = "rstudio-devtools network-sec-config {project}"
+requires = ["project"]
+
+[contributes.run.network-sec-config]
+label = "Network Sec Config"
+command = "rstudio-devtools network-sec-config {project}"
+requires = ["project"]

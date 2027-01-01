@@ -1,0 +1,15 @@
+id = "madge"
+name = "Madge"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.madge]
+label = "Madge circular"
+command = "rstudio-devtools madge {project}"
+requires = ["project"]
+
+[contributes.run.madge]
+label = "Madge circular"
+command = "rstudio-devtools madge {project}"
+requires = ["project"]

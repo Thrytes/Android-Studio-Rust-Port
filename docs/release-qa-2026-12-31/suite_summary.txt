@@ -1,0 +1,15 @@
+plugins | rc=0 | 1s | test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+mcp | rc=101 | 19s | test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.81s
+cli | rc=0 | 5s | test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.85s
+catalog_setup | rc=0 | 42s | test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.92s
+catalog_acceptance | rc=0 | 0s | test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s
+native_languages | rc=0 | 31s | test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.38s
+native_devtools | rc=0 | 42s | test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.46s
+remu | rc=0 | 5s | test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.13s
+gui | rc=0 | 10s | test result: ok. 216 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.08s
+lsp | rc=0 | 1s | test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+terminal | rc=0 | 1s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+workflow_e2e | rc=0 | 5s | test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.44s
+subprocess_output | rc=0 | 1s | test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+mcp_fixed (fresh 2026-12-31 build, fixed test) | rc=0 | 25s | test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.08s
+flaky_rerun_after_fix | 10 passed, 0 failed (isolated exact reruns)

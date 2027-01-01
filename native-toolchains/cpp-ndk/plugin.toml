@@ -1,0 +1,23 @@
+id = "rstudio-cpp-ndk"
+name = "C++ + NDK plugin"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+cpp = "cpp"
+cc = "cpp"
+cxx = "cpp"
+c = "cpp"
+hh = "cpp"
+h = "cpp"
+hxx = "cpp"
+hpp = "cpp"
+
+[contributes.lsp.cpp]
+command = "rstudio-cpp-lsp"
+args = []
+
+[contributes.lsp.c]
+command = "rstudio-cpp-lsp"
+args = []

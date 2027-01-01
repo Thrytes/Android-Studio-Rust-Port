@@ -1,0 +1,20 @@
+id = "project-stats-rs"
+name = "Project Stats (Rust CLI)"
+version = "0.1.0"
+api = 305
+description = "Working Rust companion CLI plugin that counts source files and lines in a project."
+author = "Rust Studio Examples"
+license = "MIT OR Apache-2.0"
+category = "Build & Productivity"
+platforms = ["windows", "linux", "macos"]
+capabilities = ["spawn", "project-read"]
+tags = ["rust", "stats", "cli"]
+
+[contributes.run.project_stats]
+label = "Project Stats"
+command = "project-stats-rs --project {project}"
+
+[contributes.toolwindows.project_stats]
+label = "Project Stats"
+command = "project-stats-rs --project {project}"
+requires = ["project"]

@@ -12,6 +12,9 @@
 #![warn(missing_docs)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod balloon;
+#[cfg(feature = "balloon-lab")]
+pub use balloon::diagnostic_balloon;
 pub mod block;
 pub mod console;
 pub mod device;

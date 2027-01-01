@@ -368,6 +368,11 @@ pub struct Gpu2d {
     last_display_info: Option<(u32, u32, bool)>,
     transfer_scratch: Vec<u8>,
     flush_scratch: Vec<u32>,
+    /// Opt-in compatibility quirk for Android Cuttlefish `com.google.cf.gralloc`
+    /// in software 2D mode: Linux `virtio_gpu_mode_dumb_create` hardcodes
+    /// `B8G8R8X8_UNORM` (2) while minigbm writes `RGBA_8888` (`[R, G, B, A]`).
+    /// Disabled by default so `PixelFormat` stays strictly spec-compliant.
+    dumb_buffer_rgba_quirk: bool,
 }
 
 fn read_u32(cmd: &[u8], offset: usize) -> Result<u32, Error> {
@@ -429,8 +434,15 @@ impl Gpu2d {
             last_display_info: None,
             transfer_scratch: Vec::new(),
             flush_scratch: Vec::new(),
+            dumb_buffer_rgba_quirk: false,
         };
         (device, stats)
+    }
+
+    /// Enable or disable the Android Cuttlefish dumb-buffer RGBA compatibility
+    /// quirk (interprets `B8G8R8X8_UNORM` 2D scanout flushes as `[R, G, B, X]`).
+    pub fn set_dumb_buffer_rgba_quirk(&mut self, enabled: bool) {
+        self.dumb_buffer_rgba_quirk = enabled;
     }
 
     /// Host display backend.
@@ -461,6 +473,14 @@ impl Gpu2d {
     /// Shared telemetry handle.
     pub fn stats_handle(&self) -> GpuStatsHandle {
         self.stats.clone()
+    }
+
+    /// Returns the currently attached guest backing `(gpa, length)` segments
+    /// for `resource_id`, if the resource exists.
+    pub fn backing_ranges(&self, resource_id: u32) -> Option<Vec<(u64, u32)>> {
+        self.resources
+            .get(&resource_id)
+            .map(|r| r.backing.iter().map(|b| (b.gpa, b.length)).collect())
     }
 
     /// Clears all resources, scanout state and accounting.
@@ -546,6 +566,15 @@ impl Gpu2d {
             }
         }
         Ok((responses::OK_DISPLAY_INFO, payload))
+    }
+
+    /// Transfer scanout ownership away from the software resource. A
+    /// subsequent UNREF of that buffer must not disable its replacement.
+    #[cfg(any(test, feature = "gpu-lab"))]
+    pub fn set_native_scanout(&mut self, scanout: Scanout) {
+        self.scanout = None;
+        self.scanout_rect = Rect::default();
+        self.display.set_scanout(scanout);
     }
 
     fn disable_scanout(&mut self) {
@@ -890,15 +919,56 @@ impl Gpu2d {
                 .try_reserve_exact(pixel_count - self.flush_scratch.capacity())
                 .map_err(|_| Error::OutOfResources)?;
         }
-        for row in 0..visible.height {
-            let start = (visible.y + row) as usize * stride + visible.x as usize * bpp;
-            let end = start + visible.width as usize * bpp;
-            let line = resource
-                .data
-                .get(start..end)
-                .ok_or(Error::InvalidParameter)?;
-            for pixel in line.as_chunks::<4>().0 {
-                self.flush_scratch.push(format.to_argb8888(*pixel));
+        let flush_format = if self.dumb_buffer_rgba_quirk && format == PixelFormat::B8G8R8X8Unorm {
+            PixelFormat::R8G8B8X8Unorm
+        } else {
+            format
+        };
+        let row_bytes = visible.width as usize * bpp;
+        let x_off = visible.x as usize * bpp;
+        // Pre-size once and hoist format dispatch outside the pixel loop so
+        // LLVM can vectorize each scanline without per-pixel push() checks or
+        // branch dispatch (1.15M iterations per 720x1600 frame).
+        self.flush_scratch.resize(pixel_count, 0);
+        let dst_all = &mut self.flush_scratch[..pixel_count];
+        let w = visible.width as usize;
+        macro_rules! convert_rows {
+            ($conv:expr) => {{
+                for (row, dst_row) in (0..visible.height).zip(dst_all.chunks_exact_mut(w)) {
+                    let start = (visible.y + row) as usize * stride + x_off;
+                    let line = resource
+                        .data
+                        .get(start..start + row_bytes)
+                        .ok_or(Error::InvalidParameter)?;
+                    let conv = $conv;
+                    for (dst, pixel) in dst_row.iter_mut().zip(line.as_chunks::<4>().0) {
+                        *dst = conv(*pixel);
+                    }
+                }
+            }};
+        }
+        match flush_format {
+            PixelFormat::B8G8R8A8Unorm => convert_rows!(u32::from_le_bytes),
+            PixelFormat::B8G8R8X8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[0], p[1], p[2], 0xFF]))
+            }
+            PixelFormat::A8R8G8B8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[3], p[2], p[1], p[0]]))
+            }
+            PixelFormat::X8R8G8B8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[3], p[2], p[1], 0xFF]))
+            }
+            PixelFormat::R8G8B8A8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[2], p[1], p[0], p[3]]))
+            }
+            PixelFormat::X8B8G8R8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[1], p[2], p[3], 0xFF]))
+            }
+            PixelFormat::A8B8G8R8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[1], p[2], p[3], p[0]]))
+            }
+            PixelFormat::R8G8B8X8Unorm => {
+                convert_rows!(|p: [u8; 4]| u32::from_le_bytes([p[2], p[1], p[0], 0xFF]))
             }
         }
         let present_started = Instant::now();
@@ -1846,6 +1916,94 @@ mod tests {
     }
 
     #[test]
+    fn dumb_buffer_rgba_quirk_only_affects_bgrx_when_enabled() {
+        // Android Cuttlefish RGBA quadrants written into a B8G8R8X8_UNORM (2)
+        // dumb buffer: red, green, blue, yellow.
+        let guest: [u8; 16] = [
+            255, 0, 0, 255, // red   [R, G, B, A]
+            0, 255, 0, 255, // green [R, G, B, A]
+            0, 0, 255, 255, // blue  [R, G, B, A]
+            255, 255, 0, 255, // yellow[R, G, B, A]
+        ];
+        let memory = SliceMemory::new(&guest);
+
+        // Default (spec-compliant Linux DRM/KMS): B8G8R8X8Unorm treats bytes as [B, G, R, X].
+        let mut strict = Gpu2d::new(
+            Box::new(TestDisplay::with_panel(DisplayPanel::new(2, 2))),
+            Limits::default(),
+        );
+        assert_eq!(
+            response_type(&create_with_format(
+                &mut strict,
+                1,
+                PixelFormat::B8G8R8X8Unorm.raw(),
+                2,
+                2
+            )),
+            responses::OK_NODATA
+        );
+        let full = Rect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        attach(&mut strict, 1, 0, 16);
+        transfer(&mut strict, &memory, 1, full);
+        set_scanout(&mut strict, 0, 1, full);
+        flush(&mut strict, 1, full);
+        assert_eq!(
+            strict.display().framebuffer(),
+            vec![0xFF00_00FF, 0xFF00_FF00, 0xFFFF_0000, 0xFF00_FFFF]
+        );
+
+        // Opt-in Android Cuttlefish quirk: B8G8R8X8Unorm flushes as [R, G, B, X].
+        let mut quirk = Gpu2d::new(
+            Box::new(TestDisplay::with_panel(DisplayPanel::new(2, 2))),
+            Limits::default(),
+        );
+        quirk.set_dumb_buffer_rgba_quirk(true);
+        assert_eq!(
+            response_type(&create_with_format(
+                &mut quirk,
+                1,
+                PixelFormat::B8G8R8X8Unorm.raw(),
+                2,
+                2
+            )),
+            responses::OK_NODATA
+        );
+        attach(&mut quirk, 1, 0, 16);
+        transfer(&mut quirk, &memory, 1, full);
+        set_scanout(&mut quirk, 0, 1, full);
+        flush(&mut quirk, 1, full);
+        assert_eq!(
+            quirk.display().framebuffer(),
+            vec![0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0xFFFF_FF00]
+        );
+
+        // Other formats (e.g. B8G8R8A8Unorm) are unaffected by the quirk.
+        assert_eq!(
+            response_type(&create_with_format(
+                &mut quirk,
+                2,
+                PixelFormat::B8G8R8A8Unorm.raw(),
+                2,
+                2
+            )),
+            responses::OK_NODATA
+        );
+        attach(&mut quirk, 2, 0, 16);
+        transfer(&mut quirk, &memory, 2, full);
+        set_scanout(&mut quirk, 0, 2, full);
+        flush(&mut quirk, 2, full);
+        assert_eq!(
+            quirk.display().framebuffer(),
+            vec![0xFF00_00FF, 0xFF00_FF00, 0xFFFF_0000, 0xFF00_FFFF]
+        );
+    }
+
+    #[test]
     fn offscreen_flush_and_double_triple_buffering_isolate_scanout() {
         let mut device = device();
         let make_frame = |color: u32| -> Vec<u8> {
@@ -2057,5 +2215,92 @@ mod tests {
         );
         let px = display.read_pixels();
         assert_eq!(px, &[1, 2, 5, 6]);
+    }
+
+    #[test]
+    fn hoisted_flush_matches_to_argb8888_for_all_formats() {
+        let formats = [
+            PixelFormat::B8G8R8A8Unorm,
+            PixelFormat::B8G8R8X8Unorm,
+            PixelFormat::A8R8G8B8Unorm,
+            PixelFormat::X8R8G8B8Unorm,
+            PixelFormat::R8G8B8A8Unorm,
+            PixelFormat::X8B8G8R8Unorm,
+            PixelFormat::A8B8G8R8Unorm,
+            PixelFormat::R8G8B8X8Unorm,
+        ];
+        // Odd dimensions (5x3) with partial rect (x=1, y=1, w=3, h=2).
+        let (rw, rh) = (5u32, 3u32);
+        let rect = Rect {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 2,
+        };
+        let mut raw = Vec::with_capacity((rw * rh * 4) as usize);
+        for i in 0..(rw * rh) {
+            let b = (i * 17) as u8;
+            raw.extend_from_slice(&[
+                b,
+                b.wrapping_add(11),
+                b.wrapping_add(23),
+                b.wrapping_add(37),
+            ]);
+        }
+        let mem = SliceMemory::new(&raw);
+        for (idx, fmt) in formats.into_iter().enumerate() {
+            let id = idx as u32 + 1;
+            let mut device =
+                Gpu2d::new(Box::new(TestDisplay::with_size(rw, rh)), Limits::default());
+            assert_eq!(
+                response_type(&create_with_format(&mut device, id, fmt.raw(), rw, rh)),
+                responses::OK_NODATA
+            );
+            attach(&mut device, id, 0, raw.len() as u32);
+            transfer(
+                &mut device,
+                &mem,
+                id,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: rw,
+                    height: rh,
+                },
+            );
+            assert_eq!(
+                response_type(&set_scanout(
+                    &mut device,
+                    0,
+                    id,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: rw,
+                        height: rh
+                    }
+                )),
+                responses::OK_NODATA
+            );
+            assert_eq!(
+                response_type(&flush(&mut device, id, rect)),
+                responses::OK_NODATA
+            );
+            let fb = device.display().framebuffer();
+            for dy in 0..rect.height {
+                for dx in 0..rect.width {
+                    let sx = (rect.x + dx) as usize;
+                    let sy = (rect.y + dy) as usize;
+                    let off = (sy * rw as usize + sx) * 4;
+                    let expected =
+                        fmt.to_argb8888([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
+                    assert_eq!(
+                        fb[sy * rw as usize + sx],
+                        expected,
+                        "mismatch for {fmt:?} at ({sx},{sy})"
+                    );
+                }
+            }
+        }
     }
 }

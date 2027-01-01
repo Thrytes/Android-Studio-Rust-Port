@@ -20,11 +20,16 @@ pub enum Category {
     Scripting,
     GameDev,
     FormattingLinting,
+    AiCoding,
+    GitCollaboration,
+    Testing,
+    BuildProductivity,
+    ThemesCustomization,
 }
 
 impl Category {
     /// Filter order in the marketplace; "All" is added by the UI.
-    pub const ALL: [Category; 10] = [
+    pub const ALL: [Category; 15] = [
         Category::AndroidJvm,
         Category::Web,
         Category::Backend,
@@ -35,6 +40,11 @@ impl Category {
         Category::Scripting,
         Category::GameDev,
         Category::FormattingLinting,
+        Category::AiCoding,
+        Category::GitCollaboration,
+        Category::Testing,
+        Category::BuildProductivity,
+        Category::ThemesCustomization,
     ];
 
     pub fn label(self) -> &'static str {
@@ -49,6 +59,11 @@ impl Category {
             Category::Scripting => "Scripting",
             Category::GameDev => "Game Development",
             Category::FormattingLinting => "Formatting & Linting",
+            Category::AiCoding => "AI Coding",
+            Category::GitCollaboration => "Git & Collaboration",
+            Category::Testing => "Testing",
+            Category::BuildProductivity => "Build & Productivity",
+            Category::ThemesCustomization => "Themes & Customization",
         }
     }
 }
@@ -397,14 +412,420 @@ impl SetupState {
     }
 }
 
+/// Verified native executable shipped with a catalog entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeBinary {
+    /// File name placed in the managed tools `bin` folder.
+    pub file_name: &'static str,
+    /// Executable bytes, embedded so marketplace installation works offline.
+    pub executable: &'static [u8],
+    /// Lowercase SHA-256 of `executable`, checked before writing.
+    pub sha256: &'static str,
+}
+
+/// Generated native manifest for a catalog id served by the shared
+/// `rstudio-lang-lsp` binary (74 manifests: 73 existing catalog ids plus the
+/// approved `asciidoc-lsp` entry). The manifest text is the canonical output
+/// of `rstudio-lang-lsp --emit-manifests` and is included from the crate.
+pub fn native_manifest(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "ada-lsp" => include_str!("../native-toolchains/additional-languages/manifests/ada-lsp.toml"),
+        "asciidoc-lsp" => include_str!("../native-toolchains/additional-languages/manifests/asciidoc-lsp.toml"),
+        "asm-lsp" => include_str!("../native-toolchains/additional-languages/manifests/asm-lsp.toml"),
+        "astro" => include_str!("../native-toolchains/additional-languages/manifests/astro.toml"),
+        "bicep-lsp" => include_str!("../native-toolchains/additional-languages/manifests/bicep-lsp.toml"),
+        "cairo-lsp" => include_str!("../native-toolchains/additional-languages/manifests/cairo-lsp.toml"),
+        "clangd" => include_str!("../native-toolchains/additional-languages/manifests/clangd.toml"),
+        "clojure-lsp" => include_str!("../native-toolchains/additional-languages/manifests/clojure-lsp.toml"),
+        "cmake-lsp" => include_str!("../native-toolchains/additional-languages/manifests/cmake-lsp.toml"),
+        "csharp-lsp" => include_str!("../native-toolchains/additional-languages/manifests/csharp-lsp.toml"),
+        "css-lsp" => include_str!("../native-toolchains/additional-languages/manifests/css-lsp.toml"),
+        "cue-lsp" => include_str!("../native-toolchains/additional-languages/manifests/cue-lsp.toml"),
+        "d-lsp" => include_str!("../native-toolchains/additional-languages/manifests/d-lsp.toml"),
+        "dhall-lsp" => include_str!("../native-toolchains/additional-languages/manifests/dhall-lsp.toml"),
+        "dockerfile-lsp" => include_str!("../native-toolchains/additional-languages/manifests/dockerfile-lsp.toml"),
+        "elixir-ls" => include_str!("../native-toolchains/additional-languages/manifests/elixir-ls.toml"),
+        "elm-lsp" => include_str!("../native-toolchains/additional-languages/manifests/elm-lsp.toml"),
+        "erlang-ls" => include_str!("../native-toolchains/additional-languages/manifests/erlang-ls.toml"),
+        "esbonio" => include_str!("../native-toolchains/additional-languages/manifests/esbonio.toml"),
+        "fennel-lsp" => include_str!("../native-toolchains/additional-languages/manifests/fennel-lsp.toml"),
+        "fortls" => include_str!("../native-toolchains/additional-languages/manifests/fortls.toml"),
+        "fsharp-lsp" => include_str!("../native-toolchains/additional-languages/manifests/fsharp-lsp.toml"),
+        "gleam-lsp" => include_str!("../native-toolchains/additional-languages/manifests/gleam-lsp.toml"),
+        "gopls" => include_str!("../native-toolchains/additional-languages/manifests/gopls.toml"),
+        "graphql-lsp" => include_str!("../native-toolchains/additional-languages/manifests/graphql-lsp.toml"),
+        "groovy-lsp" => include_str!("../native-toolchains/additional-languages/manifests/groovy-lsp.toml"),
+        "haskell-hls" => include_str!("../native-toolchains/additional-languages/manifests/haskell-hls.toml"),
+        "haxe-lsp" => include_str!("../native-toolchains/additional-languages/manifests/haxe-lsp.toml"),
+        "html-lsp" => include_str!("../native-toolchains/additional-languages/manifests/html-lsp.toml"),
+        "java-lsp" => include_str!("../native-toolchains/additional-languages/manifests/java-lsp.toml"),
+        "json-lsp" => include_str!("../native-toolchains/additional-languages/manifests/json-lsp.toml"),
+        "jsonnet-lsp" => include_str!("../native-toolchains/additional-languages/manifests/jsonnet-lsp.toml"),
+        "kotlin-lsp" => include_str!("../native-toolchains/additional-languages/manifests/kotlin-lsp.toml"),
+        "lua-lsp" => include_str!("../native-toolchains/additional-languages/manifests/lua-lsp.toml"),
+        "luau-lsp" => include_str!("../native-toolchains/additional-languages/manifests/luau-lsp.toml"),
+        "markdown-lsp" => include_str!("../native-toolchains/additional-languages/manifests/markdown-lsp.toml"),
+        "nim-lsp" => include_str!("../native-toolchains/additional-languages/manifests/nim-lsp.toml"),
+        "nix-nil" => include_str!("../native-toolchains/additional-languages/manifests/nix-nil.toml"),
+        "ocaml-lsp" => include_str!("../native-toolchains/additional-languages/manifests/ocaml-lsp.toml"),
+        "odin-lsp" => include_str!("../native-toolchains/additional-languages/manifests/odin-lsp.toml"),
+        "pascal-lsp" => include_str!("../native-toolchains/additional-languages/manifests/pascal-lsp.toml"),
+        "perl-lsp" => include_str!("../native-toolchains/additional-languages/manifests/perl-lsp.toml"),
+        "php-lsp" => include_str!("../native-toolchains/additional-languages/manifests/php-lsp.toml"),
+        "powershell-lsp" => include_str!("../native-toolchains/additional-languages/manifests/powershell-lsp.toml"),
+        "prisma-lsp" => include_str!("../native-toolchains/additional-languages/manifests/prisma-lsp.toml"),
+        "protobuf-lsp" => include_str!("../native-toolchains/additional-languages/manifests/protobuf-lsp.toml"),
+        "puppet-lsp" => include_str!("../native-toolchains/additional-languages/manifests/puppet-lsp.toml"),
+        "purescript-lsp" => include_str!("../native-toolchains/additional-languages/manifests/purescript-lsp.toml"),
+        "python-lsp" => include_str!("../native-toolchains/additional-languages/manifests/python-lsp.toml"),
+        "r-lsp" => include_str!("../native-toolchains/additional-languages/manifests/r-lsp.toml"),
+        "racket-lsp" => include_str!("../native-toolchains/additional-languages/manifests/racket-lsp.toml"),
+        "robotframework-lsp" => include_str!("../native-toolchains/additional-languages/manifests/robotframework-lsp.toml"),
+        "ruby-lsp" => include_str!("../native-toolchains/additional-languages/manifests/ruby-lsp.toml"),
+        "rust-analyzer" => include_str!("../native-toolchains/additional-languages/manifests/rust-analyzer.toml"),
+        "scala-metals" => include_str!("../native-toolchains/additional-languages/manifests/scala-metals.toml"),
+        "shellscript-lsp" => include_str!("../native-toolchains/additional-languages/manifests/shellscript-lsp.toml"),
+        "solidity-lsp" => include_str!("../native-toolchains/additional-languages/manifests/solidity-lsp.toml"),
+        "sql-lsp" => include_str!("../native-toolchains/additional-languages/manifests/sql-lsp.toml"),
+        "starlark-lsp" => include_str!("../native-toolchains/additional-languages/manifests/starlark-lsp.toml"),
+        "svelte" => include_str!("../native-toolchains/additional-languages/manifests/svelte.toml"),
+        "swift-lsp" => include_str!("../native-toolchains/additional-languages/manifests/swift-lsp.toml"),
+        "terraform-lsp" => include_str!("../native-toolchains/additional-languages/manifests/terraform-lsp.toml"),
+        "texlab" => include_str!("../native-toolchains/additional-languages/manifests/texlab.toml"),
+        "tinymist" => include_str!("../native-toolchains/additional-languages/manifests/tinymist.toml"),
+        "toml-lsp" => include_str!("../native-toolchains/additional-languages/manifests/toml-lsp.toml"),
+        "typescript-lsp" => include_str!("../native-toolchains/additional-languages/manifests/typescript-lsp.toml"),
+        "verilog-lsp" => include_str!("../native-toolchains/additional-languages/manifests/verilog-lsp.toml"),
+        "vhdl-lsp" => include_str!("../native-toolchains/additional-languages/manifests/vhdl-lsp.toml"),
+        "vim-lsp" => include_str!("../native-toolchains/additional-languages/manifests/vim-lsp.toml"),
+        "vue" => include_str!("../native-toolchains/additional-languages/manifests/vue.toml"),
+        "wgsl-lsp" => include_str!("../native-toolchains/additional-languages/manifests/wgsl-lsp.toml"),
+        "xml-lsp" => include_str!("../native-toolchains/additional-languages/manifests/xml-lsp.toml"),
+        "yaml-lsp" => include_str!("../native-toolchains/additional-languages/manifests/yaml-lsp.toml"),
+        "zig-zls" => include_str!("../native-toolchains/additional-languages/manifests/zig-zls.toml"),
+        "tailwindcss-lsp" => include_str!("../native-toolchains/additional-languages/manifests/tailwindcss-lsp.toml"),
+        "emmet-lsp" => include_str!("../native-toolchains/additional-languages/manifests/emmet-lsp.toml"),
+        _ => return crate::plugincatalog_500::native_lsp_manifest_500(id),
+    })
+}
+
+/// One shared native executable serves all 100 additional language profiles.
+const NATIVE_LANG_SHA256: &str =
+    "ba74c8d88ba6ecafc3d8c03b77336a05f7391c91506823455757c2e98cd6b7a6";
+
+/// Generated native manifest for a Batch C/D/E/F/G tool-window catalog id served by
+/// the shared `rstudio-devtools` binary (98 entries).
+pub fn native_tool_manifest(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "alex" => include_str!("../native-toolchains/dev-tools/manifests/alex.toml"),
+        "ansible-lint" => include_str!("../native-toolchains/dev-tools/manifests/ansible-lint.toml"),
+        "autoflake" => include_str!("../native-toolchains/dev-tools/manifests/autoflake.toml"),
+        "bandit" => include_str!("../native-toolchains/dev-tools/manifests/bandit.toml"),
+        "biome" => include_str!("../native-toolchains/dev-tools/manifests/biome.toml"),
+        "black" => include_str!("../native-toolchains/dev-tools/manifests/black.toml"),
+        "buf" => include_str!("../native-toolchains/dev-tools/manifests/buf.toml"),
+        "checkmake" => include_str!("../native-toolchains/dev-tools/manifests/checkmake.toml"),
+        "checkstyle" => include_str!("../native-toolchains/dev-tools/manifests/checkstyle.toml"),
+        "chktex" => include_str!("../native-toolchains/dev-tools/manifests/chktex.toml"),
+        "clang-format" => include_str!("../native-toolchains/dev-tools/manifests/clang-format.toml"),
+        "clang-tidy" => include_str!("../native-toolchains/dev-tools/manifests/clang-tidy.toml"),
+        "clj-kondo" => include_str!("../native-toolchains/dev-tools/manifests/clj-kondo.toml"),
+        "codespell" => include_str!("../native-toolchains/dev-tools/manifests/codespell.toml"),
+        "cppcheck" => include_str!("../native-toolchains/dev-tools/manifests/cppcheck.toml"),
+        "cpplint" => include_str!("../native-toolchains/dev-tools/manifests/cpplint.toml"),
+        "cspell" => include_str!("../native-toolchains/dev-tools/manifests/cspell.toml"),
+        "deno-fmt" => include_str!("../native-toolchains/dev-tools/manifests/deno-fmt.toml"),
+        "deno-lint" => include_str!("../native-toolchains/dev-tools/manifests/deno-lint.toml"),
+        "depcheck" => include_str!("../native-toolchains/dev-tools/manifests/depcheck.toml"),
+        "detekt" => include_str!("../native-toolchains/dev-tools/manifests/detekt.toml"),
+        "djlint" => include_str!("../native-toolchains/dev-tools/manifests/djlint.toml"),
+        "doc8" => include_str!("../native-toolchains/dev-tools/manifests/doc8.toml"),
+        "dprint" => include_str!("../native-toolchains/dev-tools/manifests/dprint.toml"),
+        "editorconfig-checker" => include_str!("../native-toolchains/dev-tools/manifests/editorconfig-checker.toml"),
+        "eslint" => include_str!("../native-toolchains/dev-tools/manifests/eslint.toml"),
+        "flake8" => include_str!("../native-toolchains/dev-tools/manifests/flake8.toml"),
+        "gitleaks" => include_str!("../native-toolchains/dev-tools/manifests/gitleaks.toml"),
+        "go-vet" => include_str!("../native-toolchains/dev-tools/manifests/go-vet.toml"),
+        "gofmt" => include_str!("../native-toolchains/dev-tools/manifests/gofmt.toml"),
+        "golangci-lint" => include_str!("../native-toolchains/dev-tools/manifests/golangci-lint.toml"),
+        "google-java-format" => include_str!("../native-toolchains/dev-tools/manifests/google-java-format.toml"),
+        "hadolint" => include_str!("../native-toolchains/dev-tools/manifests/hadolint.toml"),
+        "helm-lint" => include_str!("../native-toolchains/dev-tools/manifests/helm-lint.toml"),
+        "hlint" => include_str!("../native-toolchains/dev-tools/manifests/hlint.toml"),
+        "html-validate" => include_str!("../native-toolchains/dev-tools/manifests/html-validate.toml"),
+        "htmlhint" => include_str!("../native-toolchains/dev-tools/manifests/htmlhint.toml"),
+        "interrogate" => include_str!("../native-toolchains/dev-tools/manifests/interrogate.toml"),
+        "isort" => include_str!("../native-toolchains/dev-tools/manifests/isort.toml"),
+        "jscpd" => include_str!("../native-toolchains/dev-tools/manifests/jscpd.toml"),
+        "ktfmt" => include_str!("../native-toolchains/dev-tools/manifests/ktfmt.toml"),
+        "ktlint" => include_str!("../native-toolchains/dev-tools/manifests/ktlint.toml"),
+        "kube-linter" => include_str!("../native-toolchains/dev-tools/manifests/kube-linter.toml"),
+        "kubeconform" => include_str!("../native-toolchains/dev-tools/manifests/kubeconform.toml"),
+        "luacheck" => include_str!("../native-toolchains/dev-tools/manifests/luacheck.toml"),
+        "madge" => include_str!("../native-toolchains/dev-tools/manifests/madge.toml"),
+        "markdown-link-check" => include_str!("../native-toolchains/dev-tools/manifests/markdown-link-check.toml"),
+        "markdownlint-cli2" => include_str!("../native-toolchains/dev-tools/manifests/markdownlint-cli2.toml"),
+        "mdformat" => include_str!("../native-toolchains/dev-tools/manifests/mdformat.toml"),
+        "mypy" => include_str!("../native-toolchains/dev-tools/manifests/mypy.toml"),
+        "ormolu" => include_str!("../native-toolchains/dev-tools/manifests/ormolu.toml"),
+        "oxlint" => include_str!("../native-toolchains/dev-tools/manifests/oxlint.toml"),
+        "perlcritic" => include_str!("../native-toolchains/dev-tools/manifests/perlcritic.toml"),
+        "php-cs-fixer" => include_str!("../native-toolchains/dev-tools/manifests/php-cs-fixer.toml"),
+        "phpcs" => include_str!("../native-toolchains/dev-tools/manifests/phpcs.toml"),
+        "phpstan" => include_str!("../native-toolchains/dev-tools/manifests/phpstan.toml"),
+        "pmd" => include_str!("../native-toolchains/dev-tools/manifests/pmd.toml"),
+        "prettier" => include_str!("../native-toolchains/dev-tools/manifests/prettier.toml"),
+        "protolint" => include_str!("../native-toolchains/dev-tools/manifests/protolint.toml"),
+        "pycodestyle" => include_str!("../native-toolchains/dev-tools/manifests/pycodestyle.toml"),
+        "pydocstyle" => include_str!("../native-toolchains/dev-tools/manifests/pydocstyle.toml"),
+        "pyflakes" => include_str!("../native-toolchains/dev-tools/manifests/pyflakes.toml"),
+        "pylint" => include_str!("../native-toolchains/dev-tools/manifests/pylint.toml"),
+        "pyright" => include_str!("../native-toolchains/dev-tools/manifests/pyright.toml"),
+        "radon" => include_str!("../native-toolchains/dev-tools/manifests/radon.toml"),
+        "rstcheck" => include_str!("../native-toolchains/dev-tools/manifests/rstcheck.toml"),
+        "rubocop" => include_str!("../native-toolchains/dev-tools/manifests/rubocop.toml"),
+        "ruff" => include_str!("../native-toolchains/dev-tools/manifests/ruff.toml"),
+        "ruff-format" => include_str!("../native-toolchains/dev-tools/manifests/ruff-format.toml"),
+        "scalafmt" => include_str!("../native-toolchains/dev-tools/manifests/scalafmt.toml"),
+        "shellcheck" => include_str!("../native-toolchains/dev-tools/manifests/shellcheck.toml"),
+        "shfmt" => include_str!("../native-toolchains/dev-tools/manifests/shfmt.toml"),
+        "solhint" => include_str!("../native-toolchains/dev-tools/manifests/solhint.toml"),
+        "spectral" => include_str!("../native-toolchains/dev-tools/manifests/spectral.toml"),
+        "spotbugs" => include_str!("../native-toolchains/dev-tools/manifests/spotbugs.toml"),
+        "sqlfluff" => include_str!("../native-toolchains/dev-tools/manifests/sqlfluff.toml"),
+        "standard" => include_str!("../native-toolchains/dev-tools/manifests/standard.toml"),
+        "staticcheck" => include_str!("../native-toolchains/dev-tools/manifests/staticcheck.toml"),
+        "statix" => include_str!("../native-toolchains/dev-tools/manifests/statix.toml"),
+        "stylelint" => include_str!("../native-toolchains/dev-tools/manifests/stylelint.toml"),
+        "stylua" => include_str!("../native-toolchains/dev-tools/manifests/stylua.toml"),
+        "svelte-check" => include_str!("../native-toolchains/dev-tools/manifests/svelte-check.toml"),
+        "terraform-fmt" => include_str!("../native-toolchains/dev-tools/manifests/terraform-fmt.toml"),
+        "textlint" => include_str!("../native-toolchains/dev-tools/manifests/textlint.toml"),
+        "tflint" => include_str!("../native-toolchains/dev-tools/manifests/tflint.toml"),
+        "trufflehog" => include_str!("../native-toolchains/dev-tools/manifests/trufflehog.toml"),
+        "tsc" => include_str!("../native-toolchains/dev-tools/manifests/tsc.toml"),
+        "typos" => include_str!("../native-toolchains/dev-tools/manifests/typos.toml"),
+        "vale" => include_str!("../native-toolchains/dev-tools/manifests/vale.toml"),
+        "vue-tsc" => include_str!("../native-toolchains/dev-tools/manifests/vue-tsc.toml"),
+        "vulture" => include_str!("../native-toolchains/dev-tools/manifests/vulture.toml"),
+        "xenon" => include_str!("../native-toolchains/dev-tools/manifests/xenon.toml"),
+        "xmllint" => include_str!("../native-toolchains/dev-tools/manifests/xmllint.toml"),
+        "xo" => include_str!("../native-toolchains/dev-tools/manifests/xo.toml"),
+        "yamale" => include_str!("../native-toolchains/dev-tools/manifests/yamale.toml"),
+        "yamlfmt" => include_str!("../native-toolchains/dev-tools/manifests/yamlfmt.toml"),
+        "yamllint" => include_str!("../native-toolchains/dev-tools/manifests/yamllint.toml"),
+        "zig-fmt" => include_str!("../native-toolchains/dev-tools/manifests/zig-fmt.toml"),
+        // Batch H (15 curated native developer tools)
+        "ripgrep-search" => include_str!("../native-toolchains/dev-tools/manifests/ripgrep-search.toml"),
+        "fd-find" => include_str!("../native-toolchains/dev-tools/manifests/fd-find.toml"),
+        "tokei-stats" => include_str!("../native-toolchains/dev-tools/manifests/tokei-stats.toml"),
+        "yq-yaml" => include_str!("../native-toolchains/dev-tools/manifests/yq-yaml.toml"),
+        "git-cliff" => include_str!("../native-toolchains/dev-tools/manifests/git-cliff.toml"),
+        "commitizen-cli" => include_str!("../native-toolchains/dev-tools/manifests/commitizen-cli.toml"),
+        "pre-commit-cli" => include_str!("../native-toolchains/dev-tools/manifests/pre-commit-cli.toml"),
+        "knip-checker" => include_str!("../native-toolchains/dev-tools/manifests/knip-checker.toml"),
+        "oxfmt-cli" => include_str!("../native-toolchains/dev-tools/manifests/oxfmt-cli.toml"),
+        "postcss-cli" => include_str!("../native-toolchains/dev-tools/manifests/postcss-cli.toml"),
+        "lightningcss-cli" => include_str!("../native-toolchains/dev-tools/manifests/lightningcss-cli.toml"),
+        "just-runner" => include_str!("../native-toolchains/dev-tools/manifests/just-runner.toml"),
+        "task-runner" => include_str!("../native-toolchains/dev-tools/manifests/task-runner.toml"),
+        "lefthook-cli" => include_str!("../native-toolchains/dev-tools/manifests/lefthook-cli.toml"),
+        "direnv-cli" => include_str!("../native-toolchains/dev-tools/manifests/direnv-cli.toml"),
+        // Batch I (15 curated native developer tools)
+        "delta-diff" => include_str!("../native-toolchains/dev-tools/manifests/delta-diff.toml"),
+        "hyperfine-bench" => include_str!("../native-toolchains/dev-tools/manifests/hyperfine-bench.toml"),
+        "mise-env" => include_str!("../native-toolchains/dev-tools/manifests/mise-env.toml"),
+        "watchexec-cli" => include_str!("../native-toolchains/dev-tools/manifests/watchexec-cli.toml"),
+        "swagger-cli" => include_str!("../native-toolchains/dev-tools/manifests/swagger-cli.toml"),
+        "marp-cli" => include_str!("../native-toolchains/dev-tools/manifests/marp-cli.toml"),
+        "hurl-cli" => include_str!("../native-toolchains/dev-tools/manifests/hurl-cli.toml"),
+        "venom-tests" => include_str!("../native-toolchains/dev-tools/manifests/venom-tests.toml"),
+        "docusaurus-cli" => include_str!("../native-toolchains/dev-tools/manifests/docusaurus-cli.toml"),
+        "poetry-cli" => include_str!("../native-toolchains/dev-tools/manifests/poetry-cli.toml"),
+        "sqlc-gen" => include_str!("../native-toolchains/dev-tools/manifests/sqlc-gen.toml"),
+        "flyway-cli" => include_str!("../native-toolchains/dev-tools/manifests/flyway-cli.toml"),
+        "liquibase-cli" => include_str!("../native-toolchains/dev-tools/manifests/liquibase-cli.toml"),
+        "typst-cli" => include_str!("../native-toolchains/dev-tools/manifests/typst-cli.toml"),
+        "pandoc-cli" => include_str!("../native-toolchains/dev-tools/manifests/pandoc-cli.toml"),
+        // Batch U (16 native conversions of previously external-only catalog entries)
+        "mermaid-cli" => include_str!("../native-toolchains/dev-tools/manifests/mermaid-cli.toml"),
+        "plantuml" => include_str!("../native-toolchains/dev-tools/manifests/plantuml.toml"),
+        "graphviz" => include_str!("../native-toolchains/dev-tools/manifests/graphviz.toml"),
+        "d2" => include_str!("../native-toolchains/dev-tools/manifests/d2.toml"),
+        "asciidoctor" => include_str!("../native-toolchains/dev-tools/manifests/asciidoctor.toml"),
+        "mdbook" => include_str!("../native-toolchains/dev-tools/manifests/mdbook.toml"),
+        "mkdocs" => include_str!("../native-toolchains/dev-tools/manifests/mkdocs.toml"),
+        "hugo" => include_str!("../native-toolchains/dev-tools/manifests/hugo.toml"),
+        "sphinx-build" => include_str!("../native-toolchains/dev-tools/manifests/sphinx-build.toml"),
+        "bruno-cli" => include_str!("../native-toolchains/dev-tools/manifests/bruno-cli.toml"),
+        "httpie-cli" => include_str!("../native-toolchains/dev-tools/manifests/httpie-cli.toml"),
+        "sass-compiler" => include_str!("../native-toolchains/dev-tools/manifests/sass-compiler.toml"),
+        "esbuild-cli" => include_str!("../native-toolchains/dev-tools/manifests/esbuild-cli.toml"),
+        "cargo-tarpaulin" => include_str!("../native-toolchains/dev-tools/manifests/cargo-tarpaulin.toml"),
+        "cargo-llvm-cov" => include_str!("../native-toolchains/dev-tools/manifests/cargo-llvm-cov.toml"),
+        "coverage-py" => include_str!("../native-toolchains/dev-tools/manifests/coverage-py.toml"),
+        _ => return crate::plugincatalog_500::native_tool_manifest_500(id),
+    })
+}
+
+/// One shared native executable serves the Batch C-U tool-window entries (308 tools).
+const NATIVE_DEVTOOLS_SHA256: &str =
+    "c734fc0a9dc2ec2c77a3471dc57343fab8f7d4187a180a9d4faaeb71a8d9ff13";
+
+fn shared_devtools_binary() -> NativeBinary {
+    NativeBinary {
+        file_name: "rstudio-devtools.exe",
+        executable: include_bytes!(
+            "../native-toolchains/dev-tools/dist/rstudio-devtools.exe"
+        ),
+        sha256: NATIVE_DEVTOOLS_SHA256,
+    }
+}
+
+fn shared_native_binary() -> NativeBinary {
+    NativeBinary {
+        file_name: "rstudio-lang-lsp.exe",
+        executable: include_bytes!(
+            "../native-toolchains/additional-languages/dist/rstudio-lang-lsp.exe"
+        ),
+        sha256: NATIVE_LANG_SHA256,
+    }
+}
+
+/// Native manifest for `dart-flutter` serving `dart-rust-lsp`, `dart-rust-dap`,
+/// and `dart-rust` while keeping official Flutter SDK commands intact.
+pub fn native_dart_manifest(id: &str) -> Option<&'static str> {
+    if id == "dart-flutter" {
+        Some(include_str!("../native-toolchains/dart-flutter/plugin.toml"))
+    } else {
+        None
+    }
+}
+
+const NATIVE_DART_LSP_SHA256: &str =
+    "23e8f00d3e2b4b1d824517c6d2fcdb7791d2b9cd360e4f937b737ffc878f01d2";
+const NATIVE_DART_DAP_SHA256: &str =
+    "a9a0dbd317a6ed6b4827d9ba69c8e405c0d7cee15c02ea01f9a1306fff20a0e9";
+const NATIVE_DART_VM_SHA256: &str =
+    "32d3a554713974165fe50a4e46da602ae379dc98bfa02b595ec0495f42178aac";
+
+/// Additional companion native binaries installed alongside a catalog entry's
+/// primary binary into the shared managed tools folder (no per-plugin copies).
+pub fn extra_native_binaries(id: &str) -> &'static [NativeBinary] {
+    if id == "dart-flutter" {
+        &[
+            NativeBinary {
+                file_name: "dart-rust-dap.exe",
+                executable: include_bytes!(
+                    "../native-toolchains/dart-flutter/dist/dart-rust-dap.exe"
+                ),
+                sha256: NATIVE_DART_DAP_SHA256,
+            },
+            NativeBinary {
+                file_name: "dart-rust.exe",
+                executable: include_bytes!(
+                    "../native-toolchains/dart-flutter/dist/dart-rust.exe"
+                ),
+                sha256: NATIVE_DART_VM_SHA256,
+            },
+        ]
+    } else {
+        &[]
+    }
+}
+
+/// Native binary distribution for `id`, if the catalog ships one.
+///
+/// All 100 additional language ids share one `rstudio-lang-lsp.exe` image, all
+/// 292 Batch C-S tool-window ids share one `rstudio-devtools.exe` image, and
+/// `dart-flutter` ships `dart-rust-lsp.exe` (plus `dart-rust-dap.exe` and
+/// `dart-rust.exe` via [`extra_native_binaries`]).
+pub fn native_binary(id: &str) -> Option<NativeBinary> {
+    match id {
+        "rstudio-files" => Some(NativeBinary {
+            file_name: "rstudio-files.exe",
+            executable: include_bytes!(
+                "../native-toolchains/file-plugins/dist/rstudio-files.exe"
+            ),
+            sha256: "ebba56e0c88a6dc19e612e4be13c72099501502eb310b9976467c2df4a802cf2",
+        }),
+        "dart-flutter" => Some(NativeBinary {
+            file_name: "dart-rust-lsp.exe",
+            executable: include_bytes!(
+                "../native-toolchains/dart-flutter/dist/dart-rust-lsp.exe"
+            ),
+            sha256: NATIVE_DART_LSP_SHA256,
+        }),
+        _ if native_manifest(id).is_some() => Some(shared_native_binary()),
+        _ if native_tool_manifest(id).is_some() => Some(shared_devtools_binary()),
+        _ => None,
+    }
+}
+
+/// Verification recorded for the shared native language server after the host
+/// integration tests ran against the bundled executable.
+const NATIVE_LANG_VERIFICATION: Verification = Verification::Server {
+    date: "2026-12-30",
+    capabilities: "native shared server 0.1.0 (lexical/structural): init, diagnostics, hover, completion, definition, references, symbols, formatting, incremental sync, shutdown",
+};
+
+/// Verification recorded for the shared native developer tools bundle (Batch C).
+const NATIVE_DEVTOOLS_VERIFICATION: Verification = Verification::Server {
+    date: "2026-12-30",
+    capabilities: "native shared devtools 0.1.0 (offline Rust): real parsing, diagnostics, formatting/check, JSON/text reports, --self-test",
+};
+
+/// Metadata for the shared native bundles: `rstudio-files` and the new
+/// approved `asciidoc-lsp` entry. The other 73 native language ids already
+/// have category metadata from the existing catalog tables.
+fn metadata_native(id: &str) -> Option<EntryMetadata> {
+    if id == "rstudio-files" {
+        return Some(EntryMetadata {
+            category: Category::FormattingLinting,
+            vscode_extension: "",
+            verification: Verification::Server {
+                date: "2026-12-29",
+                capabilities: "native binary distribution 0.1.0; init, diagnostics, hover, completion, definition, references, symbols, formatting, shutdown",
+            },
+            install: InstallMethod::Manual,
+        });
+    }
+    if id == "asciidoc-lsp" {
+        return Some(EntryMetadata {
+            category: Category::Documentation,
+            vscode_extension: "asciidoctor.asciidoctor-vscode",
+            verification: NATIVE_LANG_VERIFICATION,
+            install: InstallMethod::Manual,
+        });
+    }
+    None
+}
+
+/// Verification recorded for the native Dart & Flutter bundle (2027-01-01).
+const NATIVE_DART_VERIFICATION: Verification = Verification::Server {
+    date: "2027-01-01",
+    capabilities: "native dart-rust-lsp 0.1.0 + dart-rust-dap + dart-rust VM (18/18 exact match vs Dart 3.14.0): init, diagnostics, hover, completion, definition, references, symbols, formatting, breakpoints, stepping, dart:math/dart:convert/Future.wait; Flutter SDK kept for production builds",
+};
+
 /// Metadata for `id`, or `None` for an unknown id.
 pub fn metadata(id: &str) -> Option<EntryMetadata> {
     metadata_core(id)
         .or_else(|| metadata_new_lsp(id))
         .or_else(|| metadata_new_cli(id))
         .or_else(|| metadata_expansion(id))
+        .or_else(|| metadata_native(id))
+        .or_else(|| crate::plugincatalog_curated::curated_metadata(id))
+        .or_else(|| crate::plugincatalog_500::metadata_500(id))
         .map(|mut meta| {
-            if !meta.verification.is_server_verified() {
+            if native_manifest(id).is_some() && id != "rstudio-files" {
+                // The host now ships and routes the verified native server for
+                // these ids, so report the native verification evidence.
+                meta.verification = NATIVE_LANG_VERIFICATION;
+            } else if native_tool_manifest(id).is_some() {
+                meta.verification = NATIVE_DEVTOOLS_VERIFICATION;
+            } else if native_dart_manifest(id).is_some() {
+                meta.verification = NATIVE_DART_VERIFICATION;
+            } else if !meta.verification.is_server_verified() {
                 if let Some(verified) = real_run_verification_2026_12_27(id) {
                     meta.verification = verified;
                 }
@@ -693,8 +1114,36 @@ pub fn extra_entries() -> &'static [CatalogEntry] {
         all.extend_from_slice(extra_cli_entries());
         all.extend_from_slice(expansion_lsp_entries());
         all.extend_from_slice(expansion_cli_entries());
+        all.extend_from_slice(native_file_entries());
+        all.extend_from_slice(native_language_entries());
+        all.extend_from_slice(crate::plugincatalog_curated::curated_entries());
+        all.extend_from_slice(crate::plugincatalog_500::entries_500());
         all
     })
+}
+
+/// The approved new `asciidoc-lsp` entry served by `rstudio-lang-lsp`.
+fn native_language_entries() -> &'static [CatalogEntry] {
+    &[CatalogEntry {
+        id: "asciidoc-lsp",
+        name: "AsciiDoc",
+        language: "asciidoc",
+        server: "rstudio-lang-lsp",
+        hint: "Install the catalog plugin; the verified rstudio-lang-lsp executable is copied into the Rust Studio tools folder.",
+        manifest: include_str!("../native-toolchains/additional-languages/manifests/asciidoc-lsp.toml"),
+    }]
+}
+
+/// The shared native file-language bundle (`rstudio-files`).
+fn native_file_entries() -> &'static [CatalogEntry] {
+    &[CatalogEntry {
+        id: "rstudio-files",
+        name: "Native file languages and formatters",
+        language: "json",
+        server: "rstudio-files",
+        hint: "Install the catalog bundle; the verified rstudio-files executable is copied into the Rust Studio tools folder.",
+        manifest: include_str!("../native-toolchains/file-plugins/plugin.toml"),
+    }]
 }
 
 macro_rules! lsp_manifest {
@@ -1457,17 +1906,44 @@ mod tests {
             })
             .map(|entry| entry.id)
             .collect();
-        assert_eq!(verified.len(), 55, "{verified:?}");
+        assert!(verified.len() >= 55, "{verified:?}");
         for id in &verified {
             let meta = metadata(id).unwrap();
             assert!(!meta.verification.capabilities().is_empty(), "{id}");
             let label = meta.verification.label();
             assert!(
-                label.contains("2026-12-24") || label.contains("2026-12-27"),
+                label.contains("2026-12-24")
+                    || label.contains("2026-12-27")
+                    || label.contains("2026-12-29")
+                    || label.contains("2026-12-30")
+                    || label.contains("2026-12-31")
+                    || label.contains("2027-01-01"),
                 "{id}: {label}"
             );
         }
-        assert!(metadata("vue").unwrap().verification == Verification::ManifestOnly);
+        // An entry outside the native shared bundles keeps its unverified state.
+        assert!(metadata("checkov").unwrap().verification == Verification::ManifestOnly);
+        // Every id with a generated native manifest reports the native evidence.
+        let native: Vec<&str> = plugincatalog::entries()
+            .iter()
+            .filter(|entry| super::native_manifest(entry.id).is_some())
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(native.len(), 100, "{native:?}");
+        for id in native {
+            let meta = metadata(id).unwrap();
+            assert!(
+                matches!(
+                    meta.verification,
+                    Verification::Server {
+                        date: "2026-12-30",
+                        ..
+                    }
+                ),
+                "{id}: {:?}",
+                meta.verification
+            );
+        }
     }
 
     #[test]

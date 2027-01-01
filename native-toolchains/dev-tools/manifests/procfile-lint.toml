@@ -1,0 +1,15 @@
+id = "procfile-lint"
+name = "Procfile Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.procfile-lint]
+label = "Procfile Lint"
+command = "rstudio-devtools procfile-lint {project}"
+requires = ["project"]
+
+[contributes.run.procfile-lint]
+label = "Procfile Lint"
+command = "rstudio-devtools procfile-lint {project}"
+requires = ["project"]

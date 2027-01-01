@@ -1,0 +1,9 @@
+[package]
+name = "dart-analysis"
+version = "0.1.0"
+edition = "2021"
+description = "Incremental, version-tracked Dart semantic analysis for editor tooling."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+dart-syntax = { path = "../dart-syntax" }

@@ -1,0 +1,18 @@
+{
+  "suite": "rust-studio-dart-conformance-v1",
+  "reference_sdk_available": false,
+  "cases": [
+    { "id": "arithmetic_basic", "file": "01_arithmetic.dart", "expected_stdout": ["7", "3", "2", "1", "14", "1"] },
+    { "id": "strings_interp", "file": "02_strings.dart", "expected_stdout": ["Hello, Ada!", "HELLO", "3", "true"] },
+    { "id": "control_flow", "file": "03_control_flow.dart", "expected_stdout": ["10", "even", "done"] },
+    { "id": "recursion_fib", "file": "04_recursion.dart", "expected_stdout": ["55", "120"] },
+    { "id": "closures", "file": "05_closures.dart", "expected_stdout": ["1", "2", "3"] },
+    { "id": "collections", "file": "06_collections.dart", "expected_stdout": ["3", "2,4,6", "alice"] },
+    { "id": "classes_inherit", "file": "07_classes.dart", "expected_stdout": ["Rex barks", "Whiskers"] },
+    { "id": "exceptions", "file": "08_exceptions.dart", "expected_stdout": ["caught: boom", "finally"] },
+    { "id": "switch_enum", "file": "09_switch_enum.dart", "expected_stdout": ["0:red:warm", "1:green:cool", "2:blue:cool", "true"] },
+    { "id": "mixins_ops", "file": "10_mixins_ops.dart", "expected_stdout": ["item", "(4,6)", "(3,6)", "(-1,-2)", "true"] },
+    { "id": "async_future", "file": "11_async_future.dart", "expected_stdout": ["20", "now", "sooner", "later"] },
+    { "id": "factory_ext", "file": "12_factory_ext.dart", "expected_stdout": ["Point(0,0)", "DART!", "42"] }
+  ]
+}

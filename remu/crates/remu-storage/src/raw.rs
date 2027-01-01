@@ -44,8 +44,22 @@ impl RawDiskImage {
     /// Returns [`Error::Backend`] when the file cannot be opened (missing
     /// path, permission denied, ...) or its metadata cannot be read.
     pub fn open(path: impl AsRef<Path>, read_only: bool) -> Result<Self> {
-        let path = path.as_ref();
-        let file = OpenOptions::new()
+        Self::open_impl(path.as_ref(), read_only, false)
+    }
+
+    /// VM writable images require exclusive ownership, immutable images share reads.
+    pub fn open_for_vm(path: impl AsRef<Path>, read_only: bool) -> Result<Self> {
+        Self::open_impl(path.as_ref(), read_only, true)
+    }
+
+    fn open_impl(path: &Path, read_only: bool, _vm: bool) -> Result<Self> {
+        let mut options = OpenOptions::new();
+        #[cfg(windows)]
+        if _vm {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(u32::from(read_only));
+        }
+        let file = options
             .read(true)
             .write(!read_only)
             .open(path)

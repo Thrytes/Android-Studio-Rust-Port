@@ -663,6 +663,19 @@ impl Pit8254 {
         self.channels[0].next_pulse(now)
     }
 
+    /// Sample the speaker timer at the port I/O exit time without
+    /// acknowledging or advancing channel zero's reported pulse count.
+    pub fn channel2_output_at(&mut self, now: Duration) -> bool {
+        self.observe(now);
+        self.channel2_output()
+    }
+
+    /// Set the speaker gate at the actual port write time.
+    pub fn set_channel2_gate_at(&mut self, enabled: bool, now: Duration) {
+        self.observe(now);
+        self.set_gate(2, enabled);
+    }
+
     /// Level of channel 2's OUT pin at the most recent observed timestamp.
     ///
     /// On a PC this is port 0x61 bit 5, used by the speaker and by Linux's
@@ -876,6 +889,18 @@ mod tests {
         // A BCD count of zero means 10000 and displays as 0000.
         program(&mut pit, 0, 0x35, 0x0000, ticks(208));
         assert_eq!(read_word(&mut pit, CH0, ticks(208) + ticks(1)), 0x9999);
+    }
+
+    #[test]
+    fn speaker_exit_time_preserves_irq0_accounting() {
+        let mut pit = Pit8254::new();
+        program(&mut pit, 0, 0x34, 100, Duration::ZERO);
+        program(&mut pit, 2, 0xb0, 100, Duration::ZERO);
+        pit.set_channel2_gate_at(false, Duration::ZERO);
+        pit.set_channel2_gate_at(true, ticks(200));
+        assert!(!pit.channel2_output_at(ticks(200) + ticks(99)));
+        assert!(pit.channel2_output_at(ticks(200) + ticks(100)));
+        assert_eq!(pit.tick(ticks(200) + ticks(100)), 3);
     }
 
     #[test]

@@ -1,0 +1,16 @@
+id = "astro"
+name = "Astro"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+astro = "astro"
+
+[contributes.lsp.astro]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.astro]
+keywords = ["---", "import", "export", "const", "let", "function", "interface", "type", "return", "if", "else", "for", "while", "component"]
+comment = "slash"

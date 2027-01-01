@@ -11,8 +11,7 @@
 //! - a minimal `FACS`,
 //! - an empty `DSDT` (no AML objects).
 //!
-//! No MADT is provided: the guest stays in legacy PIC mode, which is what the
-//! platform implements. All tables live in the reserved firmware window
+//! The MADT lists enabled xAPIC IDs and a single I/O APIC. All tables live in the reserved firmware window
 //! `0xF0000..0x100000`, which the e820 map marks reserved.
 
 use remu_core::{address::GuestAddress, error::Result, hypervisor::VirtualMachine};
@@ -69,8 +68,19 @@ pub struct AcpiTables {
 impl AcpiTables {
     /// Builds the table set.
     pub fn build() -> Self {
+        Self::tables(1)
+    }
+
+    /// Derive MADT processor IDs from the validated partition count.
+    pub fn for_processors(count: u32) -> Result<Self> {
+        let n = remu_core::hypervisor::VmConfig::new()
+            .with_processor_count(count)
+            .validate_processor_count()?;
+        Ok(Self::tables(n as usize))
+    }
+    fn tables(n: usize) -> Self {
         let fadt = build_fadt();
-        let madt = build_madt();
+        let madt = build_madt(n);
         let rsdt = build_rsdt(&[FADT_ADDRESS, MADT_ADDRESS]);
         let xsdt = build_xsdt(&[FADT_ADDRESS, MADT_ADDRESS]);
         let rsdp = build_rsdp();
@@ -191,28 +201,19 @@ fn build_xsdt(tables: &[u64]) -> Vec<u8> {
 ///
 /// No interrupt-source overrides are emitted, so ISA IRQ `n` maps to GSI `n`
 /// on this platform (the machine wires its devices accordingly).
-fn build_madt() -> Vec<u8> {
-    // Header (36) + local APIC address (4) + flags (4) + local APIC entry (8)
-    // + I/O APIC entry (12).
-    let mut madt = table_header(b"APIC", 44 + 8 + 12, 4);
+fn build_madt(n: usize) -> Vec<u8> {
+    let io = 44 + 8 * n;
+    let mut madt = table_header(b"APIC", io + 12, 4);
     write_u32(&mut madt, 36, LOCAL_APIC_ADDRESS);
-    write_u32(&mut madt, 40, 0); // PCAT_COMPAT
-
-    // Processor Local APIC: type 0, length 8, at offset 44.
-    madt[44] = 0;
-    madt[45] = 8;
-    madt[46] = 0; // ACPI processor ID
-    madt[47] = 0; // APIC ID
-    write_u32(&mut madt, 48, 1); // enabled
-
-    // I/O APIC: type 1, length 12, at offset 52.
-    madt[52] = 1;
-    madt[53] = 12;
-    madt[54] = 0; // I/O APIC ID
-    madt[55] = 0; // reserved
-    write_u32(&mut madt, 56, IO_APIC_ADDRESS);
-    write_u32(&mut madt, 60, 0); // GSI base
-
+    for id in 0..n {
+        let off = 44 + 8 * id;
+        madt[off..off + 4].copy_from_slice(&[0, 8, id as u8, id as u8]);
+        write_u32(&mut madt, off + 4, 1);
+    }
+    // Existing IOAPIC ID 0, GSI base 0, no source overrides.
+    madt[io] = 1;
+    madt[io + 1] = 12;
+    write_u32(&mut madt, io + 4, IO_APIC_ADDRESS);
     madt[9] = checksum(&madt);
     madt
 }
@@ -263,6 +264,28 @@ fn build_empty_dsdt() -> Vec<u8> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn madt_matches_partition_and_preserves_single_cpu() {
+        assert!(AcpiTables::for_processors(3).is_err());
+        for n in [1, 2, 4] {
+            let tables = AcpiTables::for_processors(n).unwrap();
+            let m = &tables.madt;
+            if n == 1 {
+                assert_eq!(*m, AcpiTables::build().madt);
+            }
+            assert_eq!(m.len(), 56 + 8 * n as usize);
+            assert_eq!(&m[4..8], &(56 + 8 * n).to_le_bytes());
+            assert!(table_checksum_ok(m));
+            for id in 0..n as u8 {
+                let off = 44 + 8 * usize::from(id);
+                assert_eq!(&m[off..off + 8], &[0, 8, id, id, 1, 0, 0, 0]);
+            }
+            assert_eq!(
+                &m[m.len() - 12..],
+                &[1, 12, 0, 0, 0, 0, 0xc0, 0xfe, 0, 0, 0, 0]
+            );
+        }
+    }
     fn table_checksum_ok(table: &[u8]) -> bool {
         table.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)) == 0
     }

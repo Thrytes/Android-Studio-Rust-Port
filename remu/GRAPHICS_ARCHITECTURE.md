@@ -1,6 +1,11 @@
 # REMU graphics architecture
 
-Current status (10E.2C.3). Android 17 boots using software rendering. The
+**Current as of 10E.2E.2.** The default build runs Android on software-2d.
+The explicit Windows gfxstream path runs ANGLE over host Vulkan.
+See the final section and GPU_ACCELERATION_HANDOFF.md section 34.
+Earlier compatibility assessments describe their original milestones.
+
+Historical status (10E.2C.3). Android 17 boots using software rendering. The
 feature-gated renderer runs an isolated VirtioGpu split control queue. See the last section.
 
 Original Linux milestone. 2D virtio-gpu is implemented (`remu-gpu` + `remu-virtio::gpu`) and
@@ -1049,3 +1054,23 @@ global or context/ring callback arrives. The harness drives completion
 without another kick. Guest IRQ wakeup, multiple in-flight submissions,
 general ASG traffic, guest imports and accelerated scanout remain open.
 See GPU_ACCELERATION_HANDOFF.md section 21 for protocol and evidence.
+
+## Phase 10E.2E.2 live presentation and ownership
+
+Software-2d remains the default. Explicit live gfxstream runs Android
+ANGLE over the physical Vulkan device. Keep section 34 of
+GPU_ACCELERATION_HANDOFF.md as the current reference. The live queue
+uses native zero initialization before attachment, explicit transfer
+results, quarantined IDs and synchronized full-image reads. A packed
+portable loop converts RGBA to opaque Win32 pixels. Full-panel buffers
+exchange under the display lock without a second host copy. ASG may
+rewrite the same ID at any time, so neither repeated IDs nor shared
+ownership justify skipping a read or inferring producer completion.
+
+Live Android GEM release can follow context exit. Detach the ASG
+consumer independently from its mapped resource. Refuse new submissions
+on the detached stream, and revoke backing on unmap/unref or reset.
+Guest scanout data can change without a new virtio SUBMIT. Never use
+resource ID equality as a substitute for synchronization. The six-run
+measurement before the teardown and IRQ corrections put median readback,
+conversion and host handoff at 1.5555, 0.2799 and 0.0453 ms per frame.

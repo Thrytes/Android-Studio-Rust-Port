@@ -1,0 +1,15 @@
+id = "android-layout-lint"
+name = "Android Layout Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.android-layout-lint]
+label = "Layout Lint"
+command = "rstudio-devtools android-layout-lint {project}"
+requires = ["project"]
+
+[contributes.run.android-layout-lint]
+label = "Layout Lint"
+command = "rstudio-devtools android-layout-lint {project}"
+requires = ["project"]

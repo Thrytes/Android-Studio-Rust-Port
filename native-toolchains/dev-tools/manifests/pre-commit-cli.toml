@@ -1,0 +1,15 @@
+id = "pre-commit-cli"
+name = "pre-commit"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.pre-commit-cli]
+label = "pre-commit"
+command = "rstudio-devtools pre-commit {project}"
+requires = ["project"]
+
+[contributes.run.pre-commit-cli]
+label = "pre-commit"
+command = "rstudio-devtools pre-commit {project}"
+requires = ["project"]

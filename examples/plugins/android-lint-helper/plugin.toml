@@ -1,0 +1,26 @@
+id = "android-lint-helper"
+name = "Android Lint Helper"
+version = "0.1.0"
+api = 305
+description = "Runs Gradle lint tasks and summarizes issues in a Rust Studio tool window."
+author = "Rust Studio Examples"
+license = "MIT OR Apache-2.0"
+category = "Android & JVM"
+platforms = ["windows", "linux", "macos"]
+capabilities = ["spawn", "project-read"]
+tags = ["android", "lint", "gradle"]
+
+[contributes.toolwindows.lint_report]
+label = "Android Lint Report"
+command = "gradlew.bat :app:lintDebug"
+requires = ["project"]
+
+[contributes.commands.lint_check]
+label = "Run Android Lint Check"
+command = "gradlew.bat :app:lint"
+
+[contributes.settings.variant]
+label = "Target Variant"
+type = "choice"
+default = "debug"
+options = ["debug", "release"]

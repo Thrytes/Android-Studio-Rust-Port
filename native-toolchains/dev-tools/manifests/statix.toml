@@ -1,0 +1,15 @@
+id = "statix"
+name = "Statix"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.statix]
+label = "Statix"
+command = "rstudio-devtools statix {project}"
+requires = ["project"]
+
+[contributes.run.statix]
+label = "Statix"
+command = "rstudio-devtools statix {project}"
+requires = ["project"]

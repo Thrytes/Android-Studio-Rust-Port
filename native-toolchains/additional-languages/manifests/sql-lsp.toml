@@ -1,0 +1,16 @@
+id = "sql-lsp"
+name = "SQL"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+sql = "sql"
+
+[contributes.lsp.sql]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.sql]
+keywords = ["select", "from", "where", "join", "inner", "left", "right", "outer", "on", "group", "by", "order", "having", "limit", "offset", "insert", "into", "values", "update", "set", "delete", "create", "table", "view", "index", "alter", "drop", "primary", "key", "foreign", "references", "not", "null", "and", "or", "as", "distinct", "union", "all", "case", "when", "then", "else", "end", "begin", "commit", "rollback", "function"]
+comment = "dash"

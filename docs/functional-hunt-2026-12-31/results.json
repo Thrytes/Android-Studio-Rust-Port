@@ -1,0 +1,562 @@
+{
+ "started": "2026-12-31 19:08:28",
+ "binary": "D:\\PROJECTS\\ANDROID STUDIO RUST PORT\\target\\qa-target\\debug\\deps\\rstudio.exe",
+ "checks": [
+  {
+   "name": "mcp.initialize",
+   "ok": true,
+   "detail": "{'id': 1, 'jsonrpc': '2.0', 'result': {'capabilities': {'resources': {'listChanged': False, 'subscribe': False}, 'tools': {'listChanged': False}}, 'instructions': 'Rust Studio MCP server. Use workspace_open/workspace_status to inspect a project, read_source/write_source/apply_text_edits and the editor_* tools to edit, the language tools for symbols/diagnostics/navigation, the gradle_*/build_project/run_tests/job_* tools for background builds and tests, device_*/emulator_*/app_*/logcat_* for Android devices, debug_* for JDWP sessions, and list_plugins/plugin_* for plugins. Call get_capabilities to see what is available in the current mode. No GUI, mouse or keyboard input is needed.', 'protocolVersion': '2025-06-18', 'serverInfo': {'name': 'rstudio', 'version': '0.2.0'}}}"
+  },
+  {
+   "name": "mcp.tools_list",
+   "ok": true,
+   "detail": "93 tools: ['get_capabilities', 'workspace_open', 'workspace_close', 'workspace_status', 'workspace_sync', 'workspace_list_modules', 'workspace_list_files', 'workspace_refresh', 'workspace_get_configuration', 'inspect_problems', 'read_source', 'write_source', 'create_file', 'apply_text_edits', 'rename_file', 'delete_file', 'search_files', 'find_in_files', 'editor_list_documents', 'editor_open_document', 'editor_get_document', 'editor_save_document', 'editor_close_document', 'editor_get_selection', 'editor_apply_edit', 'run_command', 'find_symbol', 'document_symbols', 'workspace_symbols', 'get_diagnostics', 'get_hover', 'go_to_definition', 'find_references', 'get_completions', 'get_code_actions', 'apply_code_action', 'rename_symbol', 'format_document', 'type_hierarchy', 'change_impact', 'gradle_list_tasks', 'gradle_get_model', 'gradle_sync', 'gradle_run_task', 'build_project', 'clean_project', 'run_tests', 'get_test_results', 'get_build_diagnostics', 'job_get_status', 'job_get_output', 'job_cancel', 'job_list', 'device_list', 'device_get_info', 'emulator_list', 'emulator_start', 'emulator_stop', 'app_install', 'app_launch', 'app_stop', 'logcat_start', 'logcat_read', 'logcat_stop', 'debug_start', 'debug_attach', 'debug_status', 'debug_stop', 'debug_set_breakpoint', 'debug_remove_breakpoint', 'debug_continue', 'debug_pause', 'debug_step_over', 'debug_step_into', 'debug_step_out', 'debug_get_stack', 'debug_get_variables', 'list_plugins', 'plugin_catalog', 'search_plugins', 'instal"
+  },
+  {
+   "name": "workspace.open",
+   "ok": true,
+   "detail": "{'ms': 6.1, 'resp': {'id': 3, 'jsonrpc': '2.0', 'result': {'content': [{'text': 'workspace ws1 opened: C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project (android-gradle)\\n', 'type': 'text'}], 'isError': False, 'structuredContent': {'created': True, 'document_count': 0, 'documents': [], 'kind': 'android-gradle', 'live_session': False, 'project': 'C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project', 'root': 'C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project', 'workspace': 'ws1'}}}}"
+  },
+  {
+   "name": "workspace.list_files_contains_Widget",
+   "ok": true,
+   "detail": "app/build.gradle.kts\napp/src/main/java/demo/Other.kt\napp/src/main/java/demo/Smelly.kt\napp/src/main/java/demo/Widget.kt\nbad.json\ndata.json\ngradlew.bat\nsettings.gradle.kts\n8 file(s)\n"
+  },
+  {
+   "name": "workspace.list_modules",
+   "ok": true,
+   "detail": ":app (app) app\n"
+  },
+  {
+   "name": "workspace.get_configuration",
+   "ok": true,
+   "detail": "workspace ws1 configuration: C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project (android-gradle)\ngradle wrapper: C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project/gradlew.bat\ngradle synced: no\nsdk: found\n"
+  },
+  {
+   "name": "workspace.open_twice_returns_second_id",
+   "ok": false,
+   "detail": "ws1 -> ws1 raw=workspace ws1 opened: C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project (android-gradle)\n"
+  },
+  {
+   "name": "workspace.status_first_after_reopen",
+   "ok": true,
+   "detail": "workspace ws1: C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project (android-gradle)\ndocuments: 0 open, 0 unsaved, 0 live\ngradle model: not synced\njobs: 0 listed, 0 running\n"
+  },
+  {
+   "name": "workspace.unknown_id_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'unknown workspace: ws999 (project directory does not exist: ws999)'}, 'id': 9, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "workspace.open_missing_dir_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'project directory does not exist: C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\does-not-exist'}, 'id': 10, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "read_source.line",
+   "ok": true,
+   "detail": "app/src/main/java/demo/Widget.kt:4 (lines 3-5 of 5)\n3: class Widget {\n4:     fun render() = \"hi\"\n5: }\n"
+  },
+  {
+   "name": "read_source.missing_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'missing line argument'}, 'id': 12, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "read_source.path_escape_rejected",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'missing line argument'}, 'id': 13, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "write_source.new_nested_file",
+   "ok": true,
+   "detail": "wrote 11 byte(s) to notes/plan.txt\n"
+  },
+  {
+   "name": "write_source.file_on_disk",
+   "ok": true,
+   "detail": "alpha\nbeta\n"
+  },
+  {
+   "name": "create_file.duplicate_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'file already exists: notes/plan.txt'}, 'id': 15, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "apply_text_edits.valid",
+   "ok": true,
+   "detail": "applied 1 edit(s) to app/src/main/java/demo/Widget.kt\n"
+  },
+  {
+   "name": "apply_text_edits.out_of_range_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'edit range is outside the document'}, 'id': 17, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "apply_text_edits.repeat_10x",
+   "ok": true,
+   "detail": "L9\nL8\nL7\nL6\nL5\nL4\nL3\nL2\nL1\nL0\nalpha\nbeta"
+  },
+  {
+   "name": "rename_file",
+   "ok": true,
+   "detail": "renamed notes/plan.txt to notes/plan2.txt\n"
+  },
+  {
+   "name": "delete_file",
+   "ok": true,
+   "detail": "deleted notes/plan2.txt\n"
+  },
+  {
+   "name": "delete_file.missing_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32603, 'message': 'Could not read C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\sample-project\\\\notes\\\\plan2.txt: The system cannot find the file specified. (os error 2)'}, 'id': 30, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "editor.open",
+   "ok": true,
+   "detail": "opened document doc1 (app/src/main/java/demo/Widget.kt), version 0, 5 line(s)\n"
+  },
+  {
+   "name": "editor.apply_edit",
+   "ok": true,
+   "detail": "updated document doc1 to version 1\n"
+  },
+  {
+   "name": "editor.version_conflict_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'version conflict: document doc1 is at version 1, expected 0; re-read the document first'}, 'id': 33, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "editor.list_documents",
+   "ok": true,
+   "detail": "1 open document(s):\ndoc1: app/src/main/java/demo/Widget.kt v1 dirty\n"
+  },
+  {
+   "name": "editor.save_document",
+   "ok": true,
+   "detail": "saved document doc1 to app/src/main/java/demo/Widget.kt\n"
+  },
+  {
+   "name": "editor.close_document",
+   "ok": true,
+   "detail": "closed document doc1 (app/src/main/java/demo/Widget.kt)\n"
+  },
+  {
+   "name": "editor.edit_after_close_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'unknown document: doc1'}, 'id': 37, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "search_files",
+   "ok": true,
+   "detail": "app/src/main/java/demo/Widget.kt\n1 file(s)\n"
+  },
+  {
+   "name": "find_in_files",
+   "ok": true,
+   "detail": "app/src/main/java/demo/Other.kt:3:1: class Other\n1 match(es) in 1 file(s)\n"
+  },
+  {
+   "name": "find_symbol",
+   "ok": true,
+   "detail": "Widget [class] C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project/app/src/main/java/demo/Widget.kt:4\nrender [fun] C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project/app/src/main/java/demo/Widget.kt:5\n"
+  },
+  {
+   "name": "document_symbols",
+   "ok": true,
+   "detail": "C Other (line 3)\n"
+  },
+  {
+   "name": "workspace_symbols",
+   "ok": true,
+   "detail": "Widget [class] C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project/app/src/main/java/demo/Widget.kt:4\nrender [fun] C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project/app/src/main/java/demo/Widget.kt:5\n"
+  },
+  {
+   "name": "get_diagnostics",
+   "ok": true,
+   "detail": "app/src/main/java/demo/Smelly.kt:1:1: info [inspection:trailing-whitespace] Trailing whitespace\napp/src/main/java/demo/Smelly.kt:1:1: info [rstudio-inspection] Trailing whitespace\napp/src/main/java/demo/Smelly.kt:2:1: hint [inspection:todo-comment] TODO marker\napp/src/main/java/demo/Smelly.kt:2:1: hint [rstudio-inspection] TODO marker\n4 diagnostic(s)\n"
+  },
+  {
+   "name": "get_hover.no_server_clear_result",
+   "ok": true,
+   "detail": "isError=False get_hover unavailable: kotlin-lsp not found; set RUSTUDIO_KOTLIN_LSP to the server binary or install directory\n"
+  },
+  {
+   "name": "format_document.json",
+   "ok": true,
+   "detail": "formatted data.json using jsonformat (written to disk)\n"
+  },
+  {
+   "name": "format_document.invalid_json_reports_error_or_unchanged",
+   "ok": true,
+   "detail": "isError=True unchanged=True {\"error\": {\"code\": -32603, \"message\": \"could not format bad.json: line 1, column 7: expected a value, found '}'\"}, \"id\": 46, \"jsonrpc\": \"2.0\"}"
+  },
+  {
+   "name": "gradle.list_tasks_stub_or_error",
+   "ok": true,
+   "detail": "isError=False no Gradle tasks matching \n0 task(s) from gradlew.bat --console=plain --all tasks\n"
+  },
+  {
+   "name": "gradle.start_job",
+   "ok": true,
+   "detail": "started job job1 (gradlew.bat --console=plain :app:assembleDebug)\n"
+  },
+  {
+   "name": "gradle.job_succeeds",
+   "ok": true,
+   "detail": "{'command': 'gradlew.bat --console=plain :app:assembleDebug', 'done': True, 'dropped_lines': 0, 'ended_ms': 1798724309138, 'error': None, 'exit_code': 0, 'job_id': 'job1', 'kind': 'gradle', 'label': 'Gradle task :app:assembleDebug', 'line_count': 1, 'pid': 23500, 'project': 'C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project', 'result': {'build_diagnostics': [], 'kind': 'gradle'}, 'started_ms': 1798724309046, 'status': 'succeeded', 'workspace': 'ws1'}"
+  },
+  {
+   "name": "gradle.job_output_contains_BUILD_SUCCESSFUL",
+   "ok": true,
+   "detail": "{'cursor': 0, 'done': True, 'dropped_lines': 0, 'error': None, 'exit_code': 0, 'job_id': 'job1', 'lines': ['BUILD SUCCESSFUL'], 'next_cursor': 1, 'result': {'build_diagnostics': [], 'kind': 'gradle'}, 'status': 'succeeded', 'truncated_before': False}"
+  },
+  {
+   "name": "gradle.job_output_cursor_tail_empty",
+   "ok": true,
+   "detail": "job job1 [succeeded] cursor 1 -> 1 (done)\n"
+  },
+  {
+   "name": "run_tests.get_test_results",
+   "ok": true,
+   "detail": "{'available': True, 'failed': 0, 'failures': [], 'passed': 1, 'reports': ['C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project/app/build/test-results/testDebugUnitTest/TEST-demo.xml'], 'skipped': 0, 'suites': [{'cases': [{'class': 'demo.WidgetTest', 'duration_ms': 10, 'failure': None, 'failure_truncated': False, 'identity': 'WidgetTest.works', 'name': 'works', 'output': '', 'output_truncated': False, 'status': 'passed'}], 'name': 'demo', 'timestamp': None}], 'total': 1}"
+  },
+  {
+   "name": "gradle.failing_job_reports_failed",
+   "ok": true,
+   "detail": "{'command': 'gradlew.bat --console=plain :app:failtask', 'done': True, 'dropped_lines': 0, 'ended_ms': 1798724309369, 'error': 'exit code 1', 'exit_code': 1, 'job_id': 'job3', 'kind': 'gradle', 'label': 'Gradle task :app:failtask', 'line_count': 2, 'pid': 3488, 'project': 'C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project', 'result': {'build_diagnostics': [{'column': 5, 'file': 'C:/work/app/src/main/java/demo/Widget.kt', 'line': 2, 'message': 'Unresolved reference: missing', 'severity': 'error'}], 'kind': 'gradle'}, 'started_ms': 1798724309275, 'status': 'failed', 'workspace': 'ws1'}"
+  },
+  {
+   "name": "gradle.build_diagnostics",
+   "ok": true,
+   "detail": "C:/work/app/src/main/java/demo/Widget.kt:2:5: error: Unresolved reference: missing\n1 diagnostic(s) from job job3 (failed)\n"
+  },
+  {
+   "name": "gradle.cancel_job",
+   "ok": true,
+   "detail": "{'command': 'gradlew.bat --console=plain :app:slowtask', 'done': True, 'dropped_lines': 0, 'ended_ms': 1798724309570, 'error': 'cancelled', 'exit_code': None, 'job_id': 'job4', 'kind': 'gradle', 'label': 'Gradle task :app:slowtask', 'line_count': 1, 'pid': 17120, 'project': 'C:/Users/ADMIN/AppData/Local/Temp/rstudio-fh-20261231/sample-project', 'result': {'build_diagnostics': [], 'kind': 'gradle'}, 'started_ms': 1798724309386, 'status': 'cancelled', 'workspace': 'ws1'}"
+  },
+  {
+   "name": "gradle.cancel_again_already_done",
+   "ok": true,
+   "detail": "job job4 already cancelled\n"
+  },
+  {
+   "name": "gradle.bad_task_rejected",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'invalid Gradle task `--init-script evil.gradle`; use a task name such as :app:assembleDebug'}, 'id': 67, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "gradle.unknown_job_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'unknown job: job999'}, 'id': 68, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "run_command.echo",
+   "ok": true,
+   "detail": "command: cmd /c echo hello-fh\nexit code: 0\n--- stdout ---\nhello-fh\"\n--- stderr ---\n(empty)\n"
+  },
+  {
+   "name": "device.list_no_adb_unavailable",
+   "ok": false,
+   "detail": "0 device(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/platform-tools/adb.exe\n"
+  },
+  {
+   "name": "emulator.list_no_sdk_or_empty",
+   "ok": true,
+   "detail": "1 AVD(s) via C:/Users/ADMIN/AppData/Local/Android/Sdk/emulator/emulator.exe (home C:/Users/ADMIN/.android/avd)\nPixel_API\n"
+  },
+  {
+   "name": "plugins.list",
+   "ok": true,
+   "detail": "plugin directory: C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\plugins\ninstalled: 0 plugin(s): 0 enabled, 0 disabled\nregistry: not loaded (plugin directory does not exist)\n"
+  },
+  {
+   "name": "plugins.catalog_call_1",
+   "ok": true,
+   "detail": "5401.0 ms dart-flutter - Dart & Flutter (dart) [not installed]: dart on PATH\npython-lsp - Python (python) [not installed]: rstudio"
+  },
+  {
+   "name": "plugins.catalog_call_2",
+   "ok": true,
+   "detail": "4694.0 ms dart-flutter - Dart & Flutter (dart) [not installed]: dart on PATH\npython-lsp - Python (python) [not installed]: rstudio"
+  },
+  {
+   "name": "plugins.catalog_call_3",
+   "ok": true,
+   "detail": "5354.0 ms dart-flutter - Dart & Flutter (dart) [not installed]: dart on PATH\npython-lsp - Python (python) [not installed]: rstudio"
+  },
+  {
+   "name": "plugins.search_python",
+   "ok": true,
+   "detail": "27 match(es) for \"python\"\npython-lsp - Python (Rust Studio 0.1.0) [not installed]: python \u2014 language server via rstudio-lang-lsp\n  tags: python, lsp\nblack - Black (Rust Studio 0.1.0) [not installed]: python \u2014 CLI tool window via rstudio-devtools\n  tags: python, tool\nruff - Ruff (Rust Studio 0.1.0) ["
+  },
+  {
+   "name": "plugins.get_status",
+   "ok": true,
+   "detail": "plugin directory: C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\plugins\n0 plugin(s): 0 ready, 0 not ready\n"
+  },
+  {
+   "name": "plugins.install_python_lsp_isolated",
+   "ok": true,
+   "detail": "Installed Python (python-lsp).\n"
+  },
+  {
+   "name": "plugins.status_after_install",
+   "ok": true,
+   "detail": "plugin directory: C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\plugins\n1 plugin(s): 1 ready, 0 not ready\npython-lsp 0.1.0 enabled [ready]\n"
+  },
+  {
+   "name": "plugins.verify_python_lsp",
+   "ok": true,
+   "detail": "verified python-lsp: rstudio-lang-lsp initialized and shut down (completion, definition, document formatting, document symbol, hover, incremental sync, references, workspace symbol)\nserver: C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\tools\\bin\\rstudio-lang-lsp.exe\nfingerprint: C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\tools\\bin\\rstudio-la"
+  },
+  {
+   "name": "plugins.disable",
+   "ok": true,
+   "detail": "Disabled plugin 'python-lsp'.\n"
+  },
+  {
+   "name": "plugins.verify_disabled_is_error",
+   "ok": true,
+   "detail": "{'id': 82, 'jsonrpc': '2.0', 'result': {'content': [{'text': \"plugin 'python-lsp' is disabled; verify skipped because it would not load\\n\", 'type': 'text'}], 'isError': True, 'structuredContent': {'error': 'plugin is disabled', 'id': 'python-lsp', 'ready': False, 'state': 'error', 'verified': False}}}"
+  },
+  {
+   "name": "plugins.enable",
+   "ok": true,
+   "detail": "Enabled plugin 'python-lsp'.\n"
+  },
+  {
+   "name": "plugins.list_commands",
+   "ok": true,
+   "detail": "plugin commands in C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\plugins: 0\nrun configurations: 0\n"
+  },
+  {
+   "name": "plugins.reload",
+   "ok": true,
+   "detail": "reloaded plugin registry from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\appdata\\RustStudio\\plugins\n1 plugin(s), 1 server(s), 0 error(s)\nplugins: python-lsp\n"
+  },
+  {
+   "name": "plugins.install_unknown_is_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'unknown catalog plugin: no-such-plugin-xyz'}, 'id': 86, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "plugins.hover_json_via_rstudio_files",
+   "ok": false,
+   "detail": "{\"error\": {\"code\": -32603, \"message\": \"hover failed: textDocument/hover: {\\\"code\\\":-32602,\\\"message\\\":\\\"Invalid parameters or unopened document\\\"}\"}, \"id\": 88, \"jsonrpc\": \"2.0\"}"
+  },
+  {
+   "name": "plugins.format_json_via_rstudio_files",
+   "ok": true,
+   "detail": "data.json is already formatted (json)\n"
+  },
+  {
+   "name": "workspace.close_first_ws",
+   "ok": true,
+   "detail": "closed workspace ws1 (0 document(s) released)\n"
+  },
+  {
+   "name": "workspace.close_second_ws",
+   "ok": false,
+   "detail": "{\"error\": {\"code\": -32602, \"message\": \"unknown workspace: ws1\"}, \"id\": 91, \"jsonrpc\": \"2.0\"}"
+  },
+  {
+   "name": "workspace.status_after_close_error",
+   "ok": true,
+   "detail": "{'error': {'code': -32602, 'message': 'unknown workspace: ws1 (project directory does not exist: ws1)'}, 'id': 92, 'jsonrpc': '2.0'}"
+  },
+  {
+   "name": "workspace.reopen_close_cycle_1",
+   "ok": true,
+   "detail": "ws2"
+  },
+  {
+   "name": "workspace.reopen_close_cycle_2",
+   "ok": true,
+   "detail": "ws3"
+  },
+  {
+   "name": "workspace.reopen_close_cycle_3",
+   "ok": true,
+   "detail": "ws4"
+  },
+  {
+   "name": "mcp.shutdown_clean",
+   "ok": true,
+   "detail": "rc=0 ms=2.2 leftover=0 stderr="
+  },
+  {
+   "name": "cli.open_missing_project_nonzero_with_message",
+   "ok": true,
+   "detail": "{'ms': 10.9, 'rc': 2, 'out': '', 'err': 'rstudio: project directory does not exist: C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\no-such-project\\n'}"
+  },
+  {
+   "name": "cli.inspect_works",
+   "ok": true,
+   "detail": "{'ms': 11.7, 'rc': 0, 'out': '{\"errors\":0,\"findings\":[{\"file\":\"C:\\\\\\\\Users\\\\\\\\ADMIN\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\rstudio-fh-20261231\\\\\\\\sample-project\\\\\\\\app\\\\\\\\src\\\\\\\\main\\\\\\\\java\\\\\\\\demo\\\\\\\\Smelly.kt\",\"line\":1,\"message\":\"Trailing whitespace\",\"rule\":\"trailing-whitespace\",\"severity\":\"weak\"},{\"file\":\"C:\\\\\\\\Users\\\\\\\\ADMIN\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\rstudio-fh-20261231\\\\\\\\sample-project\\\\\\\\app\\\\\\\\src\\\\\\\\main\\\\\\\\java\\\\\\\\demo\\\\\\\\Smelly.kt\",\"line\":2,\"message\":\"TODO marker\",\"rule\":\"todo-comment\",\"severity\":\"hint\"}],\"project\":\"C:\\\\\\\\Users\\\\\\\\ADMIN\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\rstudio-fh-20261231\\\\\\\\sample-project\"}\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_new",
+   "ok": true,
+   "detail": "{'ms': 11.3, 'rc': 0, 'out': 'created plugin `my-plugin` (basic-tool) with 2 file(s):\\n  C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\my-plugin\\\\plugin.toml\\n  C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\my-plugin\\\\README.md\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_validate",
+   "ok": true,
+   "detail": "{'ms': 11.9, 'rc': 0, 'out': 'OK: my-plugin v0.1.0 (api 305, compatible=true)\\n  summary: my-plugin 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_check",
+   "ok": true,
+   "detail": "{'ms': 10.2, 'rc': 0, 'out': 'OK: my-plugin v0.1.0 (api 305, compatible=true)\\n  summary: my-plugin 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_test",
+   "ok": true,
+   "detail": "{'ms': 13.7, 'rc': 0, 'out': 'PASS my-plugin v0.1.0 (api 305): my-plugin 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_pack",
+   "ok": true,
+   "detail": "{'ms': 11.3, 'rc': 0, 'out': 'packed my-plugin v0.1.0 (2 file(s), sha256=30e51cf0f0fe646356d2e642910119862f7bfc4e39e898d8e64249f214871d46) -> C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\my-plugin-0.1.0.rstudio-plugin\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_inspect",
+   "ok": true,
+   "detail": "{'ms': 11.0, 'rc': 0, 'out': 'my-plugin v0.1.0 (api 305, 2 file(s), sha256=30e51cf0f0fe646356d2e642910119862f7bfc4e39e898d8e64249f214871d46)\\n  my-plugin 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_inspect_tampered_rejected",
+   "ok": true,
+   "detail": "{'ms': 31.7, 'rc': 1, 'out': '', 'err': 'rstudio plugin inspect: package payload checksum mismatch (expected 30e51cf0f0fe646356d2e642910119862f7bfc4e39e898d8e64249f214871d46, got 0fb8bfa6352f7d621d4d49a9b2da1530907a4ce881111b6d0063b3ca94ba456d)\\n'}"
+  },
+  {
+   "name": "cli.plugin_install",
+   "ok": true,
+   "detail": "{'ms': 19.4, 'rc': 0, 'out': \"installed plugin 'my-plugin' v0.1.0 from C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\my-plugin-0.1.0.rstudio-plugin\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_list_shows_installed",
+   "ok": true,
+   "detail": "{'ms': 19.2, 'rc': 0, 'out': '3 plugin(s): 3 enabled, 0 disabled\\n  my-plugin 0.1.0 enabled\\n  python-lsp 0.1.0 enabled\\n  rstudio-files 0.1.0 enabled\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_disable",
+   "ok": true,
+   "detail": "{'ms': 12.1, 'rc': 0, 'out': \"disabled plugin 'my-plugin'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_list_after_disable",
+   "ok": true,
+   "detail": "{'ms': 10.7, 'rc': 0, 'out': '3 plugin(s): 2 enabled, 1 disabled\\n  my-plugin 0.1.0 disabled\\n  python-lsp 0.1.0 enabled\\n  rstudio-files 0.1.0 enabled\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_enable",
+   "ok": true,
+   "detail": "{'ms': 11.5, 'rc': 0, 'out': \"enabled plugin 'my-plugin'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_uninstall",
+   "ok": true,
+   "detail": "{'ms': 13.8, 'rc': 0, 'out': \"uninstalled plugin 'my-plugin'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_uninstall_missing_is_error",
+   "ok": true,
+   "detail": "{'ms': 10.1, 'rc': 1, 'out': '', 'err': \"rstudio plugin uninstall: plugin 'my-plugin' is not installed\\n\"}"
+  },
+  {
+   "name": "cli.plugin_install_missing_is_error",
+   "ok": true,
+   "detail": "{'ms': 12.5, 'rc': 1, 'out': '', 'err': 'rstudio plugin install: cannot read package C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\missing.rstudio-plugin: The system cannot find the file specified. (os error 2)\\n'}"
+  },
+  {
+   "name": "cli.example_android-lint-helper_pack_install",
+   "ok": true,
+   "detail": "validate=0 test=0 PASS android-lint-helper v0.1.0 (api 305): android-lint-helper 0.1.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype, 1 setting\n pack=0 install=0 installed plugin 'android-lint-helper' v0.1.0 from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\android-lint-helper.rstudio-plugin\n list_has=True"
+  },
+  {
+   "name": "cli.example_android-lint-helper_uninstall",
+   "ok": true,
+   "detail": "{'ms': 13.3, 'rc': 0, 'out': \"uninstalled plugin 'android-lint-helper'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.example_midnight-slate-theme_pack_install",
+   "ok": true,
+   "detail": "validate=0 test=0  midnight-slate-theme v1.0.0 (api 305): midnight-slate-theme 1.0.0 (api 305): 0 lsp, 0 dap, 0 run, 0 template, 0 filetype, 1 setting, 1 theme, 1 icon\n pack=0 install=0 installed plugin 'midnight-slate-theme' v1.0.0 from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\midnight-slate-theme.rstudio-plugin\n list_has=True"
+  },
+  {
+   "name": "cli.example_midnight-slate-theme_uninstall",
+   "ok": true,
+   "detail": "{'ms': 12.6, 'rc': 0, 'out': \"uninstalled plugin 'midnight-slate-theme'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.example_toml-toolkit-lsp_pack_install",
+   "ok": true,
+   "detail": "validate=0 test=0 PASS toml-toolkit-lsp v0.2.0 (api 305): toml-toolkit-lsp 0.2.0 (api 305): 1 lsp, 0 dap, 0 run, 0 template, 1 filetype, 1 formatter\n pack=0 install=0 installed plugin 'toml-toolkit-lsp' v0.2.0 from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\toml-toolkit-lsp.rstudio-plugin\n list_has=True"
+  },
+  {
+   "name": "cli.example_toml-toolkit-lsp_uninstall",
+   "ok": true,
+   "detail": "{'ms': 11.9, 'rc': 0, 'out': \"uninstalled plugin 'toml-toolkit-lsp'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.example_project-stats-rs_pack_install",
+   "ok": true,
+   "detail": "validate=0 test=0 PASS project-stats-rs v0.1.0 (api 305): project-stats-rs 0.1.0 (api 305): 0 lsp, 0 dap, 1 run, 0 template, 0 filetype\n pack=0 install=0 installed plugin 'project-stats-rs' v0.1.0 from C:\\Users\\ADMIN\\AppData\\Local\\Temp\\rstudio-fh-20261231\\project-stats-rs.rstudio-plugin\n list_has=True"
+  },
+  {
+   "name": "cli.example_project-stats-rs_uninstall",
+   "ok": true,
+   "detail": "{'ms': 12.9, 'rc': 0, 'out': \"uninstalled plugin 'project-stats-rs'\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_repo_add",
+   "ok": true,
+   "detail": "{'ms': 14.8, 'rc': 0, 'out': 'saved 1 repository(s) to C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\appdata\\\\RustStudio\\\\plugin-repos.json\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_repo_list",
+   "ok": true,
+   "detail": "{'ms': 12.7, 'rc': 0, 'out': '  team -> C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\team-repo (enabled)\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_repo_browse_empty_dir",
+   "ok": true,
+   "detail": "{'ms': 11.6, 'rc': 0, 'out': '', 'err': \"  warning: repo 'team': cannot read repository catalog C:\\\\Users\\\\ADMIN\\\\AppData\\\\Local\\\\Temp\\\\rstudio-fh-20261231\\\\team-repo\\\\catalog.json: The system cannot find the file specified. (os error 2)\\n\"}"
+  },
+  {
+   "name": "cli.plugin_repo_remove",
+   "ok": true,
+   "detail": "{'ms': 11.5, 'rc': 0, 'out': \"removed 'team'; 0 remaining\\n\", 'err': ''}"
+  },
+  {
+   "name": "cli.plugin_repo_remove_missing_is_error",
+   "ok": true,
+   "detail": "{'ms': 10.5, 'rc': 1, 'out': '', 'err': \"rstudio plugin repo remove: repository 'team' is not configured\\n\"}"
+  },
+  {
+   "name": "cli.plugin_unknown_subcommand_nonzero",
+   "ok": false,
+   "detail": "{'ms': 11.0, 'rc': 0, 'out': 'rstudio plugin commands:\\n  new <id> --out <dir> [--name <name>] [--template basic-tool|lsp|theme-pack|rust-cli]\\n  validate <dir-or-package> | check <dir-or-package> | test <dir>\\n  pack <dir> <out.rstudio-plugin> | inspect <file.rstudio-plugin>\\n  install <dir-or-package> | update <file.rstudio-plugin> | uninstall <id>\\n  enable <id> | disable <id> | list\\n  repo add|remove|list|browse|install\\n', 'err': ''}"
+  },
+  {
+   "name": "cli.help_exit_0",
+   "ok": true,
+   "detail": "{'ms': 10.6, 'rc': 0, 'out': \"inspect --project <DIR> [--problems] [--json]\\n    rstudio dependencies --project <DIR> [--graph] [--module <PATH>]\\n    rstudio profile --project <DIR> --memory [--file <HPROF>]\\n    rstudio plugin <subcommand> [args...]\\n    rstudio mcp\\n\\nOPTIONS:\\n    --project <DIR>     Android project root containing gradlew.bat and settings.gradle[.kts]\\n    --task <TASK>       Gradle task, e.g. :app:assembleFreeDebug or :app:testDebugUnitTest\\n    --variant <NAME>    Variant name from `rstudio sync`, e.g. freeDebug\\n    --module-dir <DIR>  Build output directory of the task's module (from project sync)\\n    --device <SERIAL>   Required when more than one authorized device is attached\\n    --adb <PATH>        Override adb.exe (default: SDK from ANDROID_HOME/LOCALAPPDATA, then PATH)\\n    --offline           Pass --offline to Gradle\\n    --rerun             Pass --rerun-tasks to Gradle\\n    --json              Machine-readable output\\n    --module <PATH>     Gradle path for dependencies (default: first app module)\\n\\nEXIT CODES:\\n    0  the command completed\\n    1  a step failed (the run stops at the failing step)\\n    2  bad usage\\n    3  the command needs an environment that is not available (device, dump file)\\n\", 'err': ''}"
+  }
+ ],
+ "tool_count": 93,
+ "plugin_catalog_ms": [
+  5401.0,
+  4694.0,
+  5354.0
+ ],
+ "shutdown": {
+  "ms": 2.2,
+  "rc": 0
+ },
+ "finished": "2026-12-31 19:08:47"
+}

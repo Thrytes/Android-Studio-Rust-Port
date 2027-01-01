@@ -1,0 +1,31 @@
+id = "texlab"
+name = "LaTeX"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+tex = "latex"
+bib = "latex"
+sty = "latex"
+cls = "latex"
+
+[contributes.lsp.latex]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.tex]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.bib]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.sty]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"
+
+[contributes.grammars.cls]
+keywords = ["documentclass", "usepackage", "begin", "end", "section", "subsection", "label", "ref", "cite", "newcommand", "renewcommand", "bibliography", "bibliographystyle", "title", "author", "maketitle", "input", "include"]
+comment = "dash"

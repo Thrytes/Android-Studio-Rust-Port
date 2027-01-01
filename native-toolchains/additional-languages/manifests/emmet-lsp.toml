@@ -1,0 +1,16 @@
+id = "emmet-lsp"
+name = "Emmet Language Server"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+emmet = "emmet"
+
+[contributes.lsp.emmet]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.emmet]
+keywords = ["div", "span", "section", "article", "header", "footer", "main", "nav", "aside", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "form", "input", "button", "label", "select", "option", "textarea", "img", "a", "p", "h1", "h2", "h3"]
+comment = "slash"

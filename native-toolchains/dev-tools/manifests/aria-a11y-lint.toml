@@ -1,0 +1,15 @@
+id = "aria-a11y-lint"
+name = "ARIA Accessibility Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.aria-a11y-lint]
+label = "A11y Lint"
+command = "rstudio-devtools aria-a11y-lint {project}"
+requires = ["project"]
+
+[contributes.run.aria-a11y-lint]
+label = "A11y Lint"
+command = "rstudio-devtools aria-a11y-lint {project}"
+requires = ["project"]

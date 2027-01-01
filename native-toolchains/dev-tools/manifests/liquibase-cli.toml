@@ -1,0 +1,15 @@
+id = "liquibase-cli"
+name = "Liquibase Migrations"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.liquibase-cli]
+label = "Liquibase"
+command = "rstudio-devtools liquibase {project}"
+requires = ["project"]
+
+[contributes.run.liquibase-cli]
+label = "Liquibase"
+command = "rstudio-devtools liquibase {project}"
+requires = ["project"]

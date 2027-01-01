@@ -1,0 +1,15 @@
+id = "bazel-build-lint"
+name = "Bazel BUILD Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.bazel-build-lint]
+label = "Bazel Lint"
+command = "rstudio-devtools bazel-build-lint {project}"
+requires = ["project"]
+
+[contributes.run.bazel-build-lint]
+label = "Bazel Lint"
+command = "rstudio-devtools bazel-build-lint {project}"
+requires = ["project"]

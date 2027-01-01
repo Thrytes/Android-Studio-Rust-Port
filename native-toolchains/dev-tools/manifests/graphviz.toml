@@ -1,0 +1,15 @@
+id = "graphviz"
+name = "Graphviz (Native)"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.graphviz]
+label = "Graphviz SVG"
+command = "rstudio-devtools graphviz {project}"
+requires = ["project"]
+
+[contributes.run.graphviz]
+label = "Graphviz SVG"
+command = "rstudio-devtools graphviz {project}"
+requires = ["project"]

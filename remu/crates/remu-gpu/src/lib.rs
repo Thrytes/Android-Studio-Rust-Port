@@ -50,10 +50,10 @@ mod protocol;
 
 pub use backend::{
     BackendCapabilities, DisplayPanel, DisplayProfile, DisplayStats, FramebufferDisplay,
-    FramebufferHandle, GpuBackendKind, HostDisplay, Limits, RecordingDisplay, Rect, Scanout,
-    TestDisplay,
+    FramebufferHandle, GpuBackendKind, HostDisplay, Limits, PresentationMode, PresentationStats,
+    RecordingDisplay, Rect, Scanout, TestDisplay,
 };
 pub use protocol::{
-    responses as protocol_responses, Error, Gpu2d, GpuStats, GpuStatsHandle, GuestMemory,
-    PixelFormat, SliceMemory,
+    commands as protocol_commands, responses as protocol_responses, Error, Gpu2d, GpuStats,
+    GpuStatsHandle, GuestMemory, PixelFormat, SliceMemory,
 };

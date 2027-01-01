@@ -1,0 +1,15 @@
+id = "cmake-lint"
+name = "CMakeLists Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.cmake-lint]
+label = "CMake Lint"
+command = "rstudio-devtools cmake-lint {project}"
+requires = ["project"]
+
+[contributes.run.cmake-lint]
+label = "CMake Lint"
+command = "rstudio-devtools cmake-lint {project}"
+requires = ["project"]

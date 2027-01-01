@@ -1,0 +1,15 @@
+id = "npm-scripts-lint"
+name = "NPM Scripts Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.npm-scripts-lint]
+label = "NPM Scripts"
+command = "rstudio-devtools npm-scripts-lint {project}"
+requires = ["project"]
+
+[contributes.run.npm-scripts-lint]
+label = "NPM Scripts"
+command = "rstudio-devtools npm-scripts-lint {project}"
+requires = ["project"]

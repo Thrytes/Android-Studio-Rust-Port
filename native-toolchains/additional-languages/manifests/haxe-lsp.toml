@@ -1,0 +1,16 @@
+id = "haxe-lsp"
+name = "Haxe"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+hx = "haxe"
+
+[contributes.lsp.haxe]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.hx]
+keywords = ["package", "import", "class", "interface", "enum", "typedef", "abstract", "extends", "implements", "function", "static", "inline", "public", "private", "var", "final", "override", "dynamic", "new", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "throw", "macro", "using"]
+comment = "slash"

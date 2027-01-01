@@ -1,3 +1,9 @@
+## Phase 13R–14 verification
+
+Use explicit loopback serials and immutable trusted build artifacts. APK preflight bounds ZIP32 metadata, validates local names and fails closed. It cannot establish payload safety or defend a mutable path replaced between scan and SDK reopen. Package Manager retains signing authority. Keep guest-supplied text out of shell command strings. Developer verbs validate package, runner, PID and ports. Limit caller-selected pull destinations to fresh paths under trusted directories. ADB still owns transfer semantics. Bound command output and scope each forward to the owning session. No global forward removal. The recording bind exception is exact and live-only. No renderer flags are forwarded. SELinux, authenticated ADB, encryption and loopback restrictions remained enabled. Existing test image AVB warnings preclude claims of a verified production boot chain.
+
+---
+
 # Security
 
 `remu` runs untrusted guest code on the host, so the hypervisor boundary and the
@@ -254,3 +260,132 @@ SUBMIT_3D is accepted. Reject stale generation/context/ring callbacks.
 A missing fence poisons the worker after three seconds. The 30 s process
 watchdog remains the outer bound for native hangs. See section 21 of
 GPU_ACCELERATION_HANDOFF.md for risks before guest integration.
+
+## Live graphics boundary in Phase 10E.2E.2
+
+The opt-in gfxstream build runs native code and a real guest-writable
+ASG ring in the VM process. The C.3 fixed-producer boundary describes
+the historical diagnostic only. Use a trusted image and the pinned DLL.
+Treat this larger native decode surface as experimental. Native renderer
+reinitialization and untrusted guest isolation remain unresolved.
+
+The live path clears entire native ColorBuffers before publication and
+checks native transfer results. Context attachment count and generic
+submissions grant no initialization state. Failed clears are unreferenced.
+Failed uploads block later scanout and guest reads until a successful
+upload. Direct guest ColorBuffer identifiers are quarantined for the
+session including reset, since native retirement may be deferred. A
+completed copy fence does not establish that future ASG work has already
+been issued. Retain the producer's acquire/release dependencies and
+renderer timeline synchronization. See GPU_ACCELERATION_HANDOFF.md
+section 34 for code references, validation and remaining boundaries.
+
+Live context exit does not transfer ownership of its ASG ring to a
+recycled context ID. Native detach retains the backing needed by cleanup.
+Existing GEM mappings stay charged and pinned through guest unmap/unref
+or reset. No new mapping after creator exit. These rules supersede the
+diagnostic-only retirement sequence for the opt-in Android path.
+
+## Phase 10E.2E.3 | Graphics lifetime checks
+
+Software GEM attachment requires an existing context and a live
+software resource. Duplicate opens at the protocol level, unmatched
+detaches, stale IDs and cross-class collisions fail. Software IDs never
+reach native attachment functions. Fenced commands check available
+pending capacity before mutating resources. Cancellation removes the
+matching timeline keys. A late callback cannot authorize a replacement
+context, publish a failed operation or release a mapping.
+
+Keep the three-second deadline and fail closed on missing completion.
+Retain checked WHPX revocation before native unmap, backing retention
+for asynchronous ASG cleanup and the ColorBuffer quarantine. The DLL
+stays pinned through process exit. No thread termination or cleanup
+based on sampled inactivity. Optional GPU lifecycle diagnostics log
+numeric IDs and counts without guest debug names, pixel data or raw
+commands. Use only with the existing opt-in trusted development setup.
+Guest Thread HAL failures are independent and remain unmodified.
+
+Live region 1 now ends at 0xde000000 exclusive to allow fragmented
+offsets in the reserved MMIO hole. This raises the live address-space
+ceiling from 64 to 96 MiB. Only validated mappings are accessible.
+Keep 4 KiB alignment, checked ends and overlap rejection, RW/NX,
+16 MiB per blob, 256 live 3D resources and 256 MiB combined requests.
+Isolated lab bounds and software feature negotiation stay unchanged.
+The slow QSRI path reads only aligned fixed ASG counters inside a
+published live mapping. The owner check uses the native context ID.
+Diagnostic labels come from a fixed allowlist and have no authority.
+
+## 10E.3B | WHPX worker safety
+
+The backend accepts 1, 2 or 4 VPs. Android stays on one. A diagnostic
+worker group holds exclusive VM access until every thread has joined.
+It rejects outstanding partition references and VMs that issued an
+external aperture. Multi-VP partitions cannot issue live GPU apertures.
+The owner may read or change mapped RAM only outside the worker scope.
+Guest code alone shares the mapped bytes during concurrent execution.
+
+The native processor, register access and emulator pointer stay on their
+creating thread. No unsafe Send or Sync implementation is needed. The
+partition lifecycle lock protects slot reservation, deletion and indexed
+cancellation against ID reuse. It is never held while executing guest code.
+Command and reply queues have capacity one. On timeout, stop or unwind,
+retain all mappings while cancelling and joining. A native call that fails
+to return may stall teardown. Never reclaim live mappings to meet a timer.
+This diagnostic boundary does not authorize concurrent virtio DMA, external
+renderer memory or independent host access during a run.
+
+## 10E.3C | 27 December 2026 | SMP boot boundary
+
+Require an exclusive xAPIC partition and validate the initial APIC IDs,
+BSP bit and startup suspension. Activity is read-only. Reject live gfxstream
+with multiple VPs. Never issue a shared GPU aperture to a running group.
+Partition execution takes shared access during WHPX runs and exclusive
+access for GPA mapping changes, including external memory. This lock does
+not protect RAM contents. Host RAM and device operations require all run
+replies and stay on the owning thread. Workers get no device or RAM pointer.
+
+Bound channels to one outstanding command per VP and N replies. Cancel
+without holding a mapping writer or requiring device locks. Drain pending
+runs and join before releasing VP owners or memory. A stuck native call
+can delay teardown. A cancellation request alone never proves quiescence.
+Validate unmasked IOAPIC routes before injection and consume only on
+success. Guest timing remains experimental. Keep ADB authentication,
+SELinux, encrypted storage and guest clock checks enabled.
+
+## Guest page ownership | 10E.4B | 27 December 2026
+
+Only the isolated WHPX test owner can select its synthetic RW pages. No CLI, Android request, idle statistic or guest free list authorizes decommit. The lab excludes boot memory, MMIO and the GPU aperture. A hole denies the entire host transfer, including any valid prefix. A guest access produces a WHPX memory exit. Recommit must zero the entire range before mapping with the original non-executable permissions.
+
+Workers are gone before unmap and the lab has no devices or outstanding DMA. Ambiguous errors block all subsequent use. Delete the partition before releasing the reservation. If deletion cannot be proven, quarantine the backing until process exit. Live use remains blocked pending trusted guest cooperation, validation of untrusted PFNs, revocation of all access paths, persistent DMA pins, reset generations and safe completion ordering. See [the diagnostic evidence](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Balloon PFNs | 10E.4C.1 | 27 December 2026
+
+The test-only device accepts only synthetic PFNs 16 through 527. The first 64 KiB hold transport data. Neither a PFN nor the guest's actual count authorizes revocation of DMA or physical release. A malformed chain, duplicate transition, failed backend transaction or ambiguous used publication stops queue processing and requests reset. Failed cleanup retains the ownership record and rejects renegotiation.
+
+No live module loading or Android exposure. The packaged 6.18.32 module is outside the current 6.12.123 build. Preserve module checks, image integrity and SELinux. Validate driver origin, guest claims, host leases and completion order before any live release.
+
+## Guarded copy boundary | 10E.4C.2 | 27 December 2026
+
+Android RAM remains fully backed. The only gate installer and native balloon backend are WHPX tests. The optional `balloon-lab` feature exposes a synthetic candidate callback without mapping authority. Guest PFNs cannot select production RAM. Checked copies reject overflow, partial holes, busy transitions and poisoned locks before dereference. Only the private diagnostic controller may change backing. Uncertain native outcomes keep its worker admission closed until teardown.
+
+A successful synchronous copy grants no future access. Pending network chains, sound completions, retained GPU backing, deferred writes and ring addresses must acquire durable protection or be invalidated before live use. Cross-device aliases must be covered even if the balloon queue itself is pinned. Never pass the diagnostic bitmap directly to a live decommit routine. See [the safety audit](MEMORY_OPTIMIZATION_HANDOFF.md).
+
+## Durable DMA pinning | 10E.4C.2A | 27 December 2026
+
+`remu-core::dma` enforces bounded (`DEFAULT_MAX_PINS = 1024`), overflow-checked, 4 KiB-granule page pinning via unique monotonic `u64` RAII tokens (`DmaPin`) and exclusive `ReclaimGuard` reservations. Overlapping reclaim and pin transitions are mutually exclusive. `VirtioSound` (`PendingTx`/`PendingRx`) and `VirtioGpu` (`lab::Deferred`) hold `DmaPin` tokens through completion, error, reset, or drop. Remaining unpinned retained paths (`net.rs::pending_chain`, `VirtQueue` rings, `remu-gpu::protocol::Backing`) plus machine-level fallible quiescence, sparse-memory fault handling, and fallible teardown remain mandatory gates before live Android reclamation may be enabled.
+
+## Fail-closed DMA, fault & teardown barriers | 10E.4C.2B | 27 December 2026
+
+All identified retained guest-address paths (`VirtQueue` rings, `net.rs::pending_chain`, `VirtioGpu` 2D backing, `VirtioSound` TX/RX, and `VirtioGpu` deferred responses) now fail closed when durable pins cannot be acquired. `ExitReason::MemoryAccess` classifies `ReclaimedRam` and `TransitionalRam` before ordinary MMIO dispatch, preventing reclaimed memory from being misinterpreted as device MMIO, zero-filled, or auto-restored. `Group::try_quiesce()` enforces a 2-second deadline and permanently blocks further execution on timeout or worker disconnect. Live Android reclamation remains disabled pending the separate `CONFIG_VIRTIO_BALLOON=y` kernel candidate in Phase 10E.4C.3.
+
+## Reclaimable WHPX boundary | 10E.4C.3A | 27 December 2026
+
+`WhpxVm::reclaim_pages()` and `restore_pages()` enforce `dma.try_begin_reclaim()` before `acquire_exclusive_execution()` and `PageGate::transition()`, preventing any active DMA pin, host copy, or running vCPU from racing unmap/decommit or recommit/remap. Restored pages are checked for exact address match and explicitly zeroed before remapping with their original permissions. `VirtioBalloon<B>` rejects reserved/out-of-range/duplicate PFNs, advertises only `VIRTIO_F_VERSION_1 | VIRTIO_BALLOON_F_MUST_TELL_HOST`, and rolls back partial multi-run inflations. Live Android exposure remains disabled until the compatible Linux 6.12.123 kernel candidate is built and qualified.
+
+## Opt-in live ballooning | 10E.4C.3B | 27 December 2026
+
+Experimental Android ballooning requires both the separate `CONFIG_VIRTIO_BALLOON=y` kernel candidate (`target/balloon-kernel-candidate/bzImage`, identical security config to `guest/android/kernel.config` — SELinux `Enforcing`, `encrypted` userdata, authenticated ADB preserved) and the explicit `--balloon` flag (which forces `reclaimable_ram = true` and active `DmaRegistry` pinning). Inflation failures on pinned pages leave those pages backed in RAM (`skipped_dma`), while deflation must restore zeroed backing with original permissions before any vCPU resumes. Ordinary default launches remain dense and un-reclaimed.
+
+## Untrusted telemetry handling | 10E.4D | 27 December 2026
+
+Guest `stats_vq` entries are parsed via fixed-size packed 10-byte chunks (`as_chunks::<10>()`), ignoring unknown tags and rejecting inconsistent snapshots (`mem_total == 0`, missing `AVAIL`, or `avail/free > total`). Missing, invalid, or stale telemetry blocks all further inflation and conservatively deflates when age exceeds `2 * stats_max_age`. No automatic policy runs unless `--balloon-auto` is explicitly requested.

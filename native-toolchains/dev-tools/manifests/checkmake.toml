@@ -1,0 +1,15 @@
+id = "checkmake"
+name = "checkmake"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.checkmake]
+label = "checkmake"
+command = "rstudio-devtools checkmake {project}"
+requires = ["project"]
+
+[contributes.run.checkmake]
+label = "checkmake"
+command = "rstudio-devtools checkmake {project}"
+requires = ["project"]

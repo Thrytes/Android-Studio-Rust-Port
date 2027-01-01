@@ -255,6 +255,16 @@ const LSP_FIXTURES: &[(&str, &str, &str)] = &[
         "init.fnl",
         "(fn greet [name]\n  (.. \"hi \" name))\n",
     ),
+    (
+        "asciidoc-lsp",
+        "guide.adoc",
+        "= Hello\n\nText\n",
+    ),
+    (
+        "rstudio-files",
+        "app.json",
+        "{\n  \"name\": \"demo\"\n}\n",
+    ),
 ];
 
 fn lsp_catalog_ids() -> Vec<&'static str> {

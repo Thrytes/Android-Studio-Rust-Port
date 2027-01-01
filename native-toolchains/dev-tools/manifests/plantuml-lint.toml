@@ -1,0 +1,15 @@
+id = "plantuml-lint"
+name = "PlantUML Syntax Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.plantuml-lint]
+label = "PlantUML Lint"
+command = "rstudio-devtools plantuml-lint {project}"
+requires = ["project"]
+
+[contributes.run.plantuml-lint]
+label = "PlantUML Lint"
+command = "rstudio-devtools plantuml-lint {project}"
+requires = ["project"]

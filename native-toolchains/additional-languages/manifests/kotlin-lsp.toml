@@ -1,0 +1,21 @@
+id = "kotlin-lsp"
+name = "Kotlin"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+kt = "kotlin"
+kts = "kotlin"
+
+[contributes.lsp.kotlin]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.kt]
+keywords = ["package", "import", "class", "interface", "object", "enum", "data", "sealed", "fun", "val", "var", "typealias", "public", "private", "protected", "internal", "open", "override", "abstract", "suspend", "inline", "companion", "init", "constructor", "return", "if", "else", "when", "for", "while", "do", "try", "catch", "finally", "throw", "true", "false", "null", "is", "in", "as"]
+comment = "slash"
+
+[contributes.grammars.kts]
+keywords = ["package", "import", "class", "interface", "object", "enum", "data", "sealed", "fun", "val", "var", "typealias", "public", "private", "protected", "internal", "open", "override", "abstract", "suspend", "inline", "companion", "init", "constructor", "return", "if", "else", "when", "for", "while", "do", "try", "catch", "finally", "throw", "true", "false", "null", "is", "in", "as"]
+comment = "slash"

@@ -1,0 +1,15 @@
+id = "scalafmt"
+name = "scalafmt"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.scalafmt]
+label = "scalafmt --test"
+command = "rstudio-devtools scalafmt --check {project}"
+requires = ["project"]
+
+[contributes.run.scalafmt]
+label = "scalafmt --test"
+command = "rstudio-devtools scalafmt --check {project}"
+requires = ["project"]

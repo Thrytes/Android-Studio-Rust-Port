@@ -1,0 +1,16 @@
+id = "thrift-lsp"
+name = "Apache Thrift"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read"]
+
+[contributes.filetypes]
+thrift = "thrift"
+
+[contributes.lsp.thrift]
+command = "rstudio-lang-lsp"
+args = []
+
+[contributes.grammars.thrift]
+keywords = ["namespace", "include", "struct", "union", "exception", "enum", "service", "extends", "const", "typedef", "bool", "byte", "i16", "i32", "i64", "double", "string", "binary", "list", "set", "map", "void", "oneway", "optional", "required"]
+comment = "slash"

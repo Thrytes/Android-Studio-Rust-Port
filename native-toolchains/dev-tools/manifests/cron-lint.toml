@@ -1,0 +1,15 @@
+id = "cron-lint"
+name = "Cron Expression Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.cron-lint]
+label = "Cron Lint"
+command = "rstudio-devtools cron-lint {project}"
+requires = ["project"]
+
+[contributes.run.cron-lint]
+label = "Cron Lint"
+command = "rstudio-devtools cron-lint {project}"
+requires = ["project"]

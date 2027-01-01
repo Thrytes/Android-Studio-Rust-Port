@@ -1,0 +1,15 @@
+id = "ini-lint"
+name = "Native INI Validator"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.ini-lint]
+label = "INI Lint"
+command = "rstudio-devtools ini-lint {project}"
+requires = ["project"]
+
+[contributes.run.ini-lint]
+label = "INI Lint"
+command = "rstudio-devtools ini-lint {project}"
+requires = ["project"]

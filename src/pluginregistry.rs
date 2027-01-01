@@ -57,6 +57,41 @@ pub struct PluginSetting {
     pub options: Vec<String>,
 }
 
+/// One theme contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginTheme {
+    pub plugin: String,
+    pub key: String,
+    pub label: String,
+    pub mode: String,
+    pub file: String,
+    pub accent: String,
+    pub background: String,
+    pub panel: String,
+    pub text: String,
+}
+
+/// One icon pack contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginIconPack {
+    pub plugin: String,
+    pub key: String,
+    pub label: String,
+    pub style: String,
+    pub path: String,
+}
+
+/// One formatter contributed by a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginFormatter {
+    pub plugin: String,
+    pub language: String,
+    pub label: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub extensions: Vec<String>,
+}
+
 /// Resolved plugin contributions for the host.
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
@@ -78,6 +113,12 @@ pub struct Registry {
     pub commands: Vec<crate::pluginrun::PluginCommand>,
     /// Hand-written grammar tables contributed by accepted plugins.
     pub grammars: Vec<PluginGrammar>,
+    /// Themes contributed by accepted plugins.
+    pub themes: Vec<PluginTheme>,
+    /// Icon packs contributed by accepted plugins.
+    pub icons: Vec<PluginIconPack>,
+    /// Formatters contributed by accepted plugins.
+    pub formatters: Vec<PluginFormatter>,
     /// Declared permissions per plugin id (`spawn`, `project-read`, ...).
     pub capabilities: Vec<(String, Vec<String>)>,
     /// Ids of the plugins whose manifests were accepted.
@@ -204,6 +245,9 @@ impl Registry {
         self.settings.clear();
         self.commands.clear();
         self.grammars.clear();
+        self.themes.clear();
+        self.icons.clear();
+        self.formatters.clear();
         self.capabilities.clear();
         self.plugins.clear();
         self.errors.clear();
@@ -265,6 +309,50 @@ impl Registry {
                 keywords: grammar.keywords.clone(),
                 comment: grammar.comment.code(),
             }));
+        self.themes
+            .extend(manifest.themes.iter().map(|theme| PluginTheme {
+                plugin: manifest.id.clone(),
+                key: theme.key.clone(),
+                label: theme.label.clone(),
+                mode: theme.mode.clone(),
+                file: theme.file.clone(),
+                accent: theme.accent.clone(),
+                background: theme.background.clone(),
+                panel: theme.panel.clone(),
+                text: theme.text.clone(),
+            }));
+        self.icons
+            .extend(manifest.icons.iter().map(|icon| PluginIconPack {
+                plugin: manifest.id.clone(),
+                key: icon.key.clone(),
+                label: icon.label.clone(),
+                style: icon.style.clone(),
+                path: icon.path.clone(),
+            }));
+        self.formatters
+            .extend(manifest.formatters.iter().map(|fmt| PluginFormatter {
+                plugin: manifest.id.clone(),
+                language: fmt.language.clone(),
+                label: fmt.label.clone(),
+                command: fmt.command.clone(),
+                args: fmt.args.clone(),
+                extensions: fmt.extensions.clone(),
+            }));
+    }
+
+    /// Themes contributed by accepted plugins.
+    pub fn themes(&self) -> &[PluginTheme] {
+        &self.themes
+    }
+
+    /// Icon packs contributed by accepted plugins.
+    pub fn icons(&self) -> &[PluginIconPack] {
+        &self.icons
+    }
+
+    /// Formatters contributed by accepted plugins.
+    pub fn formatters(&self) -> &[PluginFormatter] {
+        &self.formatters
     }
 
     /// Named commands contributed by accepted plugins.
@@ -374,8 +462,11 @@ impl Registry {
 }
 
 /// Whether a plugin built for `api` can run on this host.
+///
+/// Same rule as [`crate::pluginmanifest::compatible`]: the same API major
+/// line and an API at most [`HOST_PLUGIN_API`].
 fn api_compatible(api: u32) -> bool {
-    api / API_MAJOR == HOST_PLUGIN_API / API_MAJOR
+    api <= HOST_PLUGIN_API && api / API_MAJOR == HOST_PLUGIN_API / API_MAJOR
 }
 
 #[cfg(test)]
@@ -1091,7 +1182,7 @@ mod tests {
     }
 
     #[test]
-    fn same_major_line_is_accepted() {
+    fn same_major_line_requires_the_api_ceiling() {
         let root = scratch("same-major");
         write_plugin(
             &root,
@@ -1100,10 +1191,26 @@ mod tests {
         );
 
         let mut registry = Registry::new();
-        assert_eq!(registry.load_dir(&root), 1);
-        assert_eq!(registry.lsp_for("dart").unwrap().plugin, "newer-minor");
-
+        assert_eq!(registry.load_dir(&root), 0);
+        assert!(registry.lsp_for("dart").is_none());
         let _ = fs::remove_dir_all(&root);
+
+        for (api, expected) in [(304, 0), (305, 1), (306, 0), (405, 0)] {
+            let root = scratch(&format!("api-{api}"));
+            write_plugin(
+                &root,
+                "versioned",
+                &manifest_text("versioned", api, "dart", "dart"),
+            );
+            let mut registry = Registry::new();
+            assert_eq!(registry.load_dir(&root), expected, "api {api}");
+            assert_eq!(
+                registry.lsp_for("dart").is_some(),
+                expected == 1,
+                "api {api}"
+            );
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 
     #[test]

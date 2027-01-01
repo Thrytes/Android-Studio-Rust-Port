@@ -1,0 +1,15 @@
+id = "jacoco-check"
+name = "JaCoCo XML Analyzer"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.jacoco-check]
+label = "JaCoCo Check"
+command = "rstudio-devtools jacoco-check {project}"
+requires = ["project"]
+
+[contributes.run.jacoco-check]
+label = "JaCoCo Check"
+command = "rstudio-devtools jacoco-check {project}"
+requires = ["project"]

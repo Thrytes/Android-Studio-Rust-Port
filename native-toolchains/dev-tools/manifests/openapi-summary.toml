@@ -1,0 +1,15 @@
+id = "openapi-summary"
+name = "OpenAPI Structure Check"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.openapi-summary]
+label = "OpenAPI Check"
+command = "rstudio-devtools openapi-summary {project}"
+requires = ["project"]
+
+[contributes.run.openapi-summary]
+label = "OpenAPI Check"
+command = "rstudio-devtools openapi-summary {project}"
+requires = ["project"]

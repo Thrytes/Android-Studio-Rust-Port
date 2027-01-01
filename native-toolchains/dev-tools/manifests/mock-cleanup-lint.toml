@@ -1,0 +1,15 @@
+id = "mock-cleanup-lint"
+name = "Mock Cleanup Lint"
+version = "0.1.0"
+api = 305
+capabilities = ["spawn", "project-read", "project-write"]
+
+[contributes.toolwindows.mock-cleanup-lint]
+label = "Mock Cleanup"
+command = "rstudio-devtools mock-cleanup-lint {project}"
+requires = ["project"]
+
+[contributes.run.mock-cleanup-lint]
+label = "Mock Cleanup"
+command = "rstudio-devtools mock-cleanup-lint {project}"
+requires = ["project"]
